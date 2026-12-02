@@ -150,7 +150,7 @@ def reconcile(run, buyer, operator, command, restart, runtime_file, runner_file,
     new_oid = order_id_for(new_handle)
     step("explicit post-recovery sale enters the continued batch", {"oid": new_oid, "member": new_oid in prepared["members"]},
          {"oid": new_oid, "member": True})
-    issued = command("issue", prepared["bid"], "--confirm", prepared["bid"])
+    issued = command("issue", prepared["bid"], "--fee-rate", "1", "--confirm", prepared["bid"])
     step("continued issuance sends a new bound commitment", issued["state"], "broadcast")
     run.mine(187)
     delivered = run.certify_when_covered(prepared["bid"])

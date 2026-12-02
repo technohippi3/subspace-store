@@ -39,7 +39,7 @@ test("X4: losing the broadcast answer keeps the buyer locked and forbids a secon
   }));
 });
 
-test("cancellation during proof currently blocks checkpoint and leaves the refund available", async (t) => {
+test("X2: cancellation during proof rebuilds the paid successor and leaves the refund available", async (t) => {
   await sale(t, async w => {
     await Effect.runPromise(w.store.setRefundDestination(w.tokens[0]!, "buyer-refund"));
     await w.step("commit");
@@ -55,8 +55,11 @@ test("cancellation during proof currently blocks checkpoint and leaves the refun
       await Effect.runPromise(w.store.cancel(w.tokens[0]!));
     } finally { unblock(); }
     await proving;
-    await assert.rejects(w.confirm("continue"), /no longer converted and batchable/);
-    assert.equal(w.batch().state, "proved");
+    assert.equal((await w.confirm("continue")).state, "checkpointed");
+    await w.confirm("issue");
+    assert.equal(w.batch().state, "rebuilt");
+    assert.deepEqual(w.batch("b2").members, ["o2"]);
+    assert.equal(w.calls.filter(path => path.endsWith("/rollback-local")).length, 1);
     assert.equal(sends(w), 0);
     const refund = await Effect.runPromise(w.store.prepareOperatorRefund("o1", "cancellation", "buyer"));
     assert(refund.txid);

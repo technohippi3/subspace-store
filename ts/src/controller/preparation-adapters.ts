@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { readFileSync, statSync } from "node:fs";
-import { ControllerError, refuse } from "./errors.ts";
-import type { OrderBinding } from "./ports.ts";
+import { ControllerError, checked, refuse } from "./errors.ts";
+import { handleFact } from "./preparation-facts.ts";
+import type { OrderBinding, ReleasePorts } from "./ports.ts";
 import type { PreparationNative, PreparationRegistry } from "./preparation-ports.ts";
 import { validP2tr, canonicalHandle } from "../recipient.ts";
 
@@ -67,7 +68,7 @@ export function httpPreparationRegistry(url: string, tokenPath: string): Prepara
   };
 }
 /** Strict transport for the pinned public subs preparation endpoints. */
-export function httpPreparationNative(url: string): PreparationNative {
+export function httpPreparationNative(url: string): PreparationNative & { release: ReleasePorts } {
   let origin: URL;
   try {
     origin = new URL(url);
@@ -82,12 +83,24 @@ export function httpPreparationNative(url: string): PreparationNative {
     return await response.json() as unknown;
   });
   const post = (path: string, body: unknown) => effect("native preparation response unavailable", () => fetchJson(base + path, null, body));
+  const handle = (space: string, label: string) => get(`/spaces/${escaped(space)}/handles/${escaped(label)}`, true);
+  const park = (space: string, labels: readonly string[], parked: boolean) =>
+    post(`/spaces/${escaped(space)}/park`, { handles: [...labels], parked });
   return {
+    release: {
+      handle: (space, label) => handle(space, label).pipe(Effect.flatMap(value => checked("read release handle", () => {
+        const result = handleFact(value, space);
+        if (result.name !== label) refuse("native release handle differs", "invalid");
+        return result;
+      }))),
+      park: (space, labels) => park(space, labels, true).pipe(Effect.asVoid),
+      rollback: space => post(`/spaces/${escaped(space)}/rollback-local`, {}).pipe(Effect.asVoid),
+    },
     pipeline: space => get(`/spaces/${escaped(space)}/pipeline`),
     page: (space, page, filter) => get(`/spaces/${escaped(space)}/handles?filter=${filter}&page=${page}&per_page=100`),
-    handle: (space, label) => get(`/spaces/${escaped(space)}/handles/${escaped(label)}`, true),
+    handle,
     sync: () => post("/registry/sync", {}),
-    park: (space, labels, parked) => post(`/spaces/${escaped(space)}/park`, { handles: [...labels], parked }),
+    park,
     commit: space => post(`/spaces/${escaped(space)}/commit`, {}),
     provePush: space => post(`/spaces/${escaped(space)}/proving/push`, {}),
   };

@@ -256,7 +256,7 @@ async function main() {
   check("fresh buyer checkout pays and converts on real Core", first.paymentTxid);
   const snapshotDirectory = join(runDir, "snapshots"); mkdirSync(snapshotDirectory);
   const controllerConfigPath = join(runtime, "controller-config.json"), controllerDatabase = join(runtime, "controller.db");
-  writeFileSync(controllerConfigPath, JSON.stringify({ version: 1, space: spaceName,
+  writeFileSync(controllerConfigPath, JSON.stringify({ version: 1, space: spaceName, minimumFeeRateSatVb: 1, maximumFeeRateSatVb: 4,
     store: { url: operatorProxy.url, operatorTokenPath, database: storeDatabase, journalDirectory: storeJournal },
     controller: { database: controllerDatabase, journalDirectory: controllerJournal, journalName: "controller" },
     subs: { url: adapter.url, statusUrl: subsUrl, dataDirectory: subsDir }, chain: { url: adapter.url },
@@ -305,7 +305,7 @@ async function main() {
     assert.equal(continued.state, "checkpointed");
     const inspected = await controller("inspect", [bid]);
     assert.equal(inspected.state, "checkpointed");
-    const issued = await controller("issue", [bid, "--confirm", bid]);
+    const issued = await controller("issue", [bid, "--fee-rate", "1", "--confirm", bid]);
     assert.equal(issued.state, "broadcast"); assert.match(String(issued.txid), /^[0-9a-f]{64}$/);
     evidence[`${key}_issuance`] = issued;
     check(`${key} issue sends exactly one commitment transaction`, issued.txid);

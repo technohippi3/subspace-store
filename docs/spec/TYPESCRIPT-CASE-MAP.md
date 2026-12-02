@@ -99,10 +99,10 @@ exercise the same production boundary and pass under that condition.
 | `L3` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `L4` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `L5` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
-| `L6` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
+| `L6` | `ts/test/production/controller-delivery-port.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `L7` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `L8` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
-| `L9` | `ts/test/production/controller-observation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
+| `L9` | `ts/test/production/controller-delivery-port.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `X1` | `ts/test/production/controller-cancellation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `X2` | `ts/test/production/controller-cancellation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |
 | `X3` | `ts/test/production/controller-cancellation-cases.test.ts` | Python comparison retired only after the TypeScript test executes without Python |

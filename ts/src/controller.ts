@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { attendedRunnerConfig, parseAttendedControllerCommand } from "./controller-runner.ts";
 import { strictJson } from "./controller/json.ts";
 import { canonicalHandle } from "./recipient.ts";
 import { ControllerError, refuse } from "./controller/errors.ts";
@@ -15,6 +16,7 @@ import { kernelHttpPorts } from "./controller/kernel-adapters.ts";
 
 interface ControllerCliConfig {
   readonly version: 1; readonly space: string;
+  readonly minimumFeeRateSatVb?: number; readonly maximumFeeRateSatVb?: number;
   readonly store: { readonly url: string; readonly operatorTokenPath: string; readonly database: string; readonly journalDirectory: string };
   readonly controller: { readonly database: string; readonly journalDirectory: string; readonly journalName: string };
   readonly subs: { readonly url: string; readonly dataDirectory: string; readonly statusUrl?: string };
@@ -29,8 +31,12 @@ const command = (value: unknown): value is readonly string[] => Array.isArray(va
 function validateConfig(value: unknown): ControllerCliConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("invalid controller configuration");
   const row = value as Record<string, unknown>;
-  if (Object.keys(row).sort().join() !== "chain,checkpoint,controller,space,store,subs,version" || row.version !== 1 ||
+  const keys = Object.keys(row).sort().join();
+  if ((keys !== "chain,checkpoint,controller,space,store,subs,version" &&
+      keys !== "chain,checkpoint,controller,maximumFeeRateSatVb,minimumFeeRateSatVb,space,store,subs,version") || row.version !== 1 ||
       typeof row.space !== "string" || !canonicalHandle("name@" + row.space)) invalid("invalid controller configuration");
+  if ("minimumFeeRateSatVb" in row) attendedRunnerConfig({ version: row.version, space: row.space,
+    minimumFeeRateSatVb: row.minimumFeeRateSatVb, maximumFeeRateSatVb: row.maximumFeeRateSatVb });
   for (const key of ["store", "controller", "subs", "chain", "checkpoint"] as const)
     if (!row[key] || typeof row[key] !== "object" || Array.isArray(row[key])) invalid("invalid controller configuration section");
   const store = row.store as Record<string, unknown>, controller = row.controller as Record<string, unknown>,
@@ -53,6 +59,7 @@ function kernelPorts(config: ControllerCliConfig): ControllerPorts {
   const token = Effect.try({ try: () => readFileSync(config.store.operatorTokenPath, "utf8").trim(),
     catch: () => new ControllerError({ code: "unavailable", message: "operator credential unavailable" }) });
   const registry = new HttpRegistry(config.store.url, token);
+  const native = httpPreparationNative(config.subs.url);
   return {
     registry: {
       boundEntries: true,
@@ -66,9 +73,10 @@ function kernelPorts(config: ControllerCliConfig): ControllerPorts {
         registry.fulfillOrder(batch, revision, oid, certificateHash, relayRoot, relayHeight, proofHash),
     },
     ...kernelHttpPorts(config.subs.url),
+    release: native.release,
     preparation: {
       registry: httpPreparationRegistry(config.store.url, config.store.operatorTokenPath),
-      native: httpPreparationNative(config.subs.url),
+      native,
       chainRoot: httpChainRoot(config.chain.url),
     },
     checkpoint: localCheckpoint({
@@ -84,7 +92,7 @@ function batchView(batch: Batch) {
     prior_root: batch.prior_root, digest: batch.digest, txid: batch.txid, mined_height: batch.mined_height, entry_key: batch.entry_key };
 }
 function usage(): never {
-  throw new ControllerError({ code: "invalid", message: "usage: controller <config> prepare --confirm <@space> | controller <config> continue <bid> --confirm <bid> | controller <config> inspect <bid> | controller <config> issue <bid> --confirm <bid> | controller <config> certify <bid> --confirm <bid> | controller <config> publish <bid> --confirm <bid> | controller <config> fulfill <bid> <oid> --confirm <oid>" });
+  throw new ControllerError({ code: "invalid", message: "usage: controller <config> prepare --confirm <@space> | controller <config> continue <bid> --confirm <bid> | controller <config> inspect <bid> | controller <config> issue <bid> --fee-rate <sat/vB> --confirm <bid> | controller <config> certify <bid> --confirm <bid> | controller <config> publish <bid> --confirm <bid> | controller <config> fulfill <bid> <oid> --confirm <oid>" });
 }
 async function main() {
   const [configPath, operation, ...rest] = process.argv.slice(2);
@@ -124,13 +132,18 @@ async function main() {
     }));
   } else if (operation === "issue" || operation === "certify") {
     const [bid, confirm, confirmation] = rest;
-    if (typeof bid !== "string" || !/^b[1-9][0-9]*$/.test(bid) || rest.length !== 3 || confirm !== "--confirm" || confirmation !== bid)
+    const issue = operation === "issue" ? parseAttendedControllerCommand([operation, ...rest],
+      attendedRunnerConfig({ version: config.version, space: config.space, minimumFeeRateSatVb: config.minimumFeeRateSatVb,
+        maximumFeeRateSatVb: config.maximumFeeRateSatVb })) : undefined;
+    if (!issue && (typeof bid !== "string" || !/^b[1-9][0-9]*$/.test(bid) || rest.length !== 3 || confirm !== "--confirm" || confirmation !== bid))
       invalid(`not confirmed: the batch id must be given exactly as --confirm; nothing was ${operation === "issue" ? "issued" : "certified"}`);
     effect = Effect.scoped(Effect.gen(function* () {
       const controller = yield* BoundController.open({ database: config.controller.database,
         makeJournal: () => new FileControllerJournal(config.controller.journalDirectory, config.controller.journalName) }, kernelPorts(config));
-      if (operation === "issue") {
-        const batch = yield* controller.issue(bid as string);
+      if (issue?.operation === "issue") {
+        const current = yield* controller.batch(issue.bid);
+        if (current.space !== "@" + config.space) refuse("batch belongs to a different configured space");
+        const batch = yield* controller.issue(issue.bid, issue.feeRate);
         return { operation, ...batchView(batch), attempted: batch.attempted };
       }
       const certificates = yield* controller.verifyCertificates(bid as string);

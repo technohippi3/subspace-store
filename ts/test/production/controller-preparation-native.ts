@@ -27,7 +27,7 @@ export function saveNative(root: string, value: State): void {
 }
 export async function nativeServer(t: TestContext, root: string, pendingUrl: string, credential: string) {
   saveNative(root, { spaces: { "@space": { chain: null, root: null, txid: null, pending: false, idx: null, provingComplete: false, handles: [] } }, syncs: 0, parks: 0, commits: 0, pushes: 0, queued: [] });
-  const control = { delegate: "d".repeat(64) + ":0", broadcastDelegates: [] as string[],
+  const control = { delegate: "d".repeat(64) + ":0", broadcastDelegates: [] as string[], broadcastRates: [] as number[],
     before: undefined as ((path: string) => Promise<void>) | undefined, loseBefore: "", loseAfter: "", delayed: "", transform: undefined as ((path: string, value: unknown) => unknown) | undefined,
     after: undefined as ((path: string) => void) | undefined };
   const apply = async (path: string, body: unknown): Promise<unknown> => {
@@ -95,6 +95,7 @@ export async function nativeServer(t: TestContext, root: string, pendingUrl: str
       if (!space.pending || !space.root || space.txid) throw Error("recording commitment is not broadcastable");
       space.txid = createHash("sha256").update("recording-broadcast-" + space.root).digest("hex");
       control.broadcastDelegates.push(control.delegate);
+      control.broadcastRates.push((body as { fee_rate: number }).fee_rate);
       space.raw = "aa" + space.txid; space.pending = false; saveNative(root, state);
       return { txid: space.txid };
     }
@@ -124,6 +125,15 @@ export async function nativeServer(t: TestContext, root: string, pendingUrl: str
       return { handles: rows.slice((page - 1) * 100, page * 100), total: rows.length, page, per_page: 100, total_pages: Math.ceil(rows.length / 100) };
     }
     if (parsed.pathname.includes("/handles/")) return space.handles.find(h => h.name === decodeURIComponent(parsed.pathname.split("/").at(-1)!)) ?? null;
+    if (parsed.pathname.endsWith("/rollback-local")) {
+      if (!space.root || space.txid || !space.pending) throw Error("no known-unsent root");
+      for (const handle of space.handles.filter(h => h.commitment_root === space.root)) {
+        handle.status = "staged"; handle.commitment_root = null; handle.commitment_idx = null;
+      }
+      space.root = space.chain; space.idx = space.idx === 0 ? null : space.idx! - 1;
+      space.pending = false; saveNative(root, state);
+      return { success: true };
+    }
     if (parsed.pathname.endsWith("/park")) {
       const value = body as { handles: string[]; parked: boolean }; state.parks++; let updated = 0;
       for (const handle of space.handles) if (handle.commitment_root === null && value.handles.includes(handle.name)) { handle.parked = value.parked; updated++; }

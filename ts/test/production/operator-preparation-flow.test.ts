@@ -48,7 +48,7 @@ test("O185: a paid checkout reaches a restartable checkpoint through the shipped
   const controlScript = fileURLToPath(new URL("./subs-control.mjs", import.meta.url));
   let buyerPort = 0, nativeUrl = "", nativeControl: Awaited<ReturnType<typeof nativeServer>>["control"] | null = null;
   const writeConfiguration = (operatorUrl: string) => writeFileSync(configuration, JSON.stringify({
-    version: 1, space: "space",
+    version: 1, space: "space", minimumFeeRateSatVb: 1, maximumFeeRateSatVb: 4,
     store: { url: operatorUrl, operatorTokenPath: operatorCredential, database: f.config.database, journalDirectory: f.config.journalDirectory },
     controller: { database: join(f.root, "controller.db"), journalDirectory: controllerJournal, journalName: "controller" },
     subs: { url: nativeUrl, dataDirectory: join(f.root, "subs-data") },
@@ -114,7 +114,7 @@ test("O185: a paid checkout reaches a restartable checkpoint through the shipped
       saveNative(f.root, intact);
       const restored = await controller(f.root, emptyPath, configuration, "inspect", "b1");
       assert.equal(restored.state, "checkpointed"); assert.equal(restored.root, prepared.root);
-      const issued = await controller(f.root, emptyPath, configuration, "issue", "b1", "--confirm", "b1");
+      const issued = await controller(f.root, emptyPath, configuration, "issue", "b1", "--fee-rate", "1", "--confirm", "b1");
       assert.equal(issued.state, "broadcast"); assert.match(String(issued.txid), /^[0-9a-f]{64}$/); assert.equal(issued.attempted, 1);
       const certified = await controller(f.root, emptyPath, configuration, "certify", "b1", "--confirm", "b1");
       assert.equal(certified.state, "final");

@@ -9,8 +9,8 @@ const entries = 24_002, maxBytes = 1024 * 1024;
 const encrypted = Buffer.from("SSREC1\0");
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 function reject(message: string): never { throw new Error(message); }
-function openObject(file: string) {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+function openObject(file: string, suppressAtime = false) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (suppressAtime ? constants.O_NOATIME : 0));
   try {
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1 || st.size < encrypted.length || st.size > maxBytes) reject("fixture object rejected");
@@ -32,7 +32,7 @@ function stage(history: string, scratch: string) {
     mkdirSync(destination, { mode: 0o700 });
     for (const [i, name] of files.entries()) {
       if (group === "store" ? name !== String(i + 1).padStart(16, "0") + ".json" : !/^[0-9a-f]{64}$/.test(name)) reject("fixture name differs");
-      const input = openObject(join(source, name));
+      const input = openObject(join(source, name), true);
       let bytes: Buffer;
       try { bytes = readFileSync(input); } finally { closeSync(input); }
       const hash = sha(bytes);
@@ -54,7 +54,7 @@ function stage(history: string, scratch: string) {
   }
   syncDirectory(scratch);
 }
-function measure(dir: string, count: number) {
+function measure(dir: string, count: number, suppressAtime: boolean) {
   const pages = [], syncTimes: number[] = [];
   const start = performance.now();
   let after = 0;
@@ -62,7 +62,7 @@ function measure(dir: string, count: number) {
     const pageStart = performance.now(), names = readdirSync(dir).sort().slice(after, after + count);
     let returned = 0, size = 0, fileSyncMs = 0;
     for (const name of names) {
-      const fd = openObject(join(dir, name));
+      const fd = openObject(join(dir, name), suppressAtime);
       try {
         const bytes = readFileSync(fd);
         const at = performance.now(); fsyncSync(fd);
@@ -79,26 +79,56 @@ function measure(dir: string, count: number) {
     after += returned;
   }
   syncTimes.sort((a,b) => a-b);
+  const fileSyncMs = pages.reduce((sum, p) => sum + p.fileSyncMs, 0);
+  const directorySyncMs = pages.reduce((sum, p) => sum + p.directorySyncMs, 0);
   return { elapsedMs: performance.now() - start, pages, fileSyncCount: syncTimes.length,
-    fileSyncMs: pages.reduce((sum,p) => sum+p.fileSyncMs,0), directorySyncMs: pages.reduce((sum,p) => sum+p.directorySyncMs,0),
+    fileSyncMs, meanFileSyncMs: fileSyncMs / syncTimes.length, directorySyncMs, meanDirectorySyncMs: directorySyncMs / pages.length,
     fileSyncP95Ms: syncTimes[Math.ceil(syncTimes.length * 0.95)-1], worstFileSyncMs: syncTimes.at(-1),
     worstPageMs: Math.max(...pages.map(p => p.pageMs)) };
 }
+// Resolve the scratch descriptor's mount, including bind mounts and stacked mountpoints.
+// Keep host paths, volume labels, network endpoints and credentials out of receipts.
+function mountOptions(raw: string) {
+  const publicValues = /^(?:errors|data|commit|discard|compress|compress-force|journal_checksum|lazytime|atime|nodatacow|sunit|swidth|attr2|logbufs|logbsize|retrans|timeo|vers|rsize|wsize)$/;
+  return raw.split(",").map(option => {
+    const equal = option.indexOf("=");
+    if (equal < 0) return /^[a-z0-9_-]+$/i.test(option) ? option : "<redacted>";
+    const key = option.slice(0, equal), value = option.slice(equal + 1);
+    if (!/^[a-z0-9_-]+$/i.test(key)) return "<redacted>";
+    return key + "=" + (publicValues.test(key) && /^[a-z0-9.:-]+$/i.test(value) ? value : "<redacted>");
+  });
+}
+function scratchMount(dir: string) {
+  const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const info = readFileSync(`/proc/self/fdinfo/${fd}`, "utf8");
+    const id = /^mnt_id:\s*(\d+)$/m.exec(info)?.[1];
+    const line = readFileSync("/proc/self/mountinfo", "utf8").split("\n").find(row => row.startsWith(id + " "));
+    if (!line) return reject("cannot identify the scratch filesystem");
+    const [pre, post] = line.split(" - "), mount = pre?.split(" ")[5], [type,, superblock] = post?.split(" ") ?? [];
+    if (!mount || !type || !superblock) return reject("invalid scratch mount metadata");
+    return { type, mountOptions: mountOptions(mount), superblockOptions: mountOptions(superblock) };
+  } finally { closeSync(fd); }
+}
 function main() {
-  const [input, parent, page, ...extra] = process.argv.slice(2);
-  if (!input || !parent || !page || extra.length || !["1024","2048","8192"].includes(page))
-    reject("usage: node measure-read-sync.ts HISTORY SCRATCH_PARENT 1024|2048|8192");
+  const [input, parent, page, order = "normal-first", ...extra] = process.argv.slice(2);
+  if (!input || !parent || !page || extra.length || !["2048","8192"].includes(page) || !["normal-first","noatime-first"].includes(order))
+    reject("usage: node measure-read-sync.mts HISTORY SCRATCH_PARENT 2048|8192 [normal-first|noatime-first]");
+  if (process.platform !== "linux" || typeof constants.O_NOATIME !== "number") reject("Linux O_NOATIME is required");
   const history = realpathSync(input), target = realpathSync(parent), rel = relative(history, target);
   if (!rel.startsWith(".." + sep) && rel !== "..") reject("scratch parent overlaps history");
   if (!lstatSync(target).isDirectory()) reject("scratch parent must exist");
-  const own = mkdtempSync(join(target, "o149-sync-"));
-  try {
-    stage(history, own);
-    const store = join(own, "store");
-    const first = measure(store, Number(page)), second = measure(store, Number(page));
-    console.log(JSON.stringify({ version: 1, historySha256, node: process.version, pageEntries: Number(page),
-      entries, first, second }));
-  } finally { rmSync(own, { recursive: true, force: true }); }
+  const mount = scratchMount(target), modes = [];
+  for (const noatime of order === "normal-first" ? [false, true] : [true, false]) {
+    const own = mkdtempSync(join(target, "o149-sync-"));
+    try {
+      stage(history, own);
+      const store = join(own, "store"), first = measure(store, Number(page), noatime), warm = measure(store, Number(page), noatime);
+      modes.push({ mode: noatime ? "O_NOATIME" : "normal", first, warm });
+    } finally { rmSync(own, { recursive: true, force: true }); }
+  }
+  console.log(JSON.stringify({ version: 2, historySha256, node: process.version, pageEntries: Number(page),
+    entries, mount, order, modes }));
 }
 try { main(); } catch (error) {
   // OS errors can include the operator's paths. Emit only a code in that case.

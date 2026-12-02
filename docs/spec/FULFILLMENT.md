@@ -87,9 +87,10 @@ never falls back to anonymous fulfillment.
 The independent model imports no production code. Shipped publisher/client,
 TypeScript controller and real store tests use recording subs/relay/spaced RPCs
 and recording verifier results: these prove ordering/recovery, not real relay
-or cryptographic verification. The TypeScript controller's current normalized
-boundary accepts only the batch root at its mined height; later relay roots
-remain unported. Its recovery tests use real SQLite and journals with a
+or cryptographic verification. The TypeScript controller checks the original root at its mined height.
+For a later root it verifies inclusion at the claimed height and waits
+for 150 blocks of depth, 144 blocks of anchor coverage and a sovereign
+recipient before the store callback. Its recovery tests use real SQLite and journals with a
 recording relay to prove exact journal ordering, unacknowledged fulfillment
 recovery and immutable first receipts. A normalized recording publication port
 now proves invalid-input suppression, chain continuity, journal-before-call

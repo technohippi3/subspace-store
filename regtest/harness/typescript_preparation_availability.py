@@ -71,7 +71,7 @@ def qualify(run, buyer, operator, command, runner_file, wait):
     prepared = command("prepare", SPACE_A)
     step("same paid member enters a fresh proved checkpointed batch", {"fresh": prepared["bid"] != bid, "members": prepared["members"], "state": prepared["state"]},
          {"fresh": True, "members": [survivor_oid], "state": "checkpointed"})
-    issued = command("issue", prepared["bid"], "--confirm", prepared["bid"])
+    issued = command("issue", prepared["bid"], "--fee-rate", "1", "--confirm", prepared["bid"])
     step("surviving paid member reaches one bound issuance", issued["state"], "broadcast")
     run.mine(187)
     certified = command("certify", prepared["bid"])

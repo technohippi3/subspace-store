@@ -17,7 +17,7 @@ test("A1: issuing requires a checkpointed batch and an exact batch ID", async (t
     assert.equal(w.batch().state, "proved"); assert.equal(sends(w), 0);
     await w.confirm("continue");
     for (const tail of [[], ["--confirm", "b2"], ["--confirm", ""], ["--confirm", " b1"]]) {
-      await assert.rejects(w.cli(["issue", "b1", ...tail]), /not confirmed/);
+      await assert.rejects(w.cli(["issue", "b1", "--fee-rate", "1", ...tail]), /not confirmed/);
       assert.equal(w.batch().state, "checkpointed"); assert.equal(w.proxy.control.creates, 0);
       assert.equal(sends(w), 0);
     }
@@ -58,5 +58,31 @@ test("A5: the seller command sends exactly the reviewed refund after exact group
     assert.equal((await w.call(["--confirm", w.id])).txid, w.txid);
     assert.equal(w.sent.length, 1);
     assert.deepEqual(w.paths, [`GET /operator/refunds/${w.id}`, `POST /operator/refunds/${w.id}/broadcast`]);
+  });
+});
+
+test("A4: shipped issue accepts only a bounded reviewed fee and forwards that rate once", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    const confirm = ["--confirm", "b1"];
+    for (const flags of [confirm, ["--fee-rate"], ["--fee-rate", "3"], ["--fee-rate", "0", ...confirm],
+      ["--fee-rate", "5", ...confirm], ["--fee-rate", "1.5", ...confirm], ["--fee-rate", "-1", ...confirm],
+      ["--fee-rate", "3", "--fee-rate", "3", ...confirm], ["--fee-rate", "3", ...confirm, ...confirm],
+      ["--fee-rate", "3", "--confirm", "b2"], ["--fee-rate", "3", ...confirm, "--unknown", "2"]]) {
+      await assert.rejects(w.cli(["issue", "b1", ...flags]), /invalid:|not confirmed|explicit.*fee|duplicate attended|unknown attended/);
+      assert.equal(w.batch().state, "checkpointed");
+    }
+    await assert.rejects(w.cli(["issue", "b0", ...confirm, "--fee-rate", "3"]), /unknown attended controller batch/);
+    for (const [minimum, maximum] of [[0, 4], [4, 3], [1, 100001]] as const) {
+      Object.assign(w.config, { minimumFeeRateSatVb: minimum, maximumFeeRateSatVb: maximum }); w.save();
+      await assert.rejects(w.cli(["issue", "b1", ...confirm, "--fee-rate", "3"]), /bounded issuance fee range/);
+    }
+    Object.assign(w.config, { space: "other", minimumFeeRateSatVb: 1, maximumFeeRateSatVb: 4 }); w.save();
+    await assert.rejects(w.cli(["issue", "b1", ...confirm, "--fee-rate", "3"]), /different configured space/);
+    w.config.space = "space"; w.save();
+    assert.equal(w.proxy.control.creates, 0); assert.equal(sends(w), 0);
+    const result = await w.cli(["issue", "b1", ...confirm, "--fee-rate", "3"]);
+    assert.equal(result.state, "broadcast"); assert.equal(result.bid, "b1");
+    assert.equal(w.batch().fee_rate, 3); assert.deepEqual(w.native.control.broadcastRates, [3]);
   });
 });

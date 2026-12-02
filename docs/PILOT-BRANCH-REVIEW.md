@@ -1,5 +1,93 @@
 # Pilot branch review, 2026-12-02
 
+The first full run on the revised local candidate passed 804 of 808 TypeScript
+tests on Node 24.14.0. The first Python run passed 355 of 355 in 212.663
+seconds. The TypeScript check and 459-case development check passed. The
+full suite and sandbox shared the development machine. O146, O148, O181
+and O183 shared one SSH fixture read at offset 5,120 that timed out
+after 5.006 s. The same SSH fixture passed its separate rerun in 32.759 s. O149 restored in 58.041 s. Its separate live guard took
+21.694 s. The preceding
+baseline commit passed 796 of 803 TypeScript tests here and 355 of 355
+Python tests on its first run. In that baseline run the unnamed mined
+shortfall test recorded a transaction lookup connection reset after 9 ms.
+O146, O148, O181 and O183 shared a first-page SSH timeout at 5.006 s.
+O147's separate helper pagination test hit its subprocess deadline of
+30 s. The O149 restore took 61.204 s with a separate 18.267 s guard.
+
+The first complete sandbox receipt covered 380 of 447 requirements in
+924.386 s across 78 files. The receipt matches the manifest in
+order and retains every previous case. New cases are A4, L6, L9, O10, O54, X2, Z7.
+The first pilot gate listed 69 missing. Its case map assigned L6 and L9
+to a different file. Pointing those two rows to the file that exercised
+the shipped commands and rerunning the gate on the same receipt gave
+67 missing. All 13 checker unit tests passed. The gate exited 1 and the local receipt reports
+`uncommitted`. Release credit remains zero. The first focused command
+run passed 7/7, including the A1 regression. The reference capture and
+pinned Z7 replay each passed their first focused test.
+
+The local branch `review/pilot-pr25` starts at PR25 (`ca28ea1`) and
+retains the PR30 package-fixture dependency. Commit `d6f4322` preserves
+the previous reviewable state. The available checkout could establish one
+historical snapshot across the preceding rounds. The branch excludes the
+41 unreviewed regtest evidence files and the deferred release document.
+The original source branch remains at `a0bd72e`.
+
+The round changed the issue CLI and configuration, controller preparation
+and release adapters, fulfillment checks, test peers and existing regtest
+callers, and the recovery measurement tool and procedure. The seven new
+assertion comparisons appear below. The Z7 SQLite backup has SHA-256
+`c0b29759da75833bb01c58125c8ddb8558370d99dfa41c7ea9ad8f605aac9a69`.
+The release checker, sandbox manifest and runner, runtime page size,
+helper and installed timeout retain their previous contents.
+
+## Alternating page-size comparison on development storage
+
+Ten trials qualified in alternating order. Each used a fresh recovery container,
+the same pinned Node and helper, and one common encrypted starting history
+for this series. The recorded production hashes were identical within each setting. Across settings only the page-limit source differed in the disposable copy.
+A process monitor sampled for other test jobs during setup, restore and the
+live guard. Each included trial had zero observed competing-test samples.
+The observation rules and alternating order were applied without looking at
+the restore time. Ordinary workstation background activity was possible.
+
+| Pair | 2,048 total (s) | Longest page request (s) | 8,192 total (s) | Longest page request (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 66.978 | 3.640 | 47.630 | 7.252 |
+| 2 | 65.769 | 10.196 | 52.570 | 12.149 |
+| 3 | 69.583 | 11.533 | 48.489 | 7.104 |
+| 4 | 53.765 | 2.774 | 61.443 | 19.431 |
+| 5 | 66.439 | 7.248 | 47.120 | 7.094 |
+
+Restore total ends at the acknowledged application receipt. The live guard
+runs separately. Page requests include client startup, SSH, transfer and
+decode. At 2,048, 1/5 met the one-minute target. At 8,192, 4/5 met
+it. Across 23 attempts, 11 overlapped other tests and two quiet attempts occurred outside the required alternating order. The local trial ledger gives every total, longest
+page request, SSH time and selection reason. Trial 17 at 2,048 hit the
+180-second outer harness deadline under load. It produced no partial page
+trace, so the failing operation is unknown. The earlier confirmed 30.020 s
+journal-read timeout remains a separate observation. The runtime default is
+8,192. Repeat the selected setting and the complete restore on the intended
+journal host before treating either timing or durability as qualified.
+
+### Access-time comparison on the development filesystem
+
+Each order starts with a newly copied, flushed set of the original pinned
+24,004 ciphertext files. Each mode has its own scratch copy. The probe
+timed file and directory syncs separately. The table gives mean elapsed
+milliseconds per file sync. Ordinary directory access applies in both modes.
+The two accepted probes had no detected competing test workload.
+
+| First mode in the run | File-open mode | First pass (ms/sync) | Warm pass (ms/sync) |
+| --- | --- | ---: | ---: |
+| normal-first | normal | 1.097 | 0.326 |
+| normal-first | O_NOATIME | 0.319 | 0.316 |
+| noatime-first | O_NOATIME | 0.318 | 0.317 |
+| noatime-first | normal | 1.129 | 0.320 |
+
+Scratch filesystem type was `ext4`, with mount options `rw,nosuid,nodev,relatime` and superblock options `rw,errors=remount-ro,stripe=<redacted>`. The raw receipts include per-page and directory sync timings. The probe scratch and the Docker data root have different filesystem device IDs on this machine. These figures cannot be substituted for the helper timings inside the restore container. On this ext4 mount ordinary first reads cost about 1.1 ms per file sync. Suppressing access-time updates brought first reads to about 0.32 ms in both orders. Warm reads also cost about 0.32 ms. Repeat this comparison on the journal host alongside the full restore before selecting a mount or durability change.
+
+## Previous 373-case candidate
+
 The first complete candidate TypeScript run passed 803 of 803 tests
 on Node 24.14.0 in 632.553 seconds. It used the ordinary 8,192-entry
 setting. O149 completed in 59.175 seconds against the 60-second limit,
@@ -28,12 +116,11 @@ development gate rejected 11 declarations written with unparenthesized
 callback parameters. The tests now use its recognized unconditional
 callback spelling.
 
-The source checkout is at `a0bd72e`. The detached PR25 review candidate
-is at `ca28ea1` with the PR30 fixture support. Neither checkout has staged changes.
+At the end of that round the source checkout was at `a0bd72e` and the detached PR25 candidate was at `ca28ea1` with the PR30 fixture support. Both indexes were empty.
 The local disposition covers all 235 paths across the two checkouts
-(227 on the source tree). The workspace_owner retains the branch choice.
+(227 on the source tree). The local branch decision followed this round.
 
-## Scope of this round
+## Scope of the 373-case round
 
 Fourteen source, test and documentation paths changed in the working
 trees. The manifest adds two test files. Three existing case files add
@@ -49,14 +136,13 @@ receipts and the ciphertext transfer archive are under ignored evidence.
 
 ## Smaller journal pages on development storage
 
-All 15 restores completed. Each of five blocks used all three page limits in
-rotating order with the same starting ciphertext. The 60-second requirement
-passed in zero of five at 1,024, three of five at 2,048 and one of five at
-8,192. At 2,048 the median was 59.169 s and the slowest restore took 78.532 s.
-The longest SSH page fell from 27.171 s at 8,192 to 10.151 s at 2,048 and
-5.854 s at 1,024. No page hit the 30-second timeout in these trials. A
-previous 8,192-entry run did time out. These samples cannot establish a
-timeout rate on the intended storage.
+In the preceding round trials 1–8 fell in the mixed-load development
+window. Trials 9–15 followed the sandbox run. Among those later trials,
+2,048 completed in 57.944, 56.730 and 59.169 seconds, all below one
+minute. At 8,192 the two results were 59.944 and 62.953 seconds. At
+1,024 both exceeded 70 seconds. The 78.532-second result at 2,048
+belongs to the earlier window. Neither window provided an independently
+monitored idle host. The best 2,048 margin was 3.270 seconds.
 
 Each row is a fresh app database and recovery container on development
 storage. The starting history has 24,002 records for 10,000 orders. A
@@ -64,7 +150,11 @@ restore reads the history, appends its recovery record, then reads it back.
 The harness changed the page constant only in a disposable source copy.
 The recorded runtime hashes differ only at that file. All trials used the
 same helper, 8 MiB byte cap, 30-second operation timeout and live guard.
-The first group of trials shared the machine with development checks.
+Times below are local log creation to completion, including fixture setup
+and guard. The focused boundary log spans 17:00:31–17:01:03, Python spans
+17:13:30–17:15:49 and the sandbox spans 17:13:30–17:26:00. The sync probe
+spans 17:18:16–17:19:37. The windows identify recorded overlap, with no
+per-second competing-workload telemetry for that round.
 The full candidate suite began after all fifteen measured restores.
 A diagnostic driver was interrupted after trial 3 had written its receipt.
 The driver resumed at trial 4 with the same initial history and fixture key.
@@ -75,23 +165,30 @@ slowest client read. On several smaller-page trials the append took longer
 than any read. Restore wall time excludes setup and the subsequent live
 guard. All durations are in seconds.
 
-| Trial | Page entries | Longest client request (s) | Slowest client read (s) | Read offset | Longest answered SSH page (s) | Restore wall (s) | Outcome |
-| ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | 1,024 | journal-read 5.243 | 5.243 | 0 | 5.107 | 71.115 | completed over 60 s |
-| 2 | 2,048 | journal-read 9.486 | 9.486 | 0 | 9.233 | 69.849 | completed over 60 s |
-| 3 | 8,192 | journal-read 27.606 | 27.606 | 0 | 27.171 | 69.124 | completed over 60 s |
-| 4 | 2,048 | journal-read 10.332 | 10.332 | 20,480 | 10.151 | 78.532 | completed over 60 s |
-| 5 | 8,192 | journal-read 20.947 | 20.947 | 16,177 | 19.985 | 75.045 | completed over 60 s |
-| 6 | 1,024 | journal-read 5.386 | 5.386 | 1,024 | 5.211 | 86.045 | completed over 60 s |
-| 7 | 8,192 | journal-read 16.036 | 16.036 | 16,177 | 15.069 | 77.658 | completed over 60 s |
-| 8 | 1,024 | journal-append 3.611 | 2.524 | 23,552 | 1.440 | 69.163 | completed over 60 s |
-| 9 | 2,048 | journal-append 3.630 | 2.999 | 22,528 | 1.972 | 57.944 | completed within 60 s |
-| 10 | 8,192 | journal-read 14.809 | 14.809 | 16,177 | 13.949 | 59.944 | completed within 60 s |
-| 11 | 2,048 | journal-append 3.597 | 2.896 | 22,528 | 2.082 | 56.730 | completed within 60 s |
-| 12 | 1,024 | journal-append 3.758 | 2.539 | 23,552 | 1.201 | 70.897 | completed over 60 s |
-| 13 | 2,048 | journal-append 3.706 | 3.097 | 22,528 | 2.165 | 59.169 | completed within 60 s |
-| 14 | 1,024 | journal-read 5.996 | 5.996 | 17,408 | 5.854 | 79.869 | completed over 60 s |
-| 15 | 8,192 | journal-read 20.282 | 20.282 | 7,985 | 19.844 | 62.953 | completed over 60 s |
+### Earlier mixed-load window
+
+| Trial | Local fixture interval | Page entries | Longest client request (s) | Slowest client read (s) | Read offset | Longest answered SSH page (s) | Restore wall (s) | Outcome |
+| ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 16:55:01–16:58:24 | 1,024 | journal-read 5.243 | 5.243 | 0 | 5.107 | 71.115 | completed over 60 s |
+| 2 | 16:58:24–17:01:10 | 2,048 | journal-read 9.486 | 9.486 | 0 | 9.233 | 69.849 | completed over 60 s |
+| 3 | 17:01:10–17:03:30 | 8,192 | journal-read 27.606 | 27.606 | 0 | 27.171 | 69.124 | completed over 60 s |
+| 4 | 17:11:46–17:14:33 | 2,048 | journal-read 10.332 | 10.332 | 20,480 | 10.151 | 78.532 | completed over 60 s |
+| 5 | 17:14:34–17:17:20 | 8,192 | journal-read 20.947 | 20.947 | 16,177 | 19.985 | 75.045 | completed over 60 s |
+| 6 | 17:17:20–17:20:22 | 1,024 | journal-read 5.386 | 5.386 | 1,024 | 5.211 | 86.045 | completed over 60 s |
+| 7 | 17:20:22–17:22:55 | 8,192 | journal-read 16.036 | 16.036 | 16,177 | 15.069 | 77.658 | completed over 60 s |
+| 8 | 17:22:55–17:26:03 | 1,024 | journal-append 3.611 | 2.524 | 23,552 | 1.440 | 69.163 | completed over 60 s |
+
+### After the preceding sandbox run
+
+| Trial | Local fixture interval | Page entries | Longest client request (s) | Slowest client read (s) | Read offset | Longest answered SSH page (s) | Restore wall (s) | Outcome |
+| ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 9 | 17:26:03–17:28:33 | 2,048 | journal-append 3.630 | 2.999 | 22,528 | 1.972 | 57.944 | completed within 60 s |
+| 10 | 17:28:33–17:30:43 | 8,192 | journal-read 14.809 | 14.809 | 16,177 | 13.949 | 59.944 | completed within 60 s |
+| 11 | 17:30:43–17:33:10 | 2,048 | journal-append 3.597 | 2.896 | 22,528 | 2.082 | 56.730 | completed within 60 s |
+| 12 | 17:33:10–17:36:01 | 1,024 | journal-append 3.758 | 2.539 | 23,552 | 1.201 | 70.897 | completed over 60 s |
+| 13 | 17:36:01–17:38:31 | 2,048 | journal-append 3.706 | 3.097 | 22,528 | 2.165 | 59.169 | completed within 60 s |
+| 14 | 17:38:31–17:41:20 | 1,024 | journal-read 5.996 | 5.996 | 17,408 | 5.854 | 79.869 | completed over 60 s |
+| 15 | 17:41:20–17:43:47 | 8,192 | journal-read 20.282 | 20.282 | 7,985 | 19.844 | 62.953 | completed over 60 s |
 
 Measure 2,048 alongside the installed 8,192 on the intended recovery
 filesystem first. The smaller setting reduced the worst observed request
@@ -102,7 +199,7 @@ durability design and production constant remain under review.
 
 The no-network TypeScript probe stages and replays only the checksummed
 synthetic ciphertext in fresh scratch. A development smoke test at
-1,024 recorded 26.982 s of file sync on the first pass and 7.550 s on
+1,024 during the sandbox run recorded 26.982 s of file sync on the first pass and 7.550 s on
 the second. It read all 24,002 files in each pass. Overlapping input
 and scratch and a truncated fixture were refused. Intended host
 measurements belong to the operator and remain outstanding.
@@ -628,8 +725,39 @@ the syscall in progress, or establish that the earlier attempt 3 in the
 phase table failed on the same page. This mixed-workload loop measures no
 field failure rate.
 
+## Sync budget from the five completed phase profiles
+
+The following counts are derived from the helper implementation and observed requests on a fresh fixture without retries. At 8,192, the two full scans returned 24,002 and 24,003 records. An
+append readback returned one more. Each scan also read and synced one
+lookahead object before applying the byte cap. That makes 48,008 file
+syncs across eight journal-read calls, each of which also syncs its
+directory. That accounts for 48,016 journal object and directory syncs.
+The helper also calls its durable publication routine for its installation ID on every request. The
+fresh container's first marker publication syncs three times, and seven
+exact retries sync four times each. The timed page phase therefore
+contains 48,047 syncs. Four blob gets (six each) and one new append
+(seven) bring the remote helper total to 48,078 before the live guard.
+Those additional 31 syncs are in the measured remainder. At 2,048, barring byte-cap lookahead, the 48,006
+returned files still need a sync each. Smaller pages change round trips
+and directory syncs while preserving that work.
+
+Subtracting page-sync time from each restore wall gave remainders of
+22.417, 25.921, 24.796, 24.570 and 25.622 seconds. Holding those costs
+fixed leaves 34.079–37.583 seconds for page sync. Dividing by 48,047
+gives a strict mean below 0.709–0.782 ms per page-path sync, depending
+on the run. About 0.71 ms is the tightest measured budget. File and
+directory syncs have different costs, and this budget is conditional on
+the observed non-sync work.
+
 ## Deferred proposal for journal page durability
 
+When this proposal is reopened, compare the durable-marker scheme with
+the auditor’s unreviewed suggestion of one filesystem-wide sync per page.
+Assess whether it flushes the relevant objects and namespace, how delayed
+write errors are attributed, effects on unrelated writers on the same
+filesystem, and whether partial writes, gaps and unacknowledged appends
+still fail closed after a crash. A filesystem-wide flush can change the
+cost of each operation. Neither alternative has acceptance evidence.
 Measure smaller pages and sync on the intended filesystem before considering a durability change.
 
 In the five completed O149 profiles on development container storage, file
@@ -724,11 +852,10 @@ cancellation and resume after a lost answer. O15 checks the intermediate
 store state on both sides of reply loss and restarts twice. The Python
 comparisons are retained.
 
-For installation, the normal controller composition also needs the live
-release/rollback and ordinary uncertain-broadcast readback adapters. The
-release and readback algorithms accept native ports today. The CLI omits
-those ports, and offline recovery's RPC readback serves a different entry
-point. A test that supplies a recording peer does not qualify this wiring.
+At the 373-case review the normal controller composition omitted both the live
+release/rollback ports and ordinary uncertain-broadcast readback. The next
+round wired the native release and rollback ports. Installed uncertain-send
+readback and recovery still need separate qualification.
 [Controller composition](../ts/src/controller.ts) · [Controller kernel](../ts/src/controller/issuance.ts)
 · [Host recovery](../ts/src/runtime/controller-recovery.ts)
 
@@ -736,15 +863,19 @@ point. A test that supplies a recording peer does not qualify this wiring.
 
 The specification says “For a commitment that is the batch id, and for a
 refund the refund group id, typed at the prompt or given as `--confirm`.”
-It allows either input. The workspace_owner delegated the interface
-choice. The pilot uses the exact ID as an explicit argument. A1, A2 and A5
+It allows either input. On 2026-12-02 the workspace_owner answered the question about which
+interface to use with “as you see fit idk”, delegating the choice. The pilot uses the exact ID as an explicit argument. A1, A2 and A5
 therefore exercise the shipped parsers, including the reviewed refund
 transaction. Their Python prompt transcripts are outside the chosen pilot
-interface. A4 still needs the shipped issue command to accept the existing
-runner option `--fee-rate`, validate the operator’s value and forward it
-once to `BoundController.issue`. Today the shipped command accepts the
-batch and confirmation and uses the controller’s default rate of one. A6 and A10 retain the host and network binding
-work in the earlier disposition. [Attended commands](spec/PAYMENT-SPEC.md#checkout-and-the-attended-runner)
+interface. A4 now requires an explicit bounded fee on the shipped issue
+command. A6 and A10 retain the host and network binding work. [Attended commands](spec/PAYMENT-SPEC.md#checkout-and-the-attended-runner)
+
+Draft pilot-specification text for review: “For an attended pilot send,
+the operator must supply the exact object ID as `--confirm`. Missing or
+inexact confirmation refuses before the effect. The command does not
+prompt for input.” This draft has not been applied. A11 explicitly names
+the prompt for resume and rebroadcast. Review its pilot equivalent before
+crediting A11. [Attended reference cases](spec/PAYMENT-SPEC.md#checkout-and-the-attended-runner)
 
 The table compares executable assertions. Real store below means a local
 TypeScript store, its durable state and, where called, its HTTP listener.
@@ -765,7 +896,7 @@ boundary for each case. Existing Python comparisons are retained.
 | B2 | The pilot equivalent rejects unsupported quota configuration, reused recipient and proof fields, then rechecks the cancelled binding and keeps only the survivor. | Checks all three refusals, unaltered order count, the paid successor and no parent send. | Release uses the test composition. A real native rollback and package admission remain. |
 | B4 | Reopening a checkpoint before a payment loses depth triggers a fresh check, survivor and retained reserve. | Exits the preparation process, changes funding, reopens for issue and checks rebuilt state, child membership, reserve and no send. | Fixture supplies release. The separate host reconstruction in the model remains a recovery-gate exercise. |
 | B7 | The settled delegate changes after freeze. The reference records the new delegate in both the broadcast and journaled intent. | Changes the native peer's delegate after checkpoint. Its broadcast records the consumed outpoint. Checks it against the database and journal. | No native transaction is constructed or mined by this peer. |
-| X2 | Cancelling while the prover is busy must allow preparation, rebuild to the paid successor without a send, and permit the actual refund. | An unnamed regression cancels during the native proof read and checks the refund broadcasts once. The controller records proved, then refuses to checkpoint because a member is no longer batchable. | Open. Preparation and known-unsent release must allow a safe successor at this boundary. No case credit. |
+| X2 | A cancellation while proving rebuilds the known-unsent parent around the other paid buyer, leaves the original refundable and sends nothing. | Cancels while the proof request is blocked. Shipped continuation checkpoints the frozen binding. Issue rechecks eligibility, rolls back once and journals a successor containing only the paid buyer. The cancellation refund broadcasts once. No commitment is sent. | The controller uses its native HTTP adapter. Native rollback, refund wallet and proof completion have recording peers. Requires installed native services and a mined refund. |
 | X3 | Cancel-first excludes the cancelled buyer. Issue-first locks them. A concurrent attempt ends in one of these two consistent states. | Runs both serial orders and the concurrent race through the real store, checks the buyer state, send count and survivor when cancellation wins. | Recorded release and native send. |
 | X5 | Days of absent mempool evidence fail to adopt. The uncertain batch remains locked and cannot be cancelled. | Advances the recorded clock and tip, supplies negative readback and checks refusal, uncertain state and one original send. | Ordinary CLI readback and live mempool/wallet observations remain open. |
 | X6 | A mined transaction is reorged out. Watch returns to broadcast and cancellation stays locked. | Reopens watch against mined then absent chain facts, verifies both phases, cancel refusal and one send. | Production watch method uses a recording chain in a test command. |
@@ -778,29 +909,34 @@ boundary for each case. Existing Python comparisons are retained.
 | O44 | Drop either certificate reply, die after acknowledgment, or verify a later covered root. On retry both certificates are verified, delivered and available. | Real certify subprocesses exercise all four cases. Checks both result IDs and verdicts, ready orders, downloadable bytes and one send. | The native message, verifier and root inclusion service are recording peers. |
 | O45 | Chain change during verification, wrong recipient, dependent zone, verifier exit and malformed boolean must leave both downloads unavailable. | Supplies each fact through the native listener. Checks command refusal or per-member rejection, zero certificate callbacks, neither download and one send. | Actual verifier process, certificate bytes and chain continuity need installed qualification. |
 | O53 | Recover lost fulfillment replies and process death on either side of local delivery recording. No outstanding orders and exactly one publish and send. | Uses shipped publish and fulfill in new processes. Retries all four faults, checks both real store orders fulfilled and an empty outstanding list. | Recording publication and relay lookup. The installed relay and buyer wallet remain open. |
-| O54 | Temporary publication, immature later root, bad verifier or changing chain cannot fulfill. The specification also requires waiting for a sound immature root. | An unnamed test exercises seven negative inputs. Ready orders remain undelivered. A later root raises an unsupported-root error. | Open. Implement later-root inclusion, maturity and coverage at relay confirmation, including waiting and eventual acceptance. No case credit. |
+| O54 | Temporary publication, a later immature root, invalid verifier evidence or chain change cannot fulfill. | Drives the shipped fulfill command for temporary publication, an included immature root, absent or wrong-height inclusion, wrong recipient, dependent zone, verifier error, malformed verdict and a changed tip. No callback occurs. Both orders stay ready. Only the included immature root reports waiting. | Local HTTP peers supply chain inclusion and verifier facts. Installed verifier, real relay and chain continuity remain to demonstrate. |
 | A1 | Missing/inexact confirmation and a batch still at proved are refused without effects. | Shipped issue rejects missing, wrong, empty and whitespace-prefixed flags as well as an explicitly confirmed proved batch. No entry or send. | File-defined configuration and recording peers. Prompt transcript outside the selected interface. |
 | A2 | Missing or wrong group confirmation gives zero store calls. | Shipped seller rejects missing, wrong and case-changed group flags with the correct reviewed txid. Checks zero HTTP requests and zero sends. | Fixture runtime and token. Installed launcher and credential provisioning remain. |
 | A5 | Exact group confirmation calls broadcast once. | Shipped seller reads the reviewed receipt, posts one broadcast for that group and returns the exact reviewed txid. Checks one wallet send. | Recording wallet, runtime and token. The package demonstration still needs a refund confirmed by Core. |
+| A4 | The exact confirmed checkpointed batch issues once at the operator's explicit fee. | The shipped command rejects missing, duplicated, malformed, fractional and out-of-range inputs, wrong confirmation, bad bounds and cross-space operation before entry or send. A valid request records 3 sat/vB in the batch and reaches native broadcast once at 3. | Recording native wallet. Generated installed configuration and fee selection on an actual transaction need package qualification. |
+| L6 | Original commitment at final depth with only 138 blocks of anchor coverage holds readiness, publication and fulfillment without pausing. At 144 readiness succeeds. | Drives shipped certify, publish and fulfill against the same bound order. Reads the issuing state, pause and alerts, zero publications, rejected fulfillment and final ready state after advancing the anchor. | Recording chain and verifier. Requires real anchor and installed certificate verification. |
+| L9 | A later relay root at depth 149 waits. At 150, inadequate anchor coverage still waits. Once final, covered and sovereign, delivery completes without a pause. | Holds coverage, depth and sovereignty in turn, checking the ready order and zero callbacks each time. The mature sovereign result fulfills once, with one publication and one commitment send. | The actual relay, native verifier and chain index need package and device qualification. |
+| O10 | Python inspects the store, refuses a send with either journal down, retains the issuing status and sends once after recovery. | Reads the converted binding, loses an entry reply and observes journaled issuing. Disables the controller and store journals independently. The shipped issue command makes zero attempts in either outage, then sends once for the same entry key. | File controller journal, real store and HTTP. Installed off-host SSH failures and wallet effects remain. |
+| Z7 | A live Python SQLite backup preserves the first acknowledged price. Recovery reads the later journal entry and restores the newer price. | Opens the exact reference backup, checks its SHA-256, acknowledged first entry and original price. Appends a second acknowledged price using the TypeScript store. Restoring the pinned backup yields the newer price, sequence two and exactly two journal entries. | Uses saved Python output and the production SQLite/file journal. The ordinary cross-language test retains the live backup operation. An installed host restore is separate. |
 
 The 20 previously described as test-only yielded 18 named tests and two
 unnamed regressions for production gaps. The confirmation choice adds
 three named tests. Alongside the four previous cases this accounts for 25
-of the original 30. The five open cases are A4, A6, A10, X2 and O54.
+of the original 30 at that review. This round adds A4, X2 and O54. A6 and A10 still need production host and network binding.
 [Python controller scenarios](../ts/test/production/controller-case-scenarios.mjs) ·
 [Attended reference](../tests/test_runner.py) · [Checkpoint reference](../tests/test_controller_host.py) ·
 [Issuance model scenarios](../tests/test_issuance.py) · [Fulfillment requirements](spec/FULFILLMENT.md)
 
 ## Branch and launch priorities
 
-1. Use the detached PR25 overlay as the proposed review base. PR30 supplies
+1. Use the local `review/pilot-pr25` branch from PR25 for review. PR30 supplies
    the package fixture progress module. Removing it produced TS2307. The
    package suite passed on the second of two runs with PR33 omitted, and
    neither tree reliably met O149 in isolation. The timing evidence gives
    no reason to pull a later journal or VM commit into the candidate.
    Measure the long remote file-sync waits on the supported recovery
    storage while keeping the existing durability and time requirements.
-   The workspace_owner retains the branch decision.
+   The workspace_owner authorized local branches and commits. Public release requires a separate decision.
 2. Close the remaining test gaps, including N12's attended
    command, and qualify the installed all-TypeScript toolchain. Produce
    one CI receipt on the selected commit after reviewing the public

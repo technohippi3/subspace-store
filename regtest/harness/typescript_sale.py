@@ -194,6 +194,7 @@ def sale(run, recovery=None, buyer_wallet=None, lost_broadcast=False):
         (controller_journal_dir / "snapshots").mkdir(mode=0o700, exist_ok=True)
         controller_file.write_text(json.dumps({
             "version": 1, "space": SPACE_A.removeprefix("@"),
+            "minimumFeeRateSatVb": 1, "maximumFeeRateSatVb": 4,
             "store": {"url": operator.base, "operatorTokenPath": str(operator_token),
                       "database": current_config["database"], "journalDirectory": str(journal)},
             "controller": {"database": str(current_controller_dir / "controller.db"),
@@ -375,7 +376,7 @@ def sale(run, recovery=None, buyer_wallet=None, lost_broadcast=False):
     bid = prepared["bid"]
     command("issue", bid, expected=3)
     step("missing send confirmation retains converted sale", buyer.get(link)["status"], "converted")
-    issued = command("issue", bid, "--confirm", bid)
+    issued = command("issue", bid, "--fee-rate", "1", "--confirm", bid)
     step("confirmed original commitment send", issued["state"], "broadcast")
     restart()
     run.mine(187)
@@ -424,7 +425,7 @@ def sale(run, recovery=None, buyer_wallet=None, lost_broadcast=False):
         lost_prepared = command("prepare", SPACE_A)
         step("lost-replay batch is checkpointed before its only send", lost_prepared["state"], "checkpointed")
         (stack.dir / "subs_proxy.ctl").write_text(json.dumps({"hold_response": "/broadcast", "count": 1}))
-        held_process = spawn_command("issue", lost_prepared["bid"], "--confirm", lost_prepared["bid"])
+        held_process = spawn_command("issue", lost_prepared["bid"], "--fee-rate", "1", "--confirm", lost_prepared["bid"])
         proxy = Http(f"http://127.0.0.1:{PORTS['subs_proxy']}", timeout=10)
         def held_answer():
             held = proxy.get("/__proxy__").get("held") or []

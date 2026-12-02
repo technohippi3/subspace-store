@@ -158,6 +158,20 @@ stage, local commit, proof completion and checkpoint as separately durable
 transitions; `continue` resumes only the batch's current state, and `inspect`
 is read-only. Every mutating command requires the exact object confirmation.
 
+For issuance the normalized controller configuration accepts
+`minimumFeeRateSatVb` and `maximumFeeRateSatVb`. Both are positive
+integers, with an ordered range and a maximum of 100,000. The attended
+command is `issue <bid> --fee-rate <sat/vB> --confirm <bid>`. Explicit
+confirmation and an integer within the configured range are both required
+before issuance. An older configuration without the range still supports
+inspection and preparation. Supply operator-selected bounds before issue.
+
+After local commitment, proof completion and checkpoint can still verify a
+cancelled member against its immutable frozen recipient and native root.
+Issuance rechecks eligibility and rolls back a known-unsent parent before
+building the paid successor. The before-send checks retain the identity,
+journal, store entry and possible-send fences.
+
 Proof completion rereads the immutable store bindings and the complete exact
 native commitment before saving `proved`. For an initial commitment the rule
 is explicit: no proof input is invented and no provider push is made; the

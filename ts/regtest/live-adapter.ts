@@ -163,7 +163,7 @@ export async function startLiveAdapter(config: LiveAdapterConfig) {
           return send(response, 400, { error: "invalid acknowledgement" });
         return send(response, 200, {});
       }
-      if (path === "/status" || path === "/registry/sync" || /^\/spaces\/[^/]+\/(?:pipeline|handles|park|commit|proving\/push|publish)$/.test(path) ||
+      if (path === "/status" || path === "/registry/sync" || /^\/spaces\/[^/]+\/(?:pipeline|handles|park|commit|rollback-local|proving\/push|publish)$/.test(path) ||
           /^\/spaces\/[^/]+\/handles\/[^/]+$/.test(path)) return await pass(path);
       const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
       if (request.method === "GET" && parts[0] === "spaces" && parts[2] === "delegate" && parts.length === 3) {

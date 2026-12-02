@@ -512,7 +512,7 @@ export class BoundController {
     }));
   }
 
-  confirmFulfillment(bid: string, oid: string): Result<{ readonly confirmed: boolean; readonly why?: string; readonly fulfillment?: FulfillmentReceipt }> {
+  confirmFulfillment(bid: string, oid: string): Result<{ readonly confirmed: boolean; readonly waiting?: boolean; readonly why?: string; readonly fulfillment?: FulfillmentReceipt }> {
     const self = this; return self.queue.withPermit(Effect.gen(function* () {
       const original = yield* self.batch(bid);
       yield* checked("validate fulfillment member", () => { if (!original.members.includes(oid)) refuse("unknown controller member", "invalid"); });
@@ -552,18 +552,27 @@ export class BoundController {
         const zone = matching.length === 1 ? matching[0] : undefined, space = spaces.length === 1 ? spaces[0] : undefined;
         if (!zone || !space) return { matched: false as const };
         return { matched: found.exitCode === 0 && found.verified === true && zone.script_pubkey === order.recipient_spk &&
-          zone.sovereignty === "sovereign" && hash(space.commitment_root) && Number.isSafeInteger(space.commitment_height) &&
+          (zone.sovereignty === "sovereign" || zone.sovereignty === "pending") && hash(space.commitment_root) && Number.isSafeInteger(space.commitment_height) &&
           (space.commitment_height as number) >= 0, zone, space };
       });
       if (!relay.matched) return { confirmed: false, why: "verified lookup does not match" };
       const relayRoot = relay.space!.commitment_root!, relayHeight = relay.space!.commitment_height!;
-      if (relayRoot !== b.root || relayHeight !== b.mined_height)
-        return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "later relay certificate roots are not ported" }));
+      const originalHeight = current.observation!.minedHeight;
+      if (originalHeight === null || (relayRoot === b.root ? relayHeight !== originalHeight : relayHeight <= originalHeight))
+        return { confirmed: false, why: "relay root height differs from the bound commitment" };
+      if (relayRoot !== b.root) {
+        const included = yield* self.ports.commitment!.commitmentRoot(b.space, relayRoot);
+        if (!included || included.root !== relayRoot || included.height !== relayHeight)
+          return { confirmed: false, why: "relay root inclusion does not match" };
+      }
       const after = yield* self.commitmentFacts(b);
       yield* checked("compare post-lookup chain continuity", () => {
         for (const key of ["txid", "tipHeight", "tipHash", "minedHeight", "rootHeight", "anchorHeight"] as const)
           if (after[key] !== current.observation![key]) refuse("chain changed during fulfillment; observe and retry");
       });
+      if (relay.zone!.sovereignty !== "sovereign" || after.tipHeight - relayHeight < 150 ||
+          after.anchorHeight === null || after.anchorHeight - relayHeight < 144)
+        return { confirmed: false, waiting: true, why: "relay root is not final, covered and sovereign" };
       const published = [...rows.values()];
       yield* checked("acknowledge final publication state", () => self.journal.appendEvent("publication", { bid, handles: publicationData(published) }));
       yield* checked("acknowledge verified delivery intent", () => self.journal.appendEvent("verified_delivery", {

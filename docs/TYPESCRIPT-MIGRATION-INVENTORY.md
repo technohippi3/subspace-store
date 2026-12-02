@@ -16,6 +16,21 @@ and the commands CI, systemd and operator tooling invoke.
 
 ## Pilot readiness review, 2026-12-02
 
+The first revised full run on the local PR25 review branch passed 804/808
+TypeScript tests and 355/355 Python tests. The first full 78-file
+Python-free run observed 380 of 447 required cases. The gate exited 1
+with 67 missing plus the revision requirement. This local run earns
+zero release credit. The [branch review](PILOT-BRANCH-REVIEW.md) records
+the full-suite failures, seven assertion comparisons, the initial 69 gaps before correcting two test file mappings, and recovery results.
+
+The remaining work includes H12 cross-process ownership, A6 and A10
+host and network identity, the attended supersede and rebroadcast paths,
+and installed-package and replacement-host qualification. On development storage four of five monitored 8,192-entry restores finished in a minute, compared with one of five at 2,048. Across two probe orders the first ordinary read averaged 1.097–1.129 ms per file sync and `O_NOATIME` averaged 0.318–0.319 ms. The probe and the development containers used different filesystems. Run the
+[operator measurement](RECOVERY-SYNC-MEASUREMENT.md) on the journal
+host and demonstrate the one-minute restore there before paid sales.
+
+### Previous 373-case receipt
+
 On its first complete run the detached candidate passed 803 of 803
 TypeScript tests on Node 24.14.0 in 632.553 seconds. O149 took 59.175
 seconds with a separate 15.544-second live guard. Python passed 355 of
@@ -29,8 +44,8 @@ from the previous receipt remain. The development check covers 459 of
 tests and requires the exact commit. The candidate receipt says
 `uncommitted`, so release credit is zero.
 
-Three earlier peer comparisons remain in priority one (H12, O10, Z7).
-Five remain in the attended-sale group (A4, A6, A10, X2, O54). N12 joins
+At that point three earlier peer comparisons remained in priority one (H12, O10, Z7).
+Five remained in the attended-sale group (A4, A6, A10, X2, O54). N12 joins
 the 43 recovery, supersession and public-network cases. The remaining 22
 belong to package and replacement-host qualification. Of the 20
 previously classified as test work, 18 now have eligible assertions.
@@ -39,10 +54,10 @@ and when a relay certificate refers to a later root. Exact confirmation by
 argument also gave A1, A2 and A5 eligible tests. Each case and its installed
 limits are recorded in the [assertion review](PILOT-BRANCH-REVIEW.md#attended-confirmation-and-assertion-review).
 
-Five local O149 trials per setting completed at 1,024, 2,048 and 8,192
-entries per page. Those settings met one minute in 0, 3 and 1 trials
-respectively. Their longest SSH page reads were 5.854, 10.151 and
-27.171 seconds. The operator's next measurement compares filesystem sync
+The earlier page-size experiment mixed two time windows. Trials 1–8
+overlapped other work. Of the seven later trials, 1,024 met one minute
+in zero of two, 2,048 in three of three and 8,192 in one of two. An
+overlapping run produced the 78.532-second result at 2,048. The operator's next measurement compares filesystem sync
 on the intended storage using the identical starting ciphertext. The
 candidate still requests 8,192 entries and the installed operation timeout
 is 30 seconds. [Every trial](PILOT-BRANCH-REVIEW.md#smaller-journal-pages-on-development-storage) ·

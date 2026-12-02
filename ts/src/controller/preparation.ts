@@ -86,13 +86,16 @@ export class BatchPreparation {
     const entries = this.journal.entries(); this.db.requireRestored(new Set(latest(entries).keys()), journalEvidence(entries));
     requirePreparationIdle(this.journal, bid); settleRestart(this.db, this.journal);
   }
-  private bindings(b: Batch): Result<OrderBinding[]> {
+  private bindings(b: Batch, allowCancelled = false): Result<OrderBinding[]> {
     const self = this; return Effect.gen(function* () {
       const ports = yield* checked("read preparation ports", () => self.ports()), result: OrderBinding[] = [];
       for (const id of b.members) {
         const value = yield* ports.registry.inspect(id);
         const binding = yield* checked("validate immutable preparation binding", () => orderBinding(value, b, id));
-        if (binding.status !== "converted" || !(yield* ports.registry.batchable(id)))
+        // A committed native root still contains the frozen recipient after cancellation.
+        // Issue rechecks eligibility and releases the known-unsent parent before any send.
+        if (!(allowCancelled && binding.status === "cancelled") &&
+            (binding.status !== "converted" || !(yield* ports.registry.batchable(id))))
           return yield* checked("require eligible preparation member", () => refuse("preparation member is no longer converted and batchable"));
         result.push(binding);
       }
@@ -253,7 +256,7 @@ export class BatchPreparation {
           if (!["committed_local", "proved"].includes(b.state) || !b.root || b.intent || possibleSend(b) || b.recovery_paused)
             refuse("batch is not committed locally");
         });
-        const bindings = yield* self.bindings(b), root = b.root!;
+        const bindings = yield* self.bindings(b, true), root = b.root!;
         yield* checked("check native proof push history", () => {
           if (proofPushHistory(self.journal.entries(), bid, b.space, root).unresolved !== null)
             refuse("native proof push outcome is uncertain; reconciliation required", "restore_required");
@@ -304,7 +307,7 @@ export class BatchPreparation {
         if (b.state !== "checkpointed" || b.intent || possibleSend(b) || b.recovery_paused || !b.root)
           refuse("batch is not an available checkpoint");
       });
-      const bindings = yield* self.bindings(b);
+      const bindings = yield* self.bindings(b, true);
       yield* new PreparationReadback(ports).committed(b, bindings, b.root!);
       return b;
     });
@@ -321,12 +324,12 @@ export class BatchPreparation {
       yield* checked("validate proved batch for checkpoint", () => {
         if (b.state !== "proved" || !b.root || b.intent || possibleSend(b) || b.recovery_paused) refuse("batch is not proved");
       });
-      const bindings = yield* self.bindings(b), root = b.root!, readback = new PreparationReadback(ports);
+      const bindings = yield* self.bindings(b, true), root = b.root!, readback = new PreparationReadback(ports);
       yield* readback.committed(b, bindings, root);
       const controllerEvidence = journalEvidence(self.journal.entries());
       const snapshot = yield* checkpoints.snapshot(bid, { sequence: controllerEvidence.sequence, hash: controllerEvidence.sha256 });
       yield* checked("validate coordinated checkpoint result", () => validateSnapshot(snapshot));
-      yield* readback.committed(self.db.get(bid), yield* self.bindings(b), root);
+      yield* readback.committed(self.db.get(bid), yield* self.bindings(b, true), root);
       const complete = yield* checked("record coordinated checkpoint", () => self.db.patch(bid, { state: "checkpointed" }));
       yield* checked("acknowledge coordinated checkpoint", () => self.journal.append(complete));
       return { batch: complete, snapshot };

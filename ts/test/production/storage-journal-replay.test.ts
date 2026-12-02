@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -9,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import type { StorageConfig } from "../../src/storage/store.ts";
 import { FileJournal, type Journal } from "../../src/storage/journal.ts";
-import { entry, type Entry } from "../../src/storage/codec.ts";
+import { decode, entry, type Entry } from "../../src/storage/codec.ts";
 import { fixture, use, name, FailingJournal } from "./storage-test-fixture.ts";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
@@ -248,4 +249,31 @@ test("Z2: historical acknowledgment is not a live journal confirmation", async (
     assert.equal(yield* store.confirm(receipt.seq), true);
     assert.equal(yield* store.confirm(999), false);
   }));
+});
+
+test("Z7: a pinned Python live-store backup replays the newer acknowledged journal", async (t) => {
+  const f = fixture(t);
+  const reference = new URL("../fixtures/z7-reference.sqlite.fixture", import.meta.url);
+  assert.equal(createHash("sha256").update(readFileSync(reference)).digest("hex"), "c0b29759da75833bb01c58125c8ddb8558370d99dfa41c7ea9ad8f605aac9a69");
+  const saved = join(f.root, "backup.db");
+  copyFileSync(reference, saved);
+  const reader = new DatabaseSync(saved, { readOnly: true });
+  const journal = new FileJournal(f.journalDirectory);
+  try {
+    const frames = reader.prepare("select seq, payload, acknowledged from outbox order by seq").all();
+    assert.equal(frames.length, 1); assert.equal(frames[0]!.seq, 1); assert.equal(frames[0]!.acknowledged, 1);
+    const first = decode(String(frames[0]!.payload));
+    assert.deepEqual(first.changes, [name(1_000)]);
+    journal.append(first);
+  } finally { reader.close(); }
+  copyFileSync(reference, f.database);
+  await use(f, store => Effect.gen(function* () {
+    assert.equal((yield* store.status()).acknowledged, 1);
+    yield* store.commit([name(2_000)]);
+  }));
+  await use({ ...f, database: saved }, store => Effect.gen(function* () {
+    assert.deepEqual((yield* store.get("name", "one@space"))?.value, { price: 2_000 });
+    assert.equal((yield* store.status()).acknowledged, 2);
+  }));
+  assert.equal(new FileJournal(f.journalDirectory).read().length, 2);
 });

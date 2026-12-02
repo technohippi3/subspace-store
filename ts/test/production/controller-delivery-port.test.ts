@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { SalesStore } from "../../src/application/store.ts";
@@ -135,21 +135,98 @@ test("O53: fulfillment recovers across lost replies and crashes with one send an
   });
 });
 
-test("relay confirmation withholds fulfillment for temporary, nonmatching and unsupported later-root evidence", async (t) => {
-  for (const fault of ["temporary", "later", "recipient", "dependent", "exit", "malformed", "chain"]) await sale(t, async w => {
+test("O54: temporary publication and invalid evidence withhold fulfillment and an immature later root waits", async (t) => {
+  for (const fault of ["temporary", "later", "absent-root", "height-mismatch", "recipient", "dependent", "exit", "malformed", "chain"]) await sale(t, async w => {
     await w.prepare(); await w.confirm("issue"); await w.confirm("certify");
     w.facts.transform = (path, value) => {
       if (fault === "temporary" && path.includes("/handles/") && value) return { ...Object(value), publish_status: "temp" };
+      if (["later", "height-mismatch"].includes(fault) && path.endsWith("/roots/" + "c".repeat(64)))
+        return { root: "c".repeat(64), height: fault === "later" ? 61 : 60 };
       if (!path.startsWith("/relay/lookups/")) return value;
       if (fault === "chain") w.f.node.tip++;
-      return changedVerdict(value, fault, 61);
+      return changedVerdict(value, ["absent-root", "height-mismatch"].includes(fault) ? "later" : fault, 61);
     };
     await w.confirm("publish");
     const attempt = w.cli(["fulfill", "b1", "o1", "--confirm", "o1"]);
-    if (fault === "later") await assert.rejects(attempt, /later relay certificate roots are not ported/);
+    if (fault === "later") {
+      const { delivery } = await attempt;
+      assert.equal(delivery.confirmed, false); assert.equal(delivery.waiting, true);
+    }
     else if (fault === "chain") await assert.rejects(attempt, /chain changed/);
     else assert.equal((await attempt).delivery.confirmed, false);
     for (const token of w.tokens) assert.equal((await Effect.runPromise(w.store.order(token))).status, "ready");
     assert.equal(w.proxy.control.fulfillments, 0); assert.equal(sends(w), 1);
+  });
+});
+
+test("L9: later relay evidence waits for depth, coverage and sovereignty before one fulfillment", async (t) => {
+  await sale(t, async w => {
+    await w.prepare(); await w.confirm("issue"); await w.confirm("certify"); await w.confirm("publish");
+    let sovereignty = "pending";
+    const root = "c".repeat(64);
+    w.facts.transform = (path, value) => {
+      if (path.endsWith("/roots/" + root)) return { root, height: 61 };
+      if (!path.startsWith("/relay/lookups/")) return value;
+      const verdict = changedVerdict(value, "later", 61);
+      verdict.zones[0]!.sovereignty = sovereignty;
+      return verdict;
+    };
+    const confirm = () => w.cli(["fulfill", "b1", "o1", "--confirm", "o1"]);
+    for (const [height, anchor] of [[210, 205], [211, 199], [211, 205]] as const) {
+      w.f.node.tip = height; w.facts.anchor = anchor;
+      const { delivery } = await confirm();
+      assert.equal(delivery.confirmed, false); assert.equal(delivery.waiting, true);
+      assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "ready");
+      assert.equal(w.proxy.control.fulfillments, 0);
+    }
+    sovereignty = "sovereign";
+    assert.equal((await confirm()).delivery.confirmed, true);
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "fulfilled");
+    assert.equal((await Effect.runPromise(w.store.operatorStatus())).paused, false);
+    assert.equal(w.proxy.control.fulfillments, 1); assert.equal(publications(w), 1); assert.equal(sends(w), 1);
+  });
+});
+
+test("L6: final depth without 144 anchor blocks withholds readiness and publication without pausing", async (t) => {
+  await sale(t, async w => {
+    await w.prepare(); await w.confirm("issue"); w.facts.anchor = 188;
+    await assert.rejects(w.confirm("certify"), /covered|anchor/);
+    assert.equal(w.batch().state, "final");
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "issuing");
+    assert.equal((await Effect.runPromise(w.store.operatorStatus())).paused, false);
+    const status = await w.step("watch");
+    assert(!status.alerts.some((a: {kind: string}) => ["recovery_paused", "certificate_failed"].includes(a.kind)));
+    await w.confirm("publish").catch(err => assert.match(String(err), /covered|ready|verified|certificate/));
+    assert.equal(publications(w), 0);
+    assert.equal((await w.cli(["fulfill","b1","o1","--confirm","o1"])).delivery.confirmed, false);
+    w.facts.anchor = 194;
+    assert.equal((await w.confirm("certify")).certificates.o1.stored, true);
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "ready");
+    assert.equal(sends(w), 1);
+  });
+});
+
+test("O10: the shipped issue command needs both live journals before one send", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    const before = await Effect.runPromise(w.store.inspectionOrder("o1"));
+    assert.equal(before.status, "converted"); assert.equal(before.name, "n0@space");
+    w.proxy.control.after = true;
+    await assert.rejects(w.confirm("issue"), /unavailable/);
+    const opened = w.batch();
+    assert(opened.entry_key);
+    assert.equal((await Effect.runPromise(w.store.inspectionOrder("o1"))).journaled_status, "issuing");
+    const marker = join(w.config.controller.journalDirectory, "controller.down");
+    writeFileSync(marker, "");
+    await assert.rejects(w.confirm("issue"), /journal|unavailable/);
+    unlinkSync(marker);
+    assert.equal(w.batch().attempted, 0); assert.equal(sends(w), 0);
+    w.f.journal.down = true;
+    try {
+      await assert.rejects(w.confirm("issue"), /journal|unavailable|acknowledged/);
+      assert.equal(w.batch().attempted, 0); assert.equal(sends(w), 0);
+    } finally { w.f.journal.down = false; }
+    assert.equal((await w.confirm("issue")).attempted, 1);
+    assert.equal(w.batch().entry_key, opened.entry_key); assert.equal(sends(w), 1);
   });
 });

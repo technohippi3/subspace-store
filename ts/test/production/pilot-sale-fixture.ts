@@ -24,7 +24,7 @@ function commands(root: string, operatorUrl: string, nativeUrl: string, f: Retur
   mkdirSync(journalDirectory); mkdirSync(snapshots);
   const token = join(root, "operator-token"), path = join(root, "controller-config.json");
   writeFileSync(token, credential, { mode: 0o600 });
-  const config = { version: 1, space: "space",
+  const config = { version: 1, space: "space", minimumFeeRateSatVb: 1, maximumFeeRateSatVb: 4,
     store: { url: operatorUrl, operatorTokenPath: token, database: f.config.database, journalDirectory: f.config.journalDirectory },
     controller: { database: join(root, "controller.db"), journalDirectory, journalName: "controller" },
     subs: { url: nativeUrl, statusUrl: nativeUrl, dataDirectory: join(root, "subs-data") }, chain: { url: nativeUrl },
@@ -48,7 +48,7 @@ function commands(root: string, operatorUrl: string, nativeUrl: string, f: Retur
   }
   const cli = (args: string[], fault?: string) => invoke("../../src/controller.ts", args, fault);
   const step = (op: string, bid = "b1", fault?: string) => invoke("./pilot-sale-controller.ts", [op, bid], fault);
-  const confirm = (op: string, bid = "b1", fault?: string) => cli([op, bid, "--confirm", bid], fault);
+  const confirm = (op: string, bid = "b1", fault?: string) => cli([op, bid, ...(op === "issue" ? ["--fee-rate", "1"] : []), "--confirm", bid], fault);
   return { config, save, cli, step, confirm, prepare: () => cli(["prepare", "--confirm", "@space"]),
     batch: (bid = "b1") => { const b = batches(config.controller.database).find(b => b.bid === bid); assert(b); return b; },
     journal: new FileControllerJournal(journalDirectory) };
