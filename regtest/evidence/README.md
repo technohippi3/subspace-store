@@ -35,6 +35,15 @@ runner started with an empty directory. In
 `recovery-20261110T063824Z-59ce82`, `buyer-after-restore/` holds the
 certificate the buyer downloaded from the restored host's order page,
 built on a later root than its batch's.
+The `typescript-milestone-011` run preserves the two-sale TypeScript
+controller milestone. Its `001-b1` and `002-b2` directories hold buyer
+certificate downloads, while the matching `-relay` directories hold the
+independently fetched relay messages. `REPORT.md` is the sanitized run
+report, `typescript-milestone-report.sanitized.json` is the machine
+evidence with local paths removed, and `source-manifest.json` records
+artifact hashes plus SHA-256 identities for the exact runtime source,
+binary and preset inputs. Credentials, private order links, wallets and
+chain state are not copied.
 
 To check them again offline, build the verifier once (`cargo build
 --release` in `../verifier`) and run, from the repository root:

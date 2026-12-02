@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { armed } from "./commitment-records.ts";
+import { armInput } from "./bound-records.ts";
 import { basisCovered, certificateInput, invalidateCertificate, type ChainCheckpoint } from "./certificate-records.ts";
 import { checked, fail, type ApplicationError, type Snapshot, type State } from "./records.ts";
 import type { RegistryContext } from "./registry.ts";
@@ -21,9 +22,9 @@ export function checkCertificates(state: State, snapshot: Snapshot, chain: Certi
     }
   });
 }
-export function acknowledgedCertificate(c: RegistryContext, state: State, oid: string) {
+export function acknowledgedCertificate(c: RegistryContext, state: State, oid: string, entryId?: string) {
   return Effect.gen(function* () {
-    const cert = state.certificates.find(v => v.oid === oid);
+    const cert = state.certificates.find(v => v.oid === oid && (entryId === undefined || v.entry === entryId));
     if (!cert?.valid || !usableEntry(state, cert.entry) || !["ready", "fulfilled"].includes(state.orders.find(o => o.id === oid)?.status ?? "")) return false;
     const commitment = state.commitments.find(v => v.entry === cert.entry)!;
     const entry = state.entries.find(v => v.id === cert.entry)!, arm = state.arms.find(v => v.id === cert.entry)!;
@@ -48,6 +49,36 @@ export function certificateBytes(c: RegistryContext, state: State, oid: string) 
 export class Certificates {
   private readonly context: RegistryContext;
   constructor(context: RegistryContext) { this.context = context; }
+
+  /** One refreshed batch view for controller certificate status. The caller
+   * still owns chain phase/finality; this receipt binds current member and
+   * journal evidence to the exact armed entry and commitment revision. */
+  status(value: unknown) {
+    const c = this.context;
+    return Effect.gen(function* () {
+      const input = yield* checked(() => armInput(value));
+      return yield* c.queue.withPermit(Effect.gen(function* () {
+        const { state } = yield* c.refresh();
+        const arm = yield* checked(() => armed(state, input));
+        const entry = state.entries.find(v => v.id === input.id)!;
+        const commitment = state.commitments.find(v => v.entry === input.id);
+        yield* c.storage.flush();
+        let acknowledged = true;
+        for (const [kind, key, record] of [["entry_arm", arm.id, arm], ["issuance_entry", entry.id, entry],
+          ...(commitment ? [["commitment", commitment.entry, commitment]] : [])] as const) {
+          const saved = yield* c.storage.acknowledged(kind as string, key as string);
+          if (!saved || JSON.stringify(saved.value) !== JSON.stringify(record) || !(yield* c.storage.confirm(saved.seq))) { acknowledged = false; break; }
+        }
+        const members = [] as { oid: string; status: string; certificateValid: boolean; certificateAcknowledged: boolean }[];
+        for (const oid of input.ids) {
+          const order = state.orders.find(o => o.id === oid)!, certificate = state.certificates.find(v => v.oid === oid && v.entry === input.id);
+          members.push({ oid, status: order.status, certificateValid: certificate?.valid ?? false,
+            certificateAcknowledged: yield* acknowledgedCertificate(c, state, oid, input.id) });
+        }
+        return { entry: arm.id, revision: commitment?.revision ?? 0, acknowledged, members };
+      }));
+    });
+  }
   accept(value: unknown) {
     const c = this.context;
     return Effect.gen(function* () {
@@ -82,7 +113,7 @@ export class Certificates {
         yield* c.save(records, state);
         return { oid: input.oid, entry: input.id, revision: input.revision, certificateRoot: input.rootBasis,
           certificateHeight: input.height, hash: input.hash, length: input.bytes.length,
-          acknowledged: yield* acknowledgedCertificate(c, state, input.oid) };
+          acknowledged: yield* acknowledgedCertificate(c, state, input.oid, input.id) };
       }));
     });
   }

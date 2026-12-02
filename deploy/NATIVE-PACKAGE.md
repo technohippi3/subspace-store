@@ -16,7 +16,7 @@ readiness are measured on the actual host before application maintenance.
 The target host must supply `/usr/bin/python3` 3.12 and `/usr/bin/openssl`
 major version 3 before running the installer or its signature and TLS checks.
 
-`native/profile.py` generates the installation, runtime, runner, secret-source
+`native/profile.ts` generates the installation, runtime, runner, secret-source
 and per-role recovery configurations from explicit inputs. It never chooses a
 price, risk budget, fee range, wallet identity or admission limits. Initial
 admission remains unconfigured. The operator can reach the paused store and
@@ -106,7 +106,7 @@ the already persisted binding.
 
 ## Credentials and public origin
 
-Infisical Universal Auth executes on the host through `native/fetch-secrets.py`.
+Infisical Universal Auth executes on the host through the pinned Node command `bin/node native/fetch-secrets.ts`.
 The identity is scoped to one project, environment and installation path with
 read/readValue only; a project-wide Viewer grant is unnecessary. Its encrypted
 bootstrap belongs to systemd, outside the release and Alchemy. Each service
@@ -212,8 +212,15 @@ candidate's acceptance gate.
 O149 executes a fresh representative 10,000-order production application restore
 from encrypted OpenSSH into fresh SQLite, then measures a complete live-prefix
 guard separately. Its generated validated history is not funded production
-history. Retain its measured restore/guard timings and source hashes; the
-under-one-minute recovery requirement does not establish request latency.
+history. The restore receipt records each SSH page, other SSH operations,
+client decryption and SQLite writes. Validation is included in elapsed time.
+If a restore error reaches the harness, configured local evidence also
+retains completed phase totals in `O149-partial-timings.json` and the
+offset, requested limit and elapsed time of a failed journal request when available.
+The failure receipt also records the expected remote entry count when it can
+be reconstructed from the unchanged fixture ciphertext lengths.
+Keep these with the source hashes and separate guard timing. The
+under-one-minute recovery target measures restoration.
 
 The same complete signed payload must pass installed version 2 bootstrap,
 credentials, both journals, HTTPS, maintenance and service recovery, plus the

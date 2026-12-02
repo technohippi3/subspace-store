@@ -38,8 +38,13 @@ copy. Its restart belongs to this procedure, with no competing supervisor.
 
 Each active store entry must have exactly one controller batch with the
 same root, space and ordered members. An armed entry requires a known,
-consistent transaction identity. An empty mempool or an unset local attempted
-flag cannot establish that an armed entry was never sent. Missing bindings,
+consistent transaction identity, except that a journaled issuing batch with
+broadcast intent and no recorded answer may be resolved only by positive
+Core mempool or active-chain evidence whose transaction spends the exact
+bound delegate input and carries the exact commitment root. Recovery adopts
+that transaction identity, captures its raw bytes and unconfirmed ancestors,
+and broadcasts nothing. An empty mempool or an unset local attempted flag
+cannot establish that an armed entry was never sent. Missing bindings,
 unbound issuing/ready/fulfilled orders, attempted open entries and unknown
 armed transaction identities refuse completion, retaining quarantine.
 Closed entries stay closed; a currently valid recorded supersession stays
@@ -127,6 +132,7 @@ admission. It does not enlarge the supported uncertain-send histories.
 | O94 | completion journaled but local latch still set | kill process then retry | normal startup refuses; fresh reconciliation clears the latch without a duplicate address or send |
 | O95 | changed Core transaction, stale/missing wallet history or Spaces/subs mismatch | independently verify evidence | refuse all mismatches without wallet mutation |
 | O96 | controller proof followed by a newer write, truncation, corruption or outage | confirm current journal | exact latest contiguous proof and digest required before completion |
+| O98 | commitment broadcast reached Core or mempool while its reply was lost | reconcile the journaled issuing batch | adopt the exact delegate/root transaction, capture its bytes and ancestors, and rebroadcast nothing |
 | A51 | matching armed store/controller history | reconcile known original transaction | retain intent/attempted state and fresh observation; no send or new permission |
 | A52 | unknown or conflicting armed identity, or controller journal outage | reconcile | refuse, retaining entry ownership |
 | A53 | missing entry/batch bindings or an attempted open entry | reconcile | refuse rather than declare an uncertain send unsent |

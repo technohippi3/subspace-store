@@ -8,7 +8,7 @@ import { serveOperator } from "../../src/application/operator-http.ts";
 import { FileControllerJournal } from "../../src/controller/journal.ts";
 import type { Batch } from "../../src/controller/records.ts";
 import { fixture, use } from "./application-fixture.ts";
-import { credential, faultProxy } from "./entry-http-fixture.ts";
+import { credential, faultProxy } from "./entry-http-common.ts";
 import { delegate, local, put, using } from "./controller-port-fixture.ts";
 import { batches, paidMembers, rebuildKernel, recordedSends } from "./controller-rebuild-fixture.ts";
 
@@ -102,29 +102,6 @@ test("O26: stale TypeScript releasing and rebuilding copies retain armed uncerta
         assert.equal(k.native.state().rollbacks, 0); assert.equal(k.native.state().parks, 0); assert.equal(batches(k.database).length, 1);
       });
       assert.equal((yield* store.inspectionOrder("o1")).status, "issuing");
-    }));
-  }
-});
-
-test("A27: TypeScript release refuses unavailable history, conflicting precommit state and foreign native roots or scripts", async (t) => {
-  for (const fault of ["journal", "script", "foreign-root", "mixed-root", "older-precommit", "native-shape", "park-shape"]) {
-    const f = fixture(t);
-    await use(f, store => Effect.gen(function* () {
-      yield* paidMembers(store, f); const listener = yield* serveOperator(store, Effect.succeed(credential));
-      yield* Effect.promise(async () => {
-        const proxy = await faultProxy(t, listener.url), k = rebuildKernel(f.root, proxy.url), native = k.native.state();
-        if (fault === "journal") k.journal.down = true;
-        if (fault === "script") native.handles.n0!.script_pubkey = "5120" + "f".repeat(64);
-        if (fault === "foreign-root") native.handles.n0!.commitment_root = "b".repeat(64);
-        if (fault === "mixed-root") native.handles.n0!.commitment_root = null;
-        if (fault === "native-shape") (native.handles.n0 as unknown as { parked: string }).parked = "false";
-        k.native.save(native);
-        if (fault === "park-shape") k.native.afterPark = () => { const value = k.native.state(); value.handles.n0!.parked = true; k.native.save(value); };
-        if (fault === "older-precommit") put(k.database, { ...local(k.database), root: null, state: "frozen" });
-        await assert.rejects(using(k, c => c.releaseUnsent("b1", ["o2"])), /journal|binding|root|recipient|membership/);
-        assert.equal(k.native.state().rollbacks, fault === "park-shape" ? 1 : 0); assert.equal(batches(k.database).length, 1);
-        if (["journal", "older-precommit"].includes(fault)) assert.equal(proxy.control.closes, 0);
-      });
     }));
   }
 });

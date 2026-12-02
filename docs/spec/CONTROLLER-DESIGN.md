@@ -268,7 +268,19 @@ checked against the pinned source when the adapter is written.
 
 A transaction found with the batch's root is adopted in the controller's
 journal. Finding nothing proves nothing: the transaction may sit in other
-nodes' mempools.
+nodes' mempools. Positive mempool and wallet observations form a set of
+candidate transaction IDs. Exactly one unique ID may be adopted; agreement on
+the same ID is one candidate. Two different positive IDs conflict, leave the
+batch uncertain and permit no precedence-based choice or second broadcast.
+Malformed evidence fails closed before any adoption.
+
+The TypeScript port journals the adoption before changing the local batch row.
+If that acknowledgment is unavailable, positive evidence remains only evidence:
+the batch stays uncertain, no local adoption is claimed and a later retry may
+adopt the same unique candidate. If a stop or local write failure follows the
+journal append, ordinary restart adoption applies. Capture failure after a
+journaled and locally recorded adoption does not rescind that adoption or
+permit another broadcast; the missing bytes remain a recovery gap.
 
 U2: membership readback is available over HTTP. No change is needed.
 

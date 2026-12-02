@@ -3,19 +3,19 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { BoundController } from "../../src/controller/issuance.ts";
 import { FileControllerJournal, RemoteControllerJournal, latest } from "../../src/controller/journal.ts";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { fixture } from "./application-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 import { checkpoint, delegate, kernel, local, using } from "./controller-port-fixture.ts";
 
-test("A24: TypeScript controller strictly rejects malformed, duplicate and mismatched entry receipts", async (t) => {
+test("TypeScript controller strictly rejects malformed, duplicate and mismatched entry receipts", async (t) => {
   const b = checkpoint({ entry_key: "1".repeat(32), delegate_in: delegate });
   const receipt = { found: true, entry: b.entry_key, root: b.root, oids: b.members, phase: "open", delegate: null, acknowledged: true, batchable: true };
   let raw = JSON.stringify(receipt), calls = 0;
@@ -95,7 +95,7 @@ test("TypeScript controller lifetime ownership precedes schema and journal setup
   const f = fixture(t), k = kernel(f.root); let factories = 0;
   await using(k, () => Effect.promise(async () => {
     await assert.rejects(Effect.runPromise(Effect.scoped(BoundController.open({ database: k.database,
-      makeJournal: () => { factories++; return k.journal; } }, k.ports))), /open unavailable/);
+      makeJournal: () => { factories++; return k.journal; } }, k.ports))), /controller busy/);
     assert.equal(factories, 0); assert.equal(local(k.database).state, "checkpointed");
   }));
   await assert.rejects(Effect.runPromise(Effect.scoped(BoundController.open({ database: k.database,
@@ -123,6 +123,20 @@ test("TypeScript controller refuses malformed JSON, invalid UTF-8 and malformed 
   writeFileSync(k.journal.path, JSON.stringify({ seq: 1, kind: "batch", batch: checkpoint({ release_failed: "not-json" }) }) + "\n");
   await assert.rejects(using({ ...k, config: { database: k.database, makeJournal: () => new FileControllerJournal(k.directory) } },
     controller => controller.batch("b1")), /invalid controller release membership/);
+});
+
+test("TypeScript controller migrates recovery journal-binding columns without rewriting batches", async (t) => {
+  const f = fixture(t), k = kernel(f.root), older = join(f.root, "older-recovery.db");
+  copyFileSync(k.database, older);
+  const migration = new DatabaseSync(older);
+  migration.exec("alter table recoveries drop column journal_seq; alter table recoveries drop column journal_sha256"); migration.close();
+  await using({ ...k, config: { database: older, makeJournal: () => k.journal } }, controller => controller.batch("b1"));
+  const inspection = new DatabaseSync(older, { readOnly: true });
+  try {
+    const columns = inspection.prepare("pragma table_info(recoveries)").all().map(row => row.name);
+    assert(columns.includes("journal_seq")); assert(columns.includes("journal_sha256"));
+  } finally { inspection.close(); }
+  assert.equal(local(older).state, "checkpointed");
 });
 
 test("TypeScript controller refuses unsupported schema objects and altered constraints before journal setup", async (t) => {

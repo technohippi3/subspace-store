@@ -11,7 +11,7 @@ import { configuration } from "../../src/runtime/config.ts";
 import { runtimeFixture, until } from "./runtime-fixture.ts";
 import { fixture, use } from "./application-fixture.ts";
 import { serveOperator } from "../../src/application/operator-http.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 
 test("O55: strict version-1 regtest runtime configuration refuses unsafe or incomplete settings before opening storage", async (t) => {
   const f = await runtimeFixture(t);

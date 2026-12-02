@@ -294,7 +294,8 @@ limits, unavailable client fix and potential existing-build relay discovery
 route, and describes the device handoff. Relay discovery remains unproved on
 the phone and cannot substitute for the separate file/QR acceptance;
 all gate steps, transaction-plan requirements and authorizations below remain
-in force.
+in force. [NACHO-COMPATIBILITY-REPORT.md](NACHO-COMPATIBILITY-REPORT.md) is
+the draft maintainer report for that blocker.
 
 M6 (operator). Publish both handles with one explicit call to
 `/spaces/:space/publish`, by label, and read back each handle's

@@ -8,7 +8,7 @@ import type { NativeHandle, ReleasePorts } from "../../src/controller/ports.ts";
 import type { Batch } from "../../src/controller/records.ts";
 import { validP2tr } from "../../src/recipient.ts";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 import type { SalesStore } from "../../src/application/store.ts";
 import { payment, setup, type Fixture } from "./application-fixture.ts";
 
@@ -74,7 +74,11 @@ export function rebuildKernel(root: string, origin: string, count = 2) {
         steps: Object.fromEntries(["local", "proving", "broadcast", "confirmed", "finalized", "published"].map(step => [step, state.head === null ? "pending" : "complete"])) }; }),
       handle: (_space: string, label: string) => Effect.sync(() => { const handle = native.state().handles[label]; return handle ? {
         ...handle, name: label, status: handle.commitment_root === null ? "staged" : "committed", commitment_idx: handle.commitment_root === null ? null : 0, publish_status: null } : null; }),
-      page: unavailable, sync: unavailable, park: unavailable, commit: unavailable } } } };
+      page: (_space: string, n: number, filter: "staged" | "committed") => Effect.sync(() => {
+        const rows = Object.entries(native.state().handles).filter(([,h]) => (h.commitment_root === null) === (filter === "staged"))
+          .map(([label,h]) => ({ ...h, name: label, status: h.commitment_root === null ? "staged" : "committed", commitment_idx: h.commitment_root === null ? null : 0, publish_status: null }));
+        return { handles: n === 1 ? rows : [], total: rows.length, page: n, per_page: 100, total_pages: Math.ceil(rows.length / 100) };
+      }), sync: unavailable, park: unavailable, commit: unavailable } } } };
 }
 export function batches(database: string): Batch[] {
   const db = new DatabaseSync(database, { readOnly: true });

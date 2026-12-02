@@ -7,21 +7,55 @@ import type {runtimeFixture} from "./runtime-fixture.ts";
 
 export async function recoveryHost(t:TestContext,core:Awaited<ReturnType<typeof runtimeFixture>>,config:RuntimeConfig){
   const state={root:null as string|null,chainRoot:null as string|null,txid:null as string|null,walletTip:core.state.height,
-    walletIds:[] as string[],network:"regtest",input:"d".repeat(64),txRoot:"a".repeat(64),transactionId:"c".repeat(64)};
+    walletIds:[] as string[],network:"regtest",input:"d".repeat(64),txRoot:"a".repeat(64),transactionId:"c".repeat(64),
+    mempool:[] as string[],recipient:"51",attachCalls:[] as string[],mined:true,pausePipeline:false,
+    holdWallet:false,walletWaiting:false,releaseWallet:null as null|(()=>void),holdRaw:false,
+    transactions:{} as Record<string,{txid?:string;input?:string;vout?:number;root?:string;script?:string;outputs?:string[];hex?:string;mined?:boolean;absent?:boolean}>};
   core.state.mutate=call=>{
     if(call.method==="getserverinfo")return{result:{network:state.network,tip:{hash:core.state.hash},ready:true}};
     if(call.method==="walletgetinfo")return{result:{tip:state.walletTip}};
-    if(call.method==="walletlisttransactions")return{result:state.walletIds.map(txid=>({txid}))};
+    if(call.method==="walletlisttransactions"){
+      const value={result:state.walletIds.map(txid=>({txid}))};
+      if(!state.holdWallet)return value;
+      state.holdWallet=false;state.walletWaiting=true;
+      return new Promise(resolve=>{state.releaseWallet=()=>resolve(value);});
+    }
     if(call.method==="getcommitment")return{result:state.chainRoot?{state_root:state.chainRoot,block_height:90}:null};
     if(call.method==="getblockhash"&&call.params[0]!==0)return{result:"b".repeat(64)};
-    if(call.method==="getrawtransaction")return{result:{txid:state.transactionId,blockhash:"b".repeat(64),
-      vin:[{txid:state.input,vout:0}],vout:[{scriptPubKey:{hex:"6a20"+state.txRoot}}]}};
+    if(call.method==="getrawmempool")return{result:state.mempool};
+    if(call.method==="getmempoolentry")return state.mempool.includes(call.params[0] as string)?{result:{time:1,height:core.state.height}}:{code:-5};
+    if(call.method==="decoderawtransaction")return{result:{txid:state.transactionId}};
+    if(call.method==="getrawtransaction"){
+      if(call.params[1]===false){
+        const value={result:"aa"};
+        if(!state.holdRaw)return value;
+        state.holdRaw=false;
+        return new Promise(()=>{});
+      }
+      const requested=typeof call.params[0]==="string"?call.params[0]:state.transactionId,specific=state.transactions[requested]??{};
+      if(specific.absent)return{code:-5,message:"No such mempool or blockchain transaction"};
+      const mined=specific.mined??state.mined,root=specific.root??state.txRoot;
+      return{result:{txid:specific.txid??state.transactionId,hex:specific.hex??"aa",...(mined?{blockhash:"b".repeat(64)}:{}),
+        vin:[{txid:specific.input??state.input,vout:specific.vout??0}],vout:(specific.outputs??[specific.script??"6a5220"+root]).map(hex=>({scriptPubKey:{hex}}))}};
+    }
+    if(call.method==="getrootanchors")return{result:[{block:{height:core.state.height}}]};
     return undefined;
   };
   const server=createServer(async(request,response)=>{
     for await(const _chunk of request){}
-    const value=request.url==="/rpc/endpoints"?{wallet:"mock-operator-wallet"}:request.url==="/rpc/spaced"?
-      {result:{network:state.network,tip:{hash:core.state.hash}}}:{root:state.root,txid:state.txid};
+    let value:unknown={root:state.root,txid:state.txid};
+    if(request.url==="/rpc/endpoints")value={wallet:"mock-operator-wallet"};
+    else if(request.url==="/rpc/spaced")value={result:{network:state.network,tip:{hash:core.state.hash}}};
+    else if(request.url?.includes("/pipeline")){
+      while(state.pausePipeline)await new Promise(done=>setTimeout(done,25));
+      value={root:state.root,txid:state.txid,last_txid:state.txid};
+    }
+    else if(request.url?.includes("/handles/"))value={commitment_root:state.root,script_pubkey:state.recipient};
+    else if(request.url?.endsWith("/commit/status"))value={};
+    else if(request.url?.endsWith("/commit/txid")){
+      const chunks=[];for await(const part of request)chunks.push(Buffer.from(part));
+      const body=JSON.parse(Buffer.concat(chunks).toString()||"{}") as {txid?:string};state.attachCalls.push(body.txid??"");state.txid=body.txid??state.txid;value={success:true};
+    }
     response.writeHead(200,{"Content-Type":"application/json"});response.end(JSON.stringify(value));
   });
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const address=server.address();if(!address||typeof address==="string")throw Error("missing subs fixture");

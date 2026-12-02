@@ -10,7 +10,7 @@ import { DurableStore } from "../../src/storage/store.ts";
 import { armed } from "./commitment-fixture.ts";
 import { certificateFixture } from "./certificate-fixture.ts";
 import { use } from "./application-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 test("O36: mismatched certificate binding, revision, root basis and encoding never create readiness", async (t) => {

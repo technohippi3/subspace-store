@@ -74,7 +74,7 @@ PORTS.update({"network": 18953, "network_p2p": 18954, "world_spaced": 18955})
 
 # What the host loses: every process here, and every path in
 # `RecoveryStack.host_paths`.
-HOST_PROCESSES = ("runner-held", "registry", "subs", "subs_proxy", "prover", "spaced_proxy",
+HOST_PROCESSES = ("runner-held", "registry", "adapter", "subs", "subs_proxy", "prover", "spaced_proxy",
                   "spaced", "bitcoind")
 
 
@@ -233,8 +233,8 @@ class RecoveryStack(Stack):
         return pid
 
     def stop_all(self):
-        for name in ("runner-held", "registry", "subs", "certrelay", "subs_proxy", "prover",
-                     "spaced_proxy", "spaced", "bitcoind", "world_spaced", "network"):
+        for name in ("runner-held", "registry", "adapter", "subs", "certrelay", "subs_proxy", "prover",
+                     "spaced_proxy", "core_proxy", "spaced", "bitcoind", "world_spaced", "network"):
             if name == "runner-held":
                 self.kill(name)
             else:

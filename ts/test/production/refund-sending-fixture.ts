@@ -62,3 +62,12 @@ export async function settledRefund(store: SalesStore, f: ReturnType<typeof send
     return { ...one, group };
   }));
 }
+
+export function paidCancellation(store: SalesStore, f: ReturnType<typeof sendingFixture>) {
+  return Effect.gen(function* () {
+    yield* setup(store); const order = yield* invoice(store);
+    f.node.outputs = [{ ...payment(1, 10_000, 6), outpoint: paymentId }];
+    yield* store.setRefundDestination(order.token, "buyer-refund"); yield* store.cancel(order.token);
+    return order;
+  });
+}

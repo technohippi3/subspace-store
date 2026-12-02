@@ -80,14 +80,15 @@ def generate(source, destination):
     services={role:{'user':f'subspace-{role}','group':f'subspace-{role}','credentials':{},'command':[]} for role in ('store','subs','proxy')}
     services['store'].update(command=['bin/node','app/ts/src/main.ts',etc+'/store.json'],credentials={name:name for name in roles['store']},
       externalCredentials={'core-cookie':p['core']['cookiePath'],'spaced-cookie':p['spaced']['cookiePath']})
-    services['subs'].update(command=['/usr/bin/python3','native/subs-start.py','--config',etc+'/installation.json'],credentials={'registry-token':'registry-token'},
+    services['subs'].update(command=['bin/node','native/subs-start.ts','--config',etc+'/installation.json'],credentials={'registry-token':'registry-token'},
       externalCredentials={'spaced-cookie':p['spaced']['cookiePath']})
     services['proxy'].update(command=['bin/node','native/proxy.mjs','--serve',etc+'/installation.json'],credentials={'tls-cert':'tls-cert','tls-key':'tls-key'})
     installation={'version':1,'profile':PROFILE,'installation':identifier,'network':p['network'],'baseDirectory':base,'releaseDirectory':f'/opt/subspace-store/{identifier}/releases',
       'currentPath':current,'runtimeDirectory':f'/run/subspace-store-{identifier}','trustKey':etc+'/release-trust.pem','storeConfig':etc+'/store.json','runnerConfig':etc+'/runner.json',
       'secretsConfig':etc+'/secrets.json','recoveryConfig':etc+'/recovery-maintenance.json','walletBackupDirectory':base+'/onboarding','minimumFreeBytes':20*1024**3,
-      'services':services,'commands':{name:['/usr/bin/python3','${RELEASE}/native/'+file,'--config','${INSTALLATION_CONFIG}'] for name,file in
-        [('preflight','host-preflight.py'),('reconcile','reconcile.py'),('controllerReadiness','controller-readiness.py')]},
+      'services':services,'commands':{'preflight':['bin/node','native/host-preflight.ts','--config','${INSTALLATION_CONFIG}'],
+        **{name:['/usr/bin/python3','${RELEASE}/native/'+file,'--config','${INSTALLATION_CONFIG}'] for name,file in
+        [('reconcile','reconcile.py'),('controllerReadiness','controller-readiness.py')]}},
       'operator':{'url':runner['store']['url'],'credentialFile':secretRoot+'/maintenance/operator-token'},'publicOrigin':origin,
       'tls':{'certificateFile':secretRoot+'/proxy/tls-cert','privateKeyFile':secretRoot+'/proxy/tls-key','caFile':p['tlsCAFile'],'listenPort':ports['https'],'listenAddress':'0.0.0.0'},
       'nativeRpc':{'core':{key:p['core'][key] for key in ('url','wallet','cookiePath')},'spaced':{key:p['spaced'][key] for key in ('url','cookiePath')}},'proverUrl':p['proverUrl']}

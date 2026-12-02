@@ -5,10 +5,9 @@ import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import { serveOperator } from "../../src/application/operator-http.ts";
-import { BatchDatabase } from "../../src/controller/database.ts";
 import { fixture, use } from "./application-fixture.ts";
 import { paidPair } from "./entry-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 import { checkpoint, delegate, kernel, local, put, sends, txid, using } from "./controller-port-fixture.ts";
 
 test("O16: TypeScript controller process exits preserve safe entry/intent retries and never repeat an attempted send", async (t) => {
@@ -31,44 +30,6 @@ test("O16: TypeScript controller process exits preserve safe entry/intent retrie
       });
     }));
   }
-});
-
-test("A21: TypeScript controller records interrupted uncertainty and its alert atomically while the journal is down", async (t) => {
-  const f = fixture(t), k = kernel(f.root), row = checkpoint({ state: "issuing", entry_key: "1".repeat(32),
-    intent: 1, attempted: 0, delegate_in: delegate, fee_rate: 1 });
-  put(k.database, { ...row, attempted: 1 }); k.journal.append(row); k.journal.down = true;
-  await using(k, controller => Effect.gen(function* () {
-    assert.equal((yield* controller.batch("b1")).state, "broadcast_uncertain");
-    assert.equal((yield* controller.alerts()).length, 1);
-  }));
-  k.journal.down = false;
-  await using(k, controller => Effect.gen(function* () {
-    assert.equal((yield* controller.alerts()).length, 1); assert.equal((yield* controller.batch("b1")).attempted, 1);
-  }));
-  assert.equal(k.journal.entries().at(-1)!.kind, "batch"); assert.equal(k.calls.broadcasts, 0);
-  // Force the alert write itself to fail: SQLite must roll back the state change too.
-  const other = fixture(t), failing = kernel(other.root); put(failing.database, { ...row, attempted: 1 }); failing.journal.append(row);
-  const admitted = new BatchDatabase(failing.database), db = new DatabaseSync(failing.database);
-  db.exec("create trigger refuse_alert before insert on alerts begin select raise(abort, 'simulated alert write failure'); end"); db.close();
-  assert.throws(() => admitted.uncertain("b1", "interrupted", "test transaction"), /simulated alert write failure/);
-  admitted.close();
-  assert.equal(local(failing.database).state, "issuing");
-  const inspect = new DatabaseSync(failing.database);
-  assert.equal(inspect.prepare("select count(*) as n from alerts").get()!.n, 0);
-  inspect.exec("drop trigger refuse_alert"); inspect.close();
-  await using(failing, controller => controller.batch("b1"));
-});
-
-test("A22: TypeScript controller atomically adopts later acknowledged sent states once without sending", async (t) => {
-  const f = fixture(t), k = kernel(f.root);
-  const rows = [checkpoint({ state: "issuing", attempted: 1, intent: 1, entry_key: "1".repeat(32), delegate_in: delegate, fee_rate: 1 }),
-    checkpoint({ bid: "b2", state: "broadcast_uncertain", attempted: 1, intent: 1, entry_key: "2".repeat(32), delegate_in: delegate, fee_rate: 1 })];
-  for (const row of rows) { put(k.database, row); k.journal.append({ ...row, state: "broadcast", txid, raw: "010203", ancestors: "[]" }); }
-  for (let i = 0; i < 2; i++) await using(k, controller => Effect.gen(function* () {
-    for (const row of rows) { const b = yield* controller.batch(row.bid); assert.equal(b.state, "broadcast"); assert.equal(b.txid, txid); assert.equal(b.raw, "010203"); }
-    assert.equal((yield* controller.alerts()).filter(alert => alert.kind === "database_behind_journal").length, 2);
-  }));
-  assert.equal(k.calls.broadcasts, 0);
 });
 
 test("O19: TypeScript controller distinguishes intact unsent intents from older databases adopting newer issuing history", async (t) => {

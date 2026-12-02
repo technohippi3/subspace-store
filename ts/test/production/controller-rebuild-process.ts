@@ -8,8 +8,8 @@ import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { ControllerError } from "../../src/controller/errors.ts";
 import type { Batch } from "../../src/controller/records.ts";
 import type { Json } from "../../src/storage/codec.ts";
-import { credential } from "./entry-http-fixture.ts";
-import { delegate, txid } from "./controller-port-fixture.ts";
+import { credential } from "./entry-http-common.ts";
+import { delegate, staticPreparation, txid } from "./controller-port-fixture.ts";
 import { batches, RecordingNative } from "./controller-rebuild-fixture.ts";
 
 const [root, origin, mode, bid = "b1", excluded = "o2", failure = "explicit"] = process.argv.slice(2);
@@ -47,9 +47,10 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const file = join(root, "rebuild-sends.jsonl"); appendFileSync(file, JSON.stringify({ txid }) + "\n");
       const fd = openSync(file, "r"); try { fsyncSync(fd); } finally { closeSync(fd); }
       return { status: 200, body: JSON.stringify({ txid }) };
-    }), capture: () => Effect.succeed(null),
+    }), capture: () => Effect.succeed(null), preparation: staticPreparation(),
   });
-  const error = yield* (mode === "issue" || mode === "stop-after-reset" ? controller.issue(bid).pipe(Effect.asVoid) :
+  const error = yield* (mode === "inspect" ? Effect.void :
+    mode === "issue" || mode === "stop-after-reset" ? controller.issue(bid).pipe(Effect.asVoid) :
     mode === "resume" ? controller.resumeRelease(bid).pipe(Effect.asVoid) :
       controller.releaseUnsent(bid, excluded ? excluded.split(",") : [], failure === "failure").pipe(Effect.asVoid))
     .pipe(Effect.match({ onSuccess: () => null, onFailure: error => error.message }));

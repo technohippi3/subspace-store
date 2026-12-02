@@ -81,7 +81,24 @@ escaped, unknown, malformed and oversized fields refuse.
 
 The receipt contains exactly `oid`, `entry`, `revision`, `certificateRoot`,
 `certificateHeight`, `hash`, `length` and boolean `acknowledged`. The client
-checks every field and never falls back to an anonymous callback. A buyer's
+checks every field and never falls back to an anonymous callback.
+
+Authenticated `POST /operator/certificates/lookup` accepts exactly the armed
+`entry`, `root`, `oids` and `delegate` binding. Its reply contains exactly
+`entry`, `revision`, boolean `acknowledged` and `members`; each member has
+exactly `oid`, `status`, boolean `certificateValid` and boolean
+`certificateAcknowledged`. The store refreshes certificate checkpoint and
+commitment evidence once, then evaluates the bound entry, commitment and every
+member in that single view. Each member's positive certificate evidence must
+belong to both that member and the requested entry. When an order has been
+rebatched, the replacement entry can acknowledge its own valid certificate,
+but the superseded entry must not borrow that replacement evidence. A positive
+controller status decision must come from this coherent receipt, not from
+member reads assembled across a mutation. Ordinary descendant commitment
+revisions do not invalidate a certificate, but a positive result gathered
+across a revision or certificate-validity change is not coherent evidence.
+
+A buyer's
 opaque order link gains `GET /orders/<token>/certificate`, returning the
 original binary message only while available. It has attachment, no-store,
 no-referrer and nosniff headers. Numeric order IDs and operator credentials

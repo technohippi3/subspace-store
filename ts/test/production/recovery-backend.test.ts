@@ -1,7 +1,8 @@
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync,readdirSync,writeFileSync,existsSync} from "node:fs";
+import {readFileSync,readdirSync,writeFileSync,existsSync,mkdtempSync} from "node:fs";
 import {join} from "node:path";
+import {tmpdir} from "node:os";
 import {fileURLToPath} from "node:url";
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -35,6 +36,19 @@ class ControlledCommand extends RecoveryCommand {
  override request<T>(request:object):T{return this.handler(request as Record<string,unknown>) as T;}
 }
 function item(raw:Buffer,sequence:number){return{sequence,sha256:createHash("sha256").update(raw).digest("hex"),data:raw.toString("base64")};}
+
+
+test("remote recovery command preserves sanitized operation and structured refusal code",(t)=>{
+ const root=mkdtempSync(join(tmpdir(),"recovery-command-diagnostic-")),client=join(root,"client.mjs"),config=join(root,"recovery.json");
+ writeFileSync(config,"{}",{mode:0o600});
+ writeFileSync(client,"process.stdout.write(JSON.stringify({ok:false,code:'unsafe-credential-file'})+'\\n');process.exit(2);",{mode:0o700});
+ const command=new RecoveryCommand(process.execPath,client,config);
+ t.assert.throws(()=>command.request({op:"journal-head"}),/off-host recovery unavailable operation=journal-head code=unsafe-credential-file/);
+ writeFileSync(client,"process.stdout.write(JSON.stringify({ok:true,code:'unsafe-credential-file'})+'\\n');process.exit(2);",{mode:0o700});
+ t.assert.throws(()=>command.request({op:"journal-read"}),/off-host recovery unavailable operation=journal-read code=unavailable/);
+ writeFileSync(client,"process.stdout.write('not-json');process.exit(2);",{mode:0o700});
+ t.assert.throws(()=>command.request({op:"snapshot-list"}),/off-host recovery unavailable operation=snapshot-list code=unavailable/);
+});
 
 test("O154: explicit remote configuration refuses local journal fallback before listeners or recovery publication",async(t)=>{
  const f=await runtimeFixture(t);await scoped(startRuntime(f.config));const before=text(f.config.journalDirectory);

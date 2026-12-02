@@ -25,7 +25,7 @@ jobs:
       - name: Install native package integration prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client gpgv ubuntu-cloudimage-keyring
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client gpgv ubuntu-cloudimage-keyring bubblewrap
           docker info > /dev/null
       - name: Install pinned native compiler
         run: rustup toolchain install 1.94.1 --profile minimal
@@ -39,6 +39,19 @@ jobs:
       - name: Type check the model and production code
         working-directory: ts
         run: npm run check
+      - name: Execute mapped controller evidence with Python unavailable
+        working-directory: ts
+        run: npm run test:python-free
+        env:
+          SUBSPACE_PYTHON_FREE_RESULT: ${{ runner.temp }}/python-free-controller-result.json
+      - name: Retain Python-free controller evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-free-controller-evidence
+          path: ${{ runner.temp }}/python-free-controller-result.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Execute TypeScript model and production tests
         working-directory: ts
         run: npm test
@@ -48,4 +61,4 @@ jobs:
         working-directory: ts
         run: npm run test:core:ci
       - name: Require production coverage for the pilot
-        run: python3 tools/case_coverage.py --release pilot
+        run: python3 tools/case_coverage.py --release pilot --python-free-receipt "${{ runner.temp }}/python-free-controller-result.json" --expected-revision "${{ github.sha }}"

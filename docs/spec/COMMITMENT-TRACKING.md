@@ -78,7 +78,21 @@ reservation or permits cancellation. `CERTIFICATES.md` now adds bound
 readiness, reconstructible bytes, buyer download and invalidation. The
 TypeScript controller requires a successful verification callback before
 reporting certificates verified. Covered finality alone says
-`awaiting_certificate_verification`. Verified relay fulfillment, supersession and
+`awaiting_certificate_verification`. A positive verified result is bound to
+one coherent commitment revision: after a final covered acknowledged lookup,
+every member's order-journal evidence must acknowledge the exact current
+member state as `ready` or `fulfilled`, acknowledge the exact valid
+certificate and commitment records, and name that same commitment revision.
+The final positive decision then uses the store's single refreshed certificate
+lookup for the bound entry, commitment and every member. That lookup must
+acknowledge the same commitment revision and every member's exact ready or
+fulfilled order, valid certificate, commitment, immutable entry and arm. A
+certificate counts only for the entry and order named by that lookup; a
+rebatched order's replacement certificate is not evidence for its superseded
+entry. Descendant observations do not by themselves invalidate an older
+certificate revision, but evidence gathered across a revision or
+certificate-validity change is not combined into a positive result. Verified relay fulfillment,
+supersession and
 whole-application recovery remain unported. Sales remain closed.
 
 The independent deterministic model checks revision ordering, depth,

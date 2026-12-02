@@ -10,43 +10,9 @@ import { FileControllerJournal, RemoteControllerJournal } from "../../src/contro
 import { RecoveryCommand } from "../../src/storage/ssh-journal.ts";
 import { RebuildPolicy } from "../../src/controller/rebuild-policy.ts";
 import { fixture, use } from "./application-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
-import { checkpoint, local, put, using } from "./controller-port-fixture.ts";
-import { batches, paidMembers, rebuildKernel, recordedSends } from "./controller-rebuild-fixture.ts";
-
-test("B5: TypeScript failures persist across guard crashes, third failure pauses one block and historical parent stays childless", async (t) => {
-  const f = fixture(t);
-  await use(f, store => Effect.gen(function* () {
-    yield* paidMembers(store, f, 4); const listener = yield* serveOperator(store, Effect.succeed(credential)), k = rebuildKernel(f.root, listener.url, 4);
-    const initial = { ...local(k.database), members: ["o1", "o2", "o3", "o4"] }; put(k.database, initial); k.journal.append(initial);
-    yield* Effect.promise(async () => {
-      const child = async (mode: string, bid: string, failed: string) => promisify(execFile)(process.execPath,
-        ["test/production/controller-rebuild-process.ts", f.root, listener.url, mode, bid, failed, "failure"], { timeout: 30_000 });
-      let bid = "b1";
-      for (let n = 1; n <= 3; n++) {
-        if (n === 1) await assert.rejects(child("stop-after-guard", bid, `o${n}`), (error: unknown) => !!error && typeof error === "object" && "code" in error && error.code === 9);
-        const result = JSON.parse((await child("continue", bid, `o${n}`)).stdout) as { error: string | null };
-        const guards = k.journal.entries().filter(event => event.kind === "rebuild_guard"); assert.equal(guards.at(-1)!.count, n);
-        if (n === 3) { assert.match(result.error!, /three rebuilds/); break; }
-        assert.equal(result.error, null); bid = `b${n + 1}`;
-        const next = batches(k.database).find(b => b.bid === bid)!, root = String(n + 1).repeat(64);
-        const prepared = { ...next, state: "checkpointed" as const, root }; put(k.database, prepared); k.journal.append(prepared);
-        const native = k.native.state(); for (const id of next.members) native.handles[`n${Number(id.slice(1)) - 1}`]!.commitment_root = root; k.native.save(native);
-      }
-      assert.equal(k.journal.entries().filter(event => event.kind === "rebuild_guard" && event.last_bid === "b1").length, 1);
-      assert.equal(recordedSends(f.root), 0); assert(!batches(k.database).some(b => b.supersedes === "b3"));
-      const next = checkpoint({ bid: "b4", members: ["o4"], root: "4".repeat(64) }); put(k.database, next); k.journal.append(next);
-      const native = k.native.state(); native.handles.n3!.commitment_root = next.root; k.native.save(native);
-      await assert.rejects(using(k, c => c.issue("b4")), /next block/);
-      await assert.rejects(using(k, c => c.send("b4")), /next block/); assert.equal(k.calls.broadcasts, 0);
-      native.height++; k.native.save(native); assert.equal((await using(k, c => c.issue("b4"))).state, "broadcast");
-      assert.equal(k.journal.entries().filter(event => event.kind === "rebuild_guard").at(-1)!.count, 0);
-      await assert.rejects(using(k, c => c.releaseUnsent("b3", ["o3"], true)), /three rebuilds/);
-      assert(!batches(k.database).some(b => b.supersedes === "b3"));
-      await using(k, c => Effect.gen(function* () { assert.equal((yield* c.alerts()).filter(a => a.kind === "rebuilds").length, 1); }));
-    });
-  }));
-});
+import { credential } from "./entry-http-common.ts";
+import { local, using } from "./controller-port-fixture.ts";
+import { paidMembers, rebuildKernel, recordedSends } from "./controller-rebuild-fixture.ts";
 
 test("TypeScript B5 interleaved parents and resets do not recount a guard acknowledged before process death", async (t) => {
   const f = fixture(t);

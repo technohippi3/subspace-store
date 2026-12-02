@@ -14,6 +14,8 @@ export interface PreparationNative {
   readonly sync: () => Result<unknown>;
   readonly park: (space: string, labels: readonly string[], parked: boolean) => Result<unknown>;
   readonly commit: (space: string) => Result<unknown>;
+  /** The native service's proof submission endpoint. It is never retried after ambiguity. */
+  readonly provePush?: (space: string) => Result<unknown>;
 }
 export interface PreparationPorts {
   readonly registry: PreparationRegistry;

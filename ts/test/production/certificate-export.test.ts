@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,readFileSync,writeFileSync,copyFileSync,readdirSync} from 'node:fs';
 import {decode,type RefundSettings,type Record as AppRecord} from '../../src/application/records.ts';
@@ -15,9 +17,11 @@ import {fixture,payment,type Fixture} from './application-fixture.ts';
 import {NativeArtifacts,CertificateExports,ExportError,externalOrigin,digest} from '../../src/application/certificate-export.ts';
 import {exportBrowserRoute} from '../../src/application/certificate-export-http.ts';
 const run=<A,E>(e:Effect.Effect<A,E>)=>Effect.runPromise(e);
-const base=new URL('../../../',import.meta.url).pathname;
-const evidence=join(base,'regtest/evidence/combined-20261107T113909Z-345992/017-b7');
+const target = process.env.SUBSPACE_PYTHON_FREE === '1' ? join(tmpdir(), 'native-export') :
+  fileURLToPath(new URL('../../../native/export/target/', import.meta.url));
+const evidence = fileURLToPath(new URL('../fixtures/certificate-export/017-b7/', import.meta.url));
 const message=readFileSync(join(evidence,'five@test10000.message.bin')),anchors=JSON.parse(readFileSync(join(evidence,'anchors.json'),'utf8')),proof=JSON.parse(readFileSync(join(evidence,'five@test10000.libveritas.json'),'utf8')) as {zones:{handle:string;script_pubkey:string;commitment_root:string;commitment_height:number}[]};
+assert.equal(digest(message), '4a5594d12688904c57ff21cf8e16c8ce593c96f8a4f04a3ac8541dd64c5cf10d');
 const rootZone=proof.zones.find(z=>z.handle==='@test10000')!,zone=proof.zones.find(z=>z.handle==='five@test10000')!;
 const entry={entry:'1'.repeat(32),root:rootZone.commitment_root,oids:['o1']},arm={...entry,delegate:'d'.repeat(64)+':0'};
 function expectedError(code:number){return (error:unknown)=>error instanceof ExportError&&error.code===code;}
@@ -31,7 +35,7 @@ async function world<A>(t:TestContext,callback:(w:World)=>Promise<A>){
   yield*store.registry.commitments.observe({...arm,expectedRevision:0,observation:facts()});
   const packet=(revision=1)=>({...arm,oid:'o1',revision,certificateRoot:rootZone.commitment_root,certificateHeight:rootZone.commitment_height,message_b64:message.toString('base64')});
   yield*store.registry.certificates.accept(packet());
-  const clock={now:1000};const artifacts=new NativeArtifacts({binary:join(base,'native/export/target/release/subspace-certificate-tools'),artifactManifest:join(base,'native/export/target/native-artifact.json'),directory:join(f.root,'exports'),anchorsFor:async()=>anchors});
+  const clock={now:1000};const artifacts=new NativeArtifacts({binary:join(target,'release/subspace-certificate-tools'),artifactManifest:join(target,'native-artifact.json'),directory:join(f.root,'exports'),anchorsFor:async()=>anchors});
   const options={store,artifacts,origin:'https://certificates.example.test',clock:()=>clock.now,ttlSeconds:60};let service=new CertificateExports(options);
   const buyer=yield*serve(store,0,service);
   const server=createServer(async(req,res)=>{if(await exportBrowserRoute(service,req,res))return;const upstream=await fetch(buyer.url+req.url,{...(req.method?{method:req.method}:{}),redirect:'manual'});res.writeHead(upstream.status,Object.fromEntries(upstream.headers));res.end(Buffer.from(await upstream.arrayBuffer()));});
@@ -43,6 +47,7 @@ function privateHeaders(response:Response){assert.equal(response.headers.get('ca
 
 test('O160: owned native profiles preserve real initial and later certificates and expose no legacy Nacho wrapper',async (t)=>world(t,async w=>{
  const initial=join(evidence,'../001-b1'),saved=JSON.parse(readFileSync(join(initial,'one@test10000.libveritas.json'),'utf8')) as typeof proof,leaf=saved.zones.find(z=>z.handle==='one@test10000')!,root=saved.zones.find(z=>z.handle==='@test10000')!,output=join(w.f.root,'initial-native');
+ assert.equal(digest(readFileSync(join(initial,'one@test10000.message.bin'))), '23c6b7110647b856a4e7e09dd25801f607d71a283c29d36cb24ff7ab4bdc5c12');
  const report=JSON.parse(execFileSync(w.artifacts.binary,['native',join(initial,'one@test10000.message.bin'),join(initial,'anchors.json'),leaf.handle,leaf.script_pubkey,root.commitment_root,String(root.commitment_height),output],{encoding:'utf8',timeout:10000,maxBuffer:1048576}));assert.equal(report.verified,true);assert.deepEqual(readFileSync(join(output,'roundtrip.spacemsg')),readFileSync(join(initial,'one@test10000.message.bin')));assert.equal(readFileSync(join(output,'certificate.spacecert')).subarray(0,4).toString(),'SCRT');
 
  const old=await fetch(w.url+'/orders/'+w.token+'/certificate');assert.deepEqual(Buffer.from(await old.arrayBuffer()),message);

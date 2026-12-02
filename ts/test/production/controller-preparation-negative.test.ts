@@ -1,3 +1,4 @@
+import { traceFixtureHttp } from "./fixture-http-diagnostics.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -97,6 +98,7 @@ test("TypeScript preflight admits exact committed-page capacity and refuses over
 });
 
 test("TypeScript full committed-root readback detects extra members and mismatched replies without a second commit", async (t) => {
+  traceFixtureHttp(t);
   for (const fault of ["extra-member", "wrong-script", "boolean-count"] as const) await withPreparation(t, async (k, f, server) => {
     await using(k, c => c.freeze("@space")); await using(k, c => c.stage("b1"));
     server.control.after = path => {

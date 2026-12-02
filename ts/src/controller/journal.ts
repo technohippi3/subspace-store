@@ -15,6 +15,8 @@ export interface ControllerJournal {
   entries(): readonly ControllerEvent[];
   append(value: Batch): void;
   appendEvent(kind: string, data: Readonly<Record<string, Json>>): void;
+  appendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): void;
+  canAppendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): boolean;
 }
 const maximumBytes = 512 * 1024 * 1024;
 function utf8(raw: Buffer): string {
@@ -41,6 +43,13 @@ export function latest(entries: readonly ControllerEvent[]): Map<string, Batch> 
   }
   return result;
 }
+/** Semantic prefix evidence for an append-only controller journal. */
+export function journalEvidence(entries: readonly ControllerEvent[], through = entries.length) {
+  if (!Number.isSafeInteger(through) || through < 0 || through > entries.length) refuse("invalid controller journal evidence bound", "invalid");
+  const sha256 = createHash("sha256");
+  for (const event of entries.slice(0, through)) sha256.update(frameRecord(event) + "\n");
+  return { sequence: through, sha256: sha256.digest("hex") };
+}
 function eventData(kind: string, data: Readonly<Record<string, Json>>): Record<string, Json> {
   if (Object.hasOwn(data, "seq") || Object.hasOwn(data, "kind")) refuse("reserved controller event fields", "invalid");
   const value = { kind, ...data }; decode(frameRecord({ seq: 1, ...value }), 1); return value;
@@ -54,17 +63,22 @@ export class FileControllerJournal implements ControllerJournal {
   readonly path: string;
   private readonly directory: string;
   private readonly unavailableMarker: string;
-  constructor(directory: string, name = "controller") {
-    if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name) || !statSync(directory).isDirectory()) refuse("invalid controller journal directory", "invalid");
+  private readonly byteLimit: number;
+  private readonly entryLimit: number;
+  constructor(directory: string, name = "controller", byteLimit = maximumBytes, entryLimit = 1_000_000) {
+    if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name) || !statSync(directory).isDirectory() ||
+        !Number.isSafeInteger(byteLimit) || byteLimit < 1 || byteLimit > maximumBytes ||
+        !Number.isSafeInteger(entryLimit) || entryLimit < 1 || entryLimit > 1_000_000) refuse("invalid controller journal directory", "invalid");
     this.directory = directory; this.path = join(directory, name + ".jsonl"); this.unavailableMarker = join(directory, name + ".down");
+    this.byteLimit = byteLimit; this.entryLimit = entryLimit;
   }
   entries(): readonly ControllerEvent[] {
     if (existsSync(this.unavailableMarker)) refuse("controller journal unavailable", "unavailable");
-    if (existsSync(this.path) && statSync(this.path).size > maximumBytes) refuse("controller journal exceeds replay bounds", "invalid");
+    if (existsSync(this.path) && statSync(this.path).size > this.byteLimit) refuse("controller journal exceeds replay bounds", "invalid");
     const text = existsSync(this.path) ? utf8(readFileSync(this.path)) : "";
     if (text && !text.endsWith("\n")) refuse("truncated controller journal", "invalid");
     const lines = text ? text.slice(0, -1).split("\n") : [];
-    if (lines.length > 1_000_000 || lines.length < this.prefix.length || this.prefix.some((raw, i) => lines[i] !== raw))
+    if (lines.length > this.entryLimit || lines.length < this.prefix.length || this.prefix.some((raw, i) => lines[i] !== raw))
       refuse("controller journal prefix changed", "invalid");
     const entries = lines.map((raw, i) => decode(raw, i + 1));
     // A surviving append is acknowledged only after both file and directory sync.
@@ -75,12 +89,35 @@ export class FileControllerJournal implements ControllerJournal {
     this.appendEvent("batch", { batch: batch(value) as unknown as Json });
   }
   appendEvent(kind: string, data: Readonly<Record<string, Json>>): void {
-    const value = eventData(kind, data), before = this.entries(), raw = frameRecord({ seq: before.length + 1, ...value });
+    this.appendEvents([{ kind, data }]);
+  }
+  private planAppend(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]) {
+    const values = events.map(event => eventData(event.kind, event.data)), before = this.entries();
+    const rawEvents = values.map((value, index) => frameRecord({ seq: before.length + index + 1, ...value }));
+    const currentBytes = existsSync(this.path) ? statSync(this.path).size : 0;
+    const addedBytes = rawEvents.reduce((sum, raw) => sum + Buffer.byteLength(raw) + 1, 0);
+    const fits = before.length + events.length <= this.entryLimit && currentBytes + addedBytes <= this.byteLimit;
+    return { before, rawEvents, fits };
+  }
+  canAppendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): boolean {
+    if (!events.length) return true;
+    const values = events.map(event => eventData(event.kind, event.data)), before = this.entries();
+    const currentBytes = existsSync(this.path) ? statSync(this.path).size : 0;
+    let addedBytes = 0;
+    for (const [index, value] of values.entries()) addedBytes += Buffer.byteLength(frameRecord({ seq: before.length + index + 1, ...value })) + 1;
+    return before.length + events.length <= this.entryLimit && currentBytes + addedBytes <= this.byteLimit;
+  }
+  appendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): void {
+    if (!events.length) return;
+    const { before, rawEvents, fits } = this.planAppend(events);
+    if (!fits) refuse("controller journal exceeds replay bounds", "invalid");
     const fd = openSync(this.path, "a", 0o600);
-    try { writeFileSync(fd, raw + "\n"); fsyncSync(fd); } finally { closeSync(fd); }
+    try { writeFileSync(fd, rawEvents.map(raw => raw + "\n").join("")); fsyncSync(fd); } finally { closeSync(fd); }
     this.syncDirectory();
     const entries = this.entries();
-    if (entries.length !== before.length + 1 || this.prefix.at(-1) !== raw) refuse("controller journal readback differs", "unavailable");
+    if (entries.length !== before.length + events.length ||
+        rawEvents.some((raw, index) => this.prefix[before.length + index] !== raw))
+      refuse("controller journal readback differs", "unavailable");
   }
   private syncDirectory(): void {
     const fd = openSync(this.directory, "r"); try { fsyncSync(fd); } finally { closeSync(fd); }
@@ -90,14 +127,21 @@ export class FileControllerJournal implements ControllerJournal {
 /** Uses the shipped recovery client's authenticated controller stream protocol.
  * Pending exact bytes survive a lost reply within this instance; no alternate backend. */
 export class RemoteControllerJournal implements ControllerJournal {
-  private pending: { value: string; sequence: number; raw: string } | undefined;
+  private pendingBatch: { values: string[]; raws: string[]; start: number } | undefined;
   private prefix: string[] = [];
+  private bytes = 0;
   private readonly command: Pick<RecoveryCommand, "request">;
-  constructor(command: Pick<RecoveryCommand, "request">) { this.command = command; }
+  private readonly byteLimit: number;
+  private readonly entryLimit: number;
+  constructor(command: Pick<RecoveryCommand, "request">, byteLimit = maximumBytes, entryLimit = 1_000_000) {
+    if (!Number.isSafeInteger(byteLimit) || byteLimit < 1 || byteLimit > maximumBytes ||
+        !Number.isSafeInteger(entryLimit) || entryLimit < 1 || entryLimit > 1_000_000) refuse("invalid controller journal replay bound", "invalid");
+    this.command = command; this.byteLimit = byteLimit; this.entryLimit = entryLimit;
+  }
   entries(): readonly ControllerEvent[] {
-    // Policy must never derive its next count/reset from history that excludes
-    // this instance's unresolved exact event (including a loss before forwarding).
-    if (this.pending) this.confirmPending();
+    // Policy must never derive its next write from history that excludes this
+    // instance's unresolved exact batch, including a loss before forwarding.
+    if (this.pendingBatch) this.confirmPendingBatch(this.pendingBatch);
     return this.readEntries();
   }
   private readEntries(): readonly ControllerEvent[] {
@@ -105,14 +149,14 @@ export class RemoteControllerJournal implements ControllerJournal {
     while (true) {
       const page = this.command.request<{ head: number; entries: { sequence: number; sha256: string; data: string }[] }>({
         op: "journal-read", stream: "controller", after, limit: JOURNAL_PAGE_ENTRIES });
-      if (!page || typeof page !== "object" || !Number.isSafeInteger(page.head) || page.head < after || page.head > 1_000_000 ||
+      if (!page || typeof page !== "object" || !Number.isSafeInteger(page.head) || page.head < after || page.head > this.entryLimit ||
           head !== undefined && head !== page.head || !Array.isArray(page.entries) || page.entries.length > JOURNAL_PAGE_ENTRIES)
         refuse("controller journal prefix changed or exceeds replay bounds", "invalid");
       head = page.head; let pageBytes = 0;
       for (const item of page.entries) {
         if (!item || typeof item !== "object" || typeof item.data !== "string") refuse("invalid controller journal object", "invalid");
         const raw = Buffer.from(item.data, "base64"); bytes += raw.length; pageBytes += raw.length;
-        if (raw.toString("base64") !== item.data || pageBytes > JOURNAL_PAGE_BYTES || bytes > maximumBytes ||
+        if (raw.toString("base64") !== item.data || pageBytes > JOURNAL_PAGE_BYTES || bytes > this.byteLimit ||
             item.sequence !== after + 1 || item.sha256 !== digest(raw)) refuse("controller journal digest or sequence differs", "invalid");
         const text = utf8(raw);
         entries.push(decode(text, ++after)); prefix.push(text);
@@ -121,30 +165,63 @@ export class RemoteControllerJournal implements ControllerJournal {
       if (!page.entries.length || after > head) refuse("controller journal prefix incomplete", "invalid");
     }
     if (prefix.length < this.prefix.length || this.prefix.some((raw, i) => prefix[i] !== raw)) refuse("controller journal prefix changed", "invalid");
-    this.prefix = prefix; return entries;
+    this.prefix = prefix; this.bytes = bytes; return entries;
   }
   append(value: Batch): void {
     this.appendEvent("batch", { batch: batch(value) as unknown as Json });
   }
   appendEvent(kind: string, data: Readonly<Record<string, Json>>): void {
-    const value = eventData(kind, data), encoded = JSON.stringify(value), previous = this.pending;
-    if (previous) {
-      // Resolve an older lost reply with the identical bytes before any different
-      // event. A live read may already expose that event to policy/restart code.
-      this.confirmPending(); if (previous.value === encoded) return;
-    }
-    const sequence = this.entries().length + 1;
-    this.pending = { value: encoded, sequence, raw: frameRecord({ seq: sequence, ...value }) };
-    this.confirmPending();
+    this.appendEvents([{ kind, data }]);
   }
-  private confirmPending(): void {
-    if (!this.pending) return;
-    const { sequence, raw } = this.pending, sha256 = digest(raw);
-    const response = this.command.request<{ sequence: number; sha256: string }>({
-      op: "journal-append", stream: "controller", sequence, sha256, data: Buffer.from(raw).toString("base64") });
-    if (!response || typeof response !== "object" || response.sequence !== sequence || response.sha256 !== sha256) refuse("controller journal acknowledgment differs", "unavailable");
-    this.readEntries();
-    if (this.prefix[sequence - 1] !== raw) refuse("controller journal readback differs", "unavailable");
-    this.pending = undefined;
+  private planned(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[], before: number) {
+    const values = events.map(event => eventData(event.kind, event.data));
+    return { values, encoded: values.map(value => JSON.stringify(value)),
+      raws: values.map((value, index) => frameRecord({ seq: before + index + 1, ...value })) };
+  }
+  private fits(before: number, raws: readonly string[]): boolean {
+    return before + raws.length <= this.entryLimit &&
+      this.bytes + raws.reduce((sum, raw) => sum + Buffer.byteLength(raw), 0) <= this.byteLimit;
+  }
+  canAppendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): boolean {
+    if (!events.length) return true;
+    const before = this.entries().length, values = events.map(event => eventData(event.kind, event.data));
+    let addedBytes = 0;
+    for (const [index, value] of values.entries()) addedBytes += Buffer.byteLength(frameRecord({ seq: before + index + 1, ...value }));
+    return before + events.length <= this.entryLimit && this.bytes + addedBytes <= this.byteLimit;
+  }
+  appendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): void {
+    if (!events.length) return;
+    const values = events.map(event => eventData(event.kind, event.data)), encoded = values.map(value => JSON.stringify(value));
+    if (this.pendingBatch) {
+      const pending = this.pendingBatch, same = pending.values.length === encoded.length &&
+        pending.values.every((value, index) => value === encoded[index]);
+      this.confirmPendingBatch(pending);
+      if (same) return;
+    }
+    const start = this.entries().length + 1, batch = this.planned(events, start - 1);
+    if (!this.fits(start - 1, batch.raws)) refuse("controller journal exceeds replay bounds", "invalid");
+    this.pendingBatch = { values: batch.encoded, raws: batch.raws, start };
+    this.confirmPendingBatch(this.pendingBatch);
+  }
+  private confirmPendingBatch(batch: { values: string[]; raws: string[]; start: number }): void {
+    let entries = this.readEntries(), durable = entries.length - batch.start + 1;
+    if (durable < 0) refuse("controller journal prefix changed", "invalid");
+    const confirmed = Math.min(durable, batch.raws.length);
+    for (let index = 0; index < confirmed; index++)
+      if (this.prefix[batch.start - 1 + index] !== batch.raws[index]) refuse("controller journal readback differs", "unavailable");
+    const remainingBytes = batch.raws.slice(confirmed).reduce((sum, raw) => sum + Buffer.byteLength(raw), 0);
+    if (entries.length + batch.raws.length - confirmed > this.entryLimit || this.bytes + remainingBytes > this.byteLimit)
+      refuse("controller journal exceeds replay bounds", "invalid");
+    for (let index = confirmed; index < batch.raws.length; index++) {
+      const sequence = batch.start + index, raw = batch.raws[index]!, sha256 = digest(raw);
+      const response = this.command.request<{ sequence: number; sha256: string }>({
+        op: "journal-append", stream: "controller", sequence, sha256, data: Buffer.from(raw).toString("base64") });
+      if (!response || typeof response !== "object" || response.sequence !== sequence || response.sha256 !== sha256)
+        refuse("controller journal acknowledgment differs", "unavailable");
+    }
+    entries = this.readEntries(); durable = entries.length - batch.start + 1;
+    if (durable < batch.raws.length || batch.raws.some((raw, index) => this.prefix[batch.start - 1 + index] !== raw))
+      refuse("controller journal readback differs", "unavailable");
+    if (this.pendingBatch === batch) this.pendingBatch = undefined;
   }
 }

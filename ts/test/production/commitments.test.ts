@@ -5,7 +5,7 @@ import { DurableStore } from "../../src/storage/store.ts";
 import { serveOperator } from "../../src/application/operator-http.ts";
 import { use } from "./application-fixture.ts";
 import { armed, commitmentFixture } from "./commitment-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 test("O28: reports require the exact armed binding, immutable transaction and current store tip", async (t) => {

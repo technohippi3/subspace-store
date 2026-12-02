@@ -1,11 +1,18 @@
-import {test} from "node:test";
+import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {execFile,spawn} from "node:child_process";
 import {promisify} from "node:util";
 import {once} from "node:events";
 import {join} from "node:path";
-import {writeFileSync,appendFileSync,unlinkSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {DatabaseSync} from "node:sqlite";
+import {writeFileSync,appendFileSync,unlinkSync,mkdirSync,readFileSync} from "node:fs";
 import {frameRecord} from "../../src/controller/journal-protocol.ts";
+import {FileControllerJournal,journalEvidence,latest} from "../../src/controller/journal.ts";
+import {BatchDatabase} from "../../src/controller/database.ts";
+import {batch as validControllerBatch} from "../../src/controller/records.ts";
+import {runControllerRecovery} from "../../src/runtime/controller-recovery.ts";
+import type {RecoveryInventory,RecoveryStatement} from "../../src/application/reconciliation-records.ts";
 import {Effect} from "effect";
 import {runtimeFixture,until} from "./runtime-fixture.ts";
 import {fixture,setup,invoice,use} from "./application-fixture.ts";
@@ -14,6 +21,35 @@ import {recoveryHost} from "./reconciliation-host-fixture.ts";
 import {controllerRecovery} from "../../src/runtime/reconciliation.ts";
 import {proofHash,type ControllerReceipt} from "../../src/application/reconciliation-records.ts";
 
+
+
+function writeRecoverySnapshot(journalRoot:string,name:string,store:string):void{
+  const snapshot=join(journalRoot,"snapshots",name);mkdirSync(join(snapshot,"subs"),{recursive:true});
+  writeFileSync(join(snapshot,"subs","state"),"restored subs state\n",{mode:0o600});
+  const registryDb=new DatabaseSync(join(snapshot,"registry.db"));
+  registryDb.exec("create table store_meta(id integer primary key, store text not null)");
+  registryDb.prepare("insert into store_meta(id,store) values(1,?)").run(store);registryDb.close();
+  const digest=(path:string)=>createHash("sha256").update(readFileSync(path)).digest("hex");
+  writeFileSync(join(snapshot,"manifest.json"),JSON.stringify({files:{"registry.db":digest(join(snapshot,"registry.db")),"subs/state":digest(join(snapshot,"subs","state"))},
+    store_journal:1,controller_journal:1}),{mode:0o600});
+}
+function emptyRecoveryInventory(core:Awaited<ReturnType<typeof runtimeFixture>>):RecoveryInventory{
+  return {version:1,store:"11111111-1111-1111-1111-111111111111",sourceSequence:1,sequence:2,tipHeight:core.state.height,tipHash:core.state.hash,
+    orders:[],spaces:[],entries:[]};
+}
+async function recoveryProcess(core:Awaited<ReturnType<typeof runtimeFixture>>,inventory:RecoveryInventory){
+  const configFile=join(core.root,"runtime-config.json"),inventoryFile=join(core.root,"inventory.json");
+  writeFileSync(configFile,JSON.stringify(core.config),{mode:0o600});writeFileSync(inventoryFile,JSON.stringify(inventory),{mode:0o600});
+  return {configFile,inventoryFile,helper:join(process.cwd(),"test/production/controller-recovery-process.ts")};
+}
+function frozenBatchFixture(core:Awaited<ReturnType<typeof runtimeFixture>>,journalDirectory:string){
+  const seed=new BatchDatabase(join(core.root,"seed-controller.db"));
+  const batch=seed.freeze("@space",["o1"],"digest-1",null);seed.close();
+  const protocol=frameRecord({seq:1,kind:"controller_protocol",version:3,requires:["preparation_abort_v1"]});
+  writeFileSync(join(journalDirectory,"runner.jsonl"),protocol+"\n"+frameRecord({seq:2,kind:"batch",batch})+"\n",{mode:0o600});
+  return {batch,evidence:journalEvidence(new FileControllerJournal(journalDirectory,"runner").entries())};
+}
+
 test("O93: shipped offline reconciliation completes one controller proof and starts only a paused normal runtime",async(t)=>{
   const f=fixture(t),core=await runtimeFixture(t);f.adapters.newDestination=Effect.succeed(recorded);
   await use(f,store=>Effect.gen(function*(){yield*setup(store);yield*invoice(store);}));
@@ -21,12 +57,22 @@ test("O93: shipped offline reconciliation completes one controller proof and sta
   const host=await recoveryHost(t,core,config),file=join(f.root,"runtime.json");writeFileSync(file,JSON.stringify(config));core.state.txids=[];
   const command=async(mode:string)=>JSON.parse((await promisify(execFile)(process.execPath,["src/main.ts",mode,file,...(mode==="reconcile"?[host.file]:[])],{timeout:20000})).stdout) as {ready:boolean;acknowledged:boolean;sales_paused:boolean};
   await command("restore");const result=await command("reconcile");assert.equal(result.ready,true);assert.equal(result.acknowledged,true);assert.equal(result.sales_paused,true);
-  let output="";const child=spawn(process.execPath,["src/main.ts",file],{stdio:["ignore","pipe","pipe"]});child.stdout.on("data",data=>{output+=String(data);});
-  try{await until(async()=>{assert.match(output,/"event":"ready"/);});
+  let output="",stderr="";const child=spawn(process.execPath,["src/main.ts",file],{stdio:["ignore","pipe","pipe"]});
+  child.stdout.on("data",data=>{output+=String(data);});child.stderr.on("data",data=>{stderr+=String(data);});
+  let exit:{code:number|null;signal:NodeJS.Signals|null}|undefined;
+  const exited=once(child,"exit").then(([code,signal])=>{exit={code,signal};return exit;});
+  try{
+    const deadline=Date.now()+10_000;
+    for(;;){
+      if(/"event":"ready"/.test(output))break;
+      if(exit)throw Error(`runtime exited before readiness code=${String(exit.code)} signal=${String(exit.signal)} stderr=${stderr.slice(-2000)}`);
+      if(Date.now()>deadline)throw Error(`runtime readiness timed out with the child still running; stderr=${stderr.slice(-2000)}`);
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
     const response=await core.api(`http://127.0.0.1:${config.listen.operator}`,"/operator/status",core.operator);
     assert.equal(response.value.paused,true);assert.equal((response.value.application_recovery as {required:boolean}).required,false);
     assert.equal(core.calls.some(c=>/send|sign|fund|import|createwallet|getnewaddress/.test(c.method)),false);
-  }finally{if(child.exitCode===null){const ended=once(child,"exit");child.kill("SIGTERM");assert.equal((await ended)[0],0);}}
+  }finally{if(!exit){child.kill("SIGTERM");assert.equal((await exited).code,0);}}
 });
 test("O95: recovery independently verifies exact Core transactions, operator-wallet history and fresh Spaces/subs roots",async(t)=>{
   const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);core.state.conf=11;
@@ -38,6 +84,12 @@ test("O95: recovery independently verifies exact Core transactions, operator-wal
   const receipt:ControllerReceipt={statement,position:1,proofHash:proofHash(statement)},verify=controllerRecovery(core.config,h.file).verify;
   await Effect.runPromise(verify(receipt));
   for(const key of ["input","txRoot","transactionId"] as const){const saved=h.state[key];h.state[key]="9".repeat(64);await assert.rejects(Effect.runPromise(verify(receipt)));h.state[key]=saved;}
+  h.state.transactions[h.state.txid]={txid:h.state.txid,input:h.state.input,vout:0,script:"6a20"+h.state.txRoot};
+  await assert.rejects(Effect.runPromise(verify(receipt)));
+  h.state.transactions[h.state.txid]={txid:h.state.txid,input:h.state.input,vout:0,outputs:["6a5200","6a5220"+h.state.txRoot]};
+  await assert.rejects(Effect.runPromise(verify(receipt)));
+  h.state.transactions[h.state.txid]={txid:h.state.txid,input:h.state.input,vout:0,outputs:["6a20"+h.state.txRoot,"6a5220"+h.state.txRoot]};
+  await Effect.runPromise(verify(receipt));delete h.state.transactions[h.state.txid];
   h.state.walletIds=[];await assert.rejects(Effect.runPromise(verify(receipt)));h.state.walletIds=[h.state.txid];
   h.state.walletTip--;await assert.rejects(Effect.runPromise(verify(receipt)));h.state.walletTip++;
   h.state.chainRoot="9".repeat(64);await assert.rejects(Effect.runPromise(verify(receipt)));h.state.chainRoot=h.state.root;
@@ -64,4 +116,532 @@ test("O96: controller completion requires the exact latest live journal record a
   await Effect.runPromise(controllerRecovery(core.config,h.file).confirm(framedReceipt));
   writeFileSync(file,floor.replace('"version":3','"version":4')+"\n"+JSON.stringify({...row,seq:2})+"\n");
   await assert.rejects(Effect.runPromise(controllerRecovery(core.config,h.file).confirm(framedReceipt)));
+});
+
+
+async function interruptedAttemptFixture(t:TestContext){
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  const root="a".repeat(64),txid="c".repeat(64),entry="1".repeat(32),delegate=h.state.input+":0";
+  h.state.root=root;h.state.chainRoot=null;h.state.txid=txid;h.state.transactionId=txid;h.state.txRoot=root;h.state.mined=false;
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const db=new BatchDatabase(join(h.host.controller.dir,"controller.db"));
+  const frozen=db.freeze("@space",["o1"],"digest-1",null);
+  const batch=db.patch(frozen.bid,{state:"issuing",root,prior_root:null,entry_key:entry,delegate_in:delegate,fee_rate:1,intent:1});
+  db.patch(batch.bid,{attempted:1});db.close();
+  const protocol=frameRecord({seq:1,kind:"controller_protocol",version:3,requires:["preparation_abort_v1"]});
+  const journalFile=join(h.journal,"runner.jsonl");
+  writeFileSync(journalFile,protocol+"\n"+frameRecord({seq:2,kind:"batch",batch})+"\n",{mode:0o600});
+  const inventory:RecoveryInventory={version:1,store:"11111111-1111-1111-1111-111111111111",sourceSequence:1,sequence:2,tipHeight:core.state.height,tipHash:core.state.hash,
+    orders:[{id:"o1",handle:"one@space",recipient:"51",status:"issuing"}],spaces:["@space"],
+    entries:[{entry,root,space:"@space",oids:["o1"],delegate,closed:false,superseded:false,txid:null,conflictTxid:null,revision:0}]};
+  return {core,h,root,txid,batch,inventory,journalFile};
+}
+async function assertInterruptedAttemptQuarantined(x:Awaited<ReturnType<typeof interruptedAttemptFixture>>,pattern:RegExp){
+  const before=readFileSync(x.journalFile);
+  await assert.rejects(runControllerRecovery(x.h.file,x.core.config,x.inventory),pattern);
+  assert.equal(Buffer.compare(readFileSync(x.journalFile),before),0);
+  const reopened=new BatchDatabase(join(x.h.host.controller.dir,"controller.db"));
+  const local=reopened.get(x.batch.bid);reopened.close();
+  assert.equal(local.state,"issuing");assert.equal(local.attempted,1);assert.equal(local.txid,null);assert.equal(local.answer,null);
+  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="walletlisttransactions"),true);
+  assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+}
+
+async function assertAttemptAdopted(x:Awaited<ReturnType<typeof interruptedAttemptFixture>>){
+  const result=await runControllerRecovery(x.h.file,x.core.config,x.inventory) as {statement:RecoveryStatement;position:number;proofHash:string};
+  assert.equal(result.statement.entries[0]!.observation?.txid,x.txid);
+  assert.equal(result.statement.entries[0]!.observation?.minedHeight,null);
+  assert.equal(result.statement.entries[0]!.walletTxid,x.txid);
+  const reopened=new BatchDatabase(join(x.h.host.controller.dir,"controller.db"));
+  const adopted=reopened.get(x.batch.bid);reopened.close();
+  assert.equal(adopted.state,"broadcast");assert.equal(adopted.txid,x.txid);assert.equal(adopted.answer,JSON.stringify({adopted:x.txid}));
+  const expectedAncestors=JSON.stringify([[x.h.state.input,"aa"]]);
+  assert.equal(adopted.raw,"aa");assert.equal(adopted.ancestors,expectedAncestors);assert.equal(adopted.attempted,1);
+  const recoveryDb=new BatchDatabase(join(x.h.host.controller.dir,"controller.db"));
+  assert.equal(recoveryDb.pendingRecovery(),undefined);recoveryDb.close();
+  const journalText=readFileSync(x.journalFile,"utf8");
+  assert.match(journalText,/store_reconciliation/);assert.equal((journalText.match(/"kind":"batch"/g)||[]).length>=3,true);
+  const journaled=latest(new FileControllerJournal(x.h.journal,"runner").entries()).get(x.batch.bid);
+  assert.equal(journaled?.attempted,1);assert.equal(journaled?.raw,"aa");assert.equal(journaled?.ancestors,expectedAncestors);
+  assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+}
+
+test("O98: a lost commitment broadcast reply is adopted from positive mempool evidence without another broadcast",async(t)=>{
+  const positive=await interruptedAttemptFixture(t);
+  positive.h.state.walletIds=[positive.txid];positive.h.state.mempool=[positive.txid];
+  await assertAttemptAdopted(positive);
+
+  const consistent=await interruptedAttemptFixture(t);
+  const consistentDb=new BatchDatabase(join(consistent.h.host.controller.dir,"controller.db"));
+  consistentDb.patch(consistent.batch.bid,{attempted:0});consistentDb.close();
+  consistent.h.state.walletIds=[consistent.txid];consistent.h.state.mempool=[consistent.txid];
+  await assertAttemptAdopted(consistent);
+
+  const ordered=await interruptedAttemptFixture(t);
+  ordered.h.state.walletIds=[ordered.txid];ordered.h.state.mempool=[ordered.txid];
+  ordered.h.state.transactions[ordered.txid]={txid:ordered.txid,input:ordered.h.state.input,vout:0,outputs:["6a20"+ordered.root,"6a5220"+ordered.root]};
+  await assertAttemptAdopted(ordered);
+
+  const storeKnown=await interruptedAttemptFixture(t);
+  const storeKnownDb=new BatchDatabase(join(storeKnown.h.host.controller.dir,"controller.db"));
+  storeKnownDb.patch(storeKnown.batch.bid,{attempted:0});storeKnownDb.close();
+  storeKnown.inventory.entries[0]!.txid=storeKnown.txid;
+  storeKnown.h.state.walletIds=[storeKnown.txid];storeKnown.h.state.mempool=[storeKnown.txid];
+  await assertAttemptAdopted(storeKnown);
+
+  const parentMissing=await interruptedAttemptFixture(t);
+  parentMissing.h.state.walletIds=[parentMissing.txid];parentMissing.h.state.mempool=[parentMissing.txid];
+  parentMissing.h.state.transactions[parentMissing.h.state.input]={absent:true};
+  const parentBefore=readFileSync(parentMissing.journalFile);
+  await assert.rejects(runControllerRecovery(parentMissing.h.file,parentMissing.core.config,parentMissing.inventory),/commitment ancestor bytes unavailable/);
+  const parentDb=new BatchDatabase(join(parentMissing.h.host.controller.dir,"controller.db"));
+  const retained=parentDb.get(parentMissing.batch.bid);parentDb.close();
+  assert.equal(retained.state,"broadcast");assert.equal(retained.txid,parentMissing.txid);assert.equal(retained.raw,null);assert.equal(retained.ancestors,null);
+  assert.equal(readFileSync(parentMissing.journalFile,"utf8").includes("store_reconciliation"),false);
+  assert.notEqual(Buffer.compare(readFileSync(parentMissing.journalFile),parentBefore),0);
+  delete parentMissing.h.state.transactions[parentMissing.h.state.input];
+  await assertAttemptAdopted(parentMissing);
+
+  const orphanParent=await interruptedAttemptFixture(t);
+  orphanParent.h.state.walletIds=[orphanParent.txid];orphanParent.h.state.mempool=[orphanParent.txid];
+  orphanParent.h.state.transactions[orphanParent.h.state.input]={txid:orphanParent.h.state.input,mined:true};
+  orphanParent.core.state.conf=-1;
+  await assert.rejects(runControllerRecovery(orphanParent.h.file,orphanParent.core.config,orphanParent.inventory),/commitment ancestor chain status unavailable/);
+  const orphanDb=new BatchDatabase(join(orphanParent.h.host.controller.dir,"controller.db"));
+  const orphanRetained=orphanDb.get(orphanParent.batch.bid);orphanDb.close();
+  assert.equal(orphanRetained.state,"broadcast");assert.equal(orphanRetained.txid,orphanParent.txid);assert.equal(orphanRetained.raw,null);assert.equal(orphanRetained.ancestors,null);
+  assert.equal(readFileSync(orphanParent.journalFile,"utf8").includes("store_reconciliation"),false);
+  delete orphanParent.h.state.transactions[orphanParent.h.state.input];orphanParent.core.state.conf=2;
+  await assertAttemptAdopted(orphanParent);
+
+  const partialArchive=await interruptedAttemptFixture(t);
+  const partialDb=new BatchDatabase(join(partialArchive.h.host.controller.dir,"controller.db"));
+  const partialRow=partialDb.patch(partialArchive.batch.bid,{state:"broadcast",txid:partialArchive.txid,answer:JSON.stringify({adopted:partialArchive.txid}),attempted:1,raw:"aa",ancestors:null});
+  partialDb.close();new FileControllerJournal(partialArchive.h.journal,"runner").append(partialRow);
+  partialArchive.h.state.walletIds=[partialArchive.txid];partialArchive.h.state.mempool=[partialArchive.txid];
+  await assertAttemptAdopted(partialArchive);
+
+  const conflictingIds=await interruptedAttemptFixture(t);
+  const conflictDb=new BatchDatabase(join(conflictingIds.h.host.controller.dir,"controller.db"));
+  const conflictRow=conflictDb.patch(conflictingIds.batch.bid,{state:"broadcast",txid:conflictingIds.txid,answer:JSON.stringify({adopted:conflictingIds.txid}),attempted:1});
+  conflictDb.close();new FileControllerJournal(conflictingIds.h.journal,"runner").append(conflictRow);
+  conflictingIds.inventory.entries[0]!.txid="e".repeat(64);
+  const conflictBefore=readFileSync(conflictingIds.journalFile);
+  await assert.rejects(runControllerRecovery(conflictingIds.h.file,conflictingIds.core.config,conflictingIds.inventory),/controller\/store transaction differs/);
+  assert.equal(Buffer.compare(readFileSync(conflictingIds.journalFile),conflictBefore),0);
+  const unchangedDb=new BatchDatabase(join(conflictingIds.h.host.controller.dir,"controller.db"));
+  const unchanged=unchangedDb.get(conflictingIds.batch.bid);unchangedDb.close();
+  assert.equal(unchanged.txid,conflictingIds.txid);assert.equal(unchanged.raw,null);assert.equal(unchanged.ancestors,null);
+  assert.equal(conflictingIds.core.calls.some(call=>call.method==="getrawmempool"),false);
+  assert.equal(conflictingIds.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+
+  const mined=await interruptedAttemptFixture(t);
+  mined.core.state.conf=11;mined.h.state.mined=true;mined.h.state.chainRoot=mined.root;mined.h.state.walletIds=[mined.txid];
+  const minedResult=await runControllerRecovery(mined.h.file,mined.core.config,mined.inventory) as {statement:RecoveryStatement;position:number;proofHash:string};
+  assert.equal(minedResult.statement.entries[0]!.observation?.txid,mined.txid);
+  assert.equal(minedResult.statement.entries[0]!.observation?.minedHeight,90);
+  assert.equal(minedResult.statement.entries[0]!.observation?.rootHeight,90);
+  const minedDb=new BatchDatabase(join(mined.h.host.controller.dir,"controller.db"));
+  const minedBatch=minedDb.get(mined.batch.bid);minedDb.close();
+  assert.equal(minedBatch.state,"mined");assert.equal(minedBatch.txid,mined.txid);assert.equal(minedBatch.attempted,1);assert.equal(minedBatch.raw,"aa");
+  assert.equal(mined.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+
+  const absent=await interruptedAttemptFixture(t);
+  await assertInterruptedAttemptQuarantined(absent,/armed transaction unknown/);
+
+  const conflict=await interruptedAttemptFixture(t),conflicting="e".repeat(64);
+  conflict.h.state.mempool=[conflict.txid,conflicting];
+  conflict.h.state.transactions[conflicting]={txid:conflicting,input:conflict.h.state.input,vout:0,root:conflict.root};
+  await assertInterruptedAttemptQuarantined(conflict,/conflicting positive broadcast readback evidence/);
+
+  const wrongOutput=await interruptedAttemptFixture(t);
+  wrongOutput.h.state.mempool=[wrongOutput.txid];wrongOutput.h.state.walletIds=[wrongOutput.txid];
+  wrongOutput.h.state.transactions[wrongOutput.txid]={txid:wrongOutput.txid,input:wrongOutput.h.state.input,vout:0,script:"6a20"+wrongOutput.root};
+  await assertInterruptedAttemptQuarantined(wrongOutput,/armed transaction unknown/);
+
+  const multiRoot=await interruptedAttemptFixture(t);
+  multiRoot.h.state.mempool=[multiRoot.txid];multiRoot.h.state.walletIds=[multiRoot.txid];
+  multiRoot.h.state.transactions[multiRoot.txid]={txid:multiRoot.txid,input:multiRoot.h.state.input,vout:0,script:"6a5240"+multiRoot.root+"f".repeat(64)};
+  await assertInterruptedAttemptQuarantined(multiRoot,/armed transaction unknown/);
+
+  const firstRecognized=await interruptedAttemptFixture(t);
+  firstRecognized.h.state.mempool=[firstRecognized.txid];firstRecognized.h.state.walletIds=[firstRecognized.txid];
+  firstRecognized.h.state.transactions[firstRecognized.txid]={txid:firstRecognized.txid,input:firstRecognized.h.state.input,vout:0,outputs:["6a5200","6a5220"+firstRecognized.root]};
+  await assertInterruptedAttemptQuarantined(firstRecognized,/armed transaction unknown/);
+
+  const wrongDelegate=await interruptedAttemptFixture(t);
+  wrongDelegate.h.state.mempool=[wrongDelegate.txid];wrongDelegate.h.state.walletIds=[wrongDelegate.txid];
+  wrongDelegate.h.state.transactions[wrongDelegate.txid]={txid:wrongDelegate.txid,input:"9".repeat(64),vout:0,root:wrongDelegate.root};
+  await assertInterruptedAttemptQuarantined(wrongDelegate,/armed transaction unknown/);
+
+  const inactive=await interruptedAttemptFixture(t);
+  inactive.h.state.walletIds=[inactive.txid];inactive.core.state.conf=-1;
+  inactive.h.state.transactions[inactive.txid]={txid:inactive.txid,input:inactive.h.state.input,vout:0,root:inactive.root,mined:true};
+  await assertInterruptedAttemptQuarantined(inactive,/armed transaction unknown/);
+
+  const dropped=await interruptedAttemptFixture(t);
+  dropped.h.state.walletIds=[dropped.txid];dropped.h.state.mined=false;
+  await assertInterruptedAttemptQuarantined(dropped,/armed transaction unknown/);
+});
+
+async function interruptAfterJournalAdoption(t:TestContext,attempted:0|1=1){
+  const x=await interruptedAttemptFixture(t);
+  if(attempted===0){
+    const db=new BatchDatabase(join(x.h.host.controller.dir,"controller.db"));db.patch(x.batch.bid,{attempted:0});db.close();
+  }
+  x.h.state.walletIds=[x.txid];x.h.state.mempool=[x.txid];x.h.state.holdWallet=true;
+  const input=await recoveryProcess(x.core,x.inventory),database=join(x.h.host.controller.dir,"controller.db"),lock=new DatabaseSync(database);
+  const first=promisify(execFile)(process.execPath,[input.helper,input.configFile,x.h.file,input.inventoryFile],{timeout:20000});
+  await until(async()=>{assert.equal(x.h.state.walletWaiting,true);});
+  lock.exec("begin immediate");x.h.state.releaseWallet!();
+  await assert.rejects(first,/database is locked/);
+  lock.exec("rollback");lock.close();
+  const journalBefore=readFileSync(x.journalFile);
+  const journaled=latest(new FileControllerJournal(x.h.journal,"runner").entries()).get(x.batch.bid);
+  assert.equal(journaled?.state,"broadcast");assert.equal(journaled?.txid,x.txid);assert.equal(journaled?.answer,JSON.stringify({adopted:x.txid}));
+  const localDb=new BatchDatabase(database),local=localDb.get(x.batch.bid);localDb.close();
+  assert.equal(local.state,"issuing");assert.equal(local.attempted,attempted);assert.equal(local.txid,null);assert.equal(local.raw,null);
+  return {x,input,journalBefore};
+}
+async function assertRestartProcessProof(x:Awaited<ReturnType<typeof interruptedAttemptFixture>>,input:Awaited<ReturnType<typeof recoveryProcess>>){
+  x.core.calls.length=0;
+  const completed=await promisify(execFile)(process.execPath,[input.helper,input.configFile,x.h.file,input.inventoryFile],{timeout:20000});
+  const output=JSON.parse(completed.stdout) as {result:{proofHash:string;statement:RecoveryStatement}};
+  assert.match(output.result.proofHash,/^[0-9a-f]{64}$/);assert.equal(output.result.statement.entries[0]!.observation?.txid,x.txid);
+  const expectedAncestors=JSON.stringify([[x.h.state.input,"aa"]]);
+  const db=new BatchDatabase(join(x.h.host.controller.dir,"controller.db")),batch=db.get(x.batch.bid);db.close();
+  assert.equal(batch.state,"broadcast");assert.equal(batch.txid,x.txid);assert.equal(batch.attempted,1);assert.equal(batch.raw,"aa");assert.equal(batch.ancestors,expectedAncestors);
+  const journaled=latest(new FileControllerJournal(x.h.journal,"runner").entries()).get(x.batch.bid);
+  assert.equal(journaled?.raw,"aa");assert.equal(journaled?.ancestors,expectedAncestors);
+  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="walletlisttransactions"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="getrawtransaction"&&call.params[0]===x.txid),true);
+  assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+}
+function assertQuarantinedAfterFailedRestart(x:Awaited<ReturnType<typeof interruptedAttemptFixture>>,journalBefore:Buffer,state:"issuing"|"broadcast"){
+  const journalAfter=readFileSync(x.journalFile);assert.equal(Buffer.compare(journalAfter,journalBefore),0);
+  const db=new BatchDatabase(join(x.h.host.controller.dir,"controller.db")),batch=db.get(x.batch.bid);db.close();
+  assert.equal(batch.state,state);assert.equal(batch.attempted,1);assert.equal(batch.raw,null);assert.equal(batch.ancestors,null);
+  if(state==="issuing"){assert.equal(batch.txid,null);assert.equal(batch.answer,null);}
+  else{assert.equal(batch.txid,x.txid);assert.equal(batch.answer,JSON.stringify({adopted:x.txid}));}
+  assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+}
+
+async function interruptedUncertainAdoptionFixture(t:TestContext){
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  const root="a".repeat(64),txid="c".repeat(64),entry="1".repeat(32),delegate=h.state.input+":0";
+  h.state.root=root;h.state.chainRoot=null;h.state.txid=txid;h.state.transactionId=txid;h.state.txRoot=root;
+  h.state.walletIds=[txid];h.state.mempool=[txid];h.state.mined=false;h.state.holdWallet=true;
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const seed=new BatchDatabase(join(core.root,"seed-controller.db"));
+  const frozen=seed.freeze("@space",["o1"],"digest-1",null);
+  const batch=seed.patch(frozen.bid,{state:"issuing",root,prior_root:null,entry_key:entry,delegate_in:delegate,fee_rate:1,intent:1});
+  seed.close();
+  const protocol=frameRecord({seq:1,kind:"controller_protocol",version:3,requires:["preparation_abort_v1"]});
+  writeFileSync(join(h.journal,"runner.jsonl"),protocol+"\n"+frameRecord({seq:2,kind:"batch",batch})+"\n",{mode:0o600});
+  const evidence=journalEvidence(new FileControllerJournal(h.journal,"runner").entries());
+  const recovered=new BatchDatabase(join(h.host.controller.dir,"controller.db"));
+  const recovery=recovered.beginRecovery(evidence);recovered.markSubsRestored(recovery,"001-b1");recovered.close();
+  writeRecoverySnapshot(h.journal,"001-b1","11111111-1111-1111-1111-111111111111");
+  const inventory:RecoveryInventory={version:1,store:"11111111-1111-1111-1111-111111111111",sourceSequence:1,sequence:2,tipHeight:core.state.height,tipHash:core.state.hash,
+    orders:[{id:"o1",handle:"one@space",recipient:"51",status:"issuing"}],spaces:["@space"],
+    entries:[{entry,root,space:"@space",oids:["o1"],delegate,closed:false,superseded:false,txid:null,conflictTxid:null,revision:0}]};
+  const input=await recoveryProcess(core,inventory),database=join(h.host.controller.dir,"controller.db"),lock=new DatabaseSync(database);
+  const first=promisify(execFile)(process.execPath,[input.helper,input.configFile,h.file,input.inventoryFile],{timeout:20000});
+  await until(async()=>{assert.equal(h.state.walletWaiting,true);});
+  lock.exec("begin immediate");h.state.releaseWallet!();
+  await assert.rejects(first,/database is locked/);
+  lock.exec("rollback");lock.close();
+  const journalFile=join(h.journal,"runner.jsonl"),journalBefore=readFileSync(journalFile);
+  const entries=new FileControllerJournal(h.journal,"runner").entries(),frames=entries.filter(row=>row.kind==="batch").map(row=>validControllerBatch(row.batch));
+  const journaled=frames.at(-1),uncertain=frames.at(-2);
+  assert.equal(journaled?.state,"broadcast");assert.equal(journaled?.txid,txid);assert.equal(journaled?.answer,JSON.stringify({adopted:txid}));
+  assert.equal(uncertain?.state,"broadcast_uncertain");assert.equal(uncertain?.answer,"restored journaled intent without an answer");
+  const localDb=new BatchDatabase(database),local=localDb.get(batch.bid);localDb.close();
+  assert.equal(local.state,"broadcast_uncertain");assert.equal(local.txid,null);assert.equal(local.answer,uncertain?.answer);
+  assert.equal(local.raw,null);assert.equal(local.ancestors,null);
+  return {core,h,root,txid,batch,inventory,journalFile,input,journalBefore};
+}
+function assertUncertainQuarantined(x:Awaited<ReturnType<typeof interruptedUncertainAdoptionFixture>>){
+  assert.equal(Buffer.compare(readFileSync(x.journalFile),x.journalBefore),0);
+  const db=new BatchDatabase(join(x.h.host.controller.dir,"controller.db")),batch=db.get(x.batch.bid);
+  assert.equal(batch.state,"broadcast_uncertain");assert.equal(batch.txid,null);assert.equal(batch.raw,null);assert.equal(batch.ancestors,null);
+  assert.throws(()=>db.requireRecoveryReady(),/recovery is not ready/);db.close();
+  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="walletlisttransactions"),true);
+  assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+}
+
+test("interrupted host recovery resumes a journaled adoption after replay uncertainty and completes its archive without another broadcast",async(t)=>{
+  const positive=await interruptedUncertainAdoptionFixture(t);
+  await assertRestartProcessProof(positive,positive.input);
+  const ready=new BatchDatabase(join(positive.h.host.controller.dir,"controller.db"));ready.requireRecoveryReady();ready.close();
+  const adoptionFrames=new FileControllerJournal(positive.h.journal,"runner").entries()
+    .filter(entry=>entry.kind==="batch").map(entry=>validControllerBatch(entry.batch))
+    .filter(batch=>batch.state==="broadcast"&&batch.raw===null);
+  assert.equal(adoptionFrames.length,1);
+
+  const missing=await interruptedUncertainAdoptionFixture(t);
+  missing.h.state.mempool=[];missing.h.state.walletIds=[];missing.core.calls.length=0;
+  await assert.rejects(promisify(execFile)(process.execPath,[missing.input.helper,missing.input.configFile,missing.h.file,missing.input.inventoryFile],{timeout:20000}),/armed transaction unknown/);
+  assertUncertainQuarantined(missing);
+
+  const conflict=await interruptedUncertainAdoptionFixture(t),conflicting="e".repeat(64);
+  conflict.h.state.mempool=[conflict.txid,conflicting];conflict.h.state.walletIds=[];conflict.core.calls.length=0;
+  conflict.h.state.transactions[conflicting]={txid:conflicting,input:conflict.h.state.input,vout:0,root:conflict.root};
+  await assert.rejects(promisify(execFile)(process.execPath,[conflict.input.helper,conflict.input.configFile,conflict.h.file,conflict.input.inventoryFile],{timeout:20000}),/conflicting positive broadcast readback evidence/);
+  assertUncertainQuarantined(conflict);
+
+  const different=await interruptedUncertainAdoptionFixture(t),replacement="f".repeat(64);
+  different.h.state.mempool=[replacement];different.h.state.walletIds=[replacement];different.core.calls.length=0;
+  different.h.state.transactions[replacement]={txid:replacement,input:different.h.state.input,vout:0,root:different.root};
+  await assert.rejects(promisify(execFile)(process.execPath,[different.input.helper,different.input.configFile,different.h.file,different.input.inventoryFile],{timeout:20000}),/journaled broadcast adoption differs from positive readback evidence/);
+  assertUncertainQuarantined(different);
+
+  for(const patch of [{answer:"locally altered uncertainty"},{state:"issuing" as const,answer:null}]){
+    const mismatched=await interruptedUncertainAdoptionFixture(t);
+    const mismatchedDb=new BatchDatabase(join(mismatched.h.host.controller.dir,"controller.db"));
+    mismatchedDb.patch(mismatched.batch.bid,patch);mismatchedDb.close();mismatched.core.calls.length=0;
+    await assert.rejects(promisify(execFile)(process.execPath,[mismatched.input.helper,mismatched.input.configFile,mismatched.h.file,mismatched.input.inventoryFile],{timeout:20000}),/controller database does not agree/);
+    assert.equal(Buffer.compare(readFileSync(mismatched.journalFile),mismatched.journalBefore),0);
+    assert.equal(mismatched.core.calls.some(call=>call.method==="getrawmempool"),false);
+    assert.equal(mismatched.core.calls.some(call=>call.method==="walletlisttransactions"),false);
+    assert.equal(mismatched.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+  }
+});
+
+test("interrupted host recovery resumes a journaled adoption and completes its archive without another broadcast",async(t)=>{
+  const positive=await interruptAfterJournalAdoption(t);
+  await assertRestartProcessProof(positive.x,positive.input);
+  const zeroAttempt=await interruptAfterJournalAdoption(t,0);
+  await assertRestartProcessProof(zeroAttempt.x,zeroAttempt.input);
+  for(const candidate of [positive,zeroAttempt]){
+    const adoptionFrames=new FileControllerJournal(candidate.x.h.journal,"runner").entries()
+      .filter(entry=>entry.kind==="batch").map(entry=>validControllerBatch(entry.batch))
+      .filter(batch=>batch.state==="broadcast"&&batch.raw===null);
+    assert.equal(adoptionFrames.length,1);
+  }
+
+  const missing=await interruptAfterJournalAdoption(t);
+  missing.x.h.state.mempool=[];missing.x.h.state.walletIds=[];
+  await assert.rejects(promisify(execFile)(process.execPath,[missing.input.helper,missing.input.configFile,missing.x.h.file,missing.input.inventoryFile],{timeout:20000}),/armed transaction unknown/);
+  assertQuarantinedAfterFailedRestart(missing.x,missing.journalBefore,"issuing");
+
+  const conflict=await interruptAfterJournalAdoption(t),conflicting="e".repeat(64);
+  conflict.x.h.state.mempool=[conflict.x.txid,conflicting];conflict.x.h.state.walletIds=[];
+  conflict.x.h.state.transactions[conflicting]={txid:conflicting,input:conflict.x.h.state.input,vout:0,root:conflict.x.root};
+  await assert.rejects(promisify(execFile)(process.execPath,[conflict.input.helper,conflict.input.configFile,conflict.x.h.file,conflict.input.inventoryFile],{timeout:20000}),/conflicting positive broadcast readback evidence/);
+  assertQuarantinedAfterFailedRestart(conflict.x,conflict.journalBefore,"issuing");
+});
+
+async function interruptBeforeCapture(t:TestContext){
+  const x=await interruptedAttemptFixture(t);
+  x.h.state.walletIds=[x.txid];x.h.state.mempool=[x.txid];x.h.state.holdRaw=true;
+  const input=await recoveryProcess(x.core,x.inventory);
+  const first=spawn(process.execPath,[input.helper,input.configFile,x.h.file,input.inventoryFile],{stdio:["ignore","pipe","pipe"]});
+  first.stdout.resume();first.stderr.resume();
+  await until(async()=>{assert.equal(x.core.calls.some(call=>call.method==="getrawtransaction"&&call.params[1]===false),true);});
+  const firstExit=once(first,"exit");first.kill("SIGKILL");const [,signal]=await firstExit;assert.equal(signal,"SIGKILL");
+  const journalBefore=readFileSync(x.journalFile);
+  const db=new BatchDatabase(join(x.h.host.controller.dir,"controller.db")),local=db.get(x.batch.bid);db.close();
+  assert.equal(local.state,"broadcast");assert.equal(local.txid,x.txid);assert.equal(local.attempted,1);assert.equal(local.raw,null);assert.equal(local.ancestors,null);
+  return {x,input,journalBefore};
+}
+
+test("interrupted host recovery completes signed-byte capture after local adoption without another broadcast",async(t)=>{
+  const positive=await interruptBeforeCapture(t);
+  await assertRestartProcessProof(positive.x,positive.input);
+
+  const missing=await interruptBeforeCapture(t);
+  missing.x.h.state.mempool=[];missing.x.h.state.walletIds=[];
+  await assert.rejects(promisify(execFile)(process.execPath,[missing.input.helper,missing.input.configFile,missing.x.h.file,missing.input.inventoryFile],{timeout:20000}),/adopted transaction evidence unavailable/);
+  assertQuarantinedAfterFailedRestart(missing.x,missing.journalBefore,"broadcast");
+
+  const conflict=await interruptBeforeCapture(t),conflicting="e".repeat(64);
+  conflict.x.h.state.mempool=[conflict.x.txid,conflicting];
+  conflict.x.h.state.transactions[conflicting]={txid:conflicting,input:conflict.x.h.state.input,vout:0,root:conflict.x.root};
+  await assert.rejects(promisify(execFile)(process.execPath,[conflict.input.helper,conflict.input.configFile,conflict.x.h.file,conflict.input.inventoryFile],{timeout:20000}),/conflicting positive broadcast readback evidence/);
+  assertQuarantinedAfterFailedRestart(conflict.x,conflict.journalBefore,"broadcast");
+});
+
+test("interrupted host recovery resumes completed replay and reaches readiness without another broadcast",async(t)=>{
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  const root="a".repeat(64),txid="c".repeat(64),entry="1".repeat(32),delegate=h.state.input+":0";
+  h.state.root=root;h.state.chainRoot=null;h.state.txid=txid;h.state.transactionId=txid;h.state.txRoot=root;
+  h.state.walletIds=[txid];h.state.mempool=[txid];h.state.mined=false;h.state.pausePipeline=true;h.state.holdWallet=true;
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const seed=new BatchDatabase(join(core.root,"seed-controller.db"));
+  const frozen=seed.freeze("@space",["o1"],"digest-1",null);
+  const batch=seed.patch(frozen.bid,{state:"issuing",root,prior_root:null,entry_key:entry,delegate_in:delegate,fee_rate:1,intent:1});
+  seed.close();
+  const protocol=frameRecord({seq:1,kind:"controller_protocol",version:3,requires:["preparation_abort_v1"]});
+  writeFileSync(join(h.journal,"runner.jsonl"),protocol+"\n"+frameRecord({seq:2,kind:"batch",batch})+"\n",{mode:0o600});
+  const evidence=journalEvidence(new FileControllerJournal(h.journal,"runner").entries());
+  const recovered=new BatchDatabase(join(h.host.controller.dir,"controller.db"));
+  const recovery=recovered.beginRecovery(evidence);recovered.markSubsRestored(recovery,"001-b1");recovered.close();
+
+  const snapshot=join(h.journal,"snapshots","001-b1");mkdirSync(join(snapshot,"subs"),{recursive:true});
+  writeFileSync(join(snapshot,"subs","state"),"restored subs state\n",{mode:0o600});
+  const registryDb=new DatabaseSync(join(snapshot,"registry.db"));
+  registryDb.exec("create table store_meta(id integer primary key, store text not null)");
+  registryDb.prepare("insert into store_meta(id,store) values(1,?)").run("11111111-1111-1111-1111-111111111111");registryDb.close();
+  const digest=(path:string)=>createHash("sha256").update(readFileSync(path)).digest("hex");
+  writeFileSync(join(snapshot,"manifest.json"),JSON.stringify({files:{"registry.db":digest(join(snapshot,"registry.db")),"subs/state":digest(join(snapshot,"subs","state"))},
+    store_journal:1,controller_journal:1}),{mode:0o600});
+
+  const inventory:RecoveryInventory={version:1,store:"11111111-1111-1111-1111-111111111111",sourceSequence:1,sequence:2,tipHeight:core.state.height,tipHash:core.state.hash,
+    orders:[{id:"o1",handle:"one@space",recipient:"51",status:"issuing"}],spaces:["@space"],
+    entries:[{entry,root,space:"@space",oids:["o1"],delegate,closed:false,superseded:false,txid:null,conflictTxid:null,revision:0}]};
+  const configFile=join(core.root,"runtime-config.json"),inventoryFile=join(core.root,"inventory.json");
+  writeFileSync(configFile,JSON.stringify(core.config),{mode:0o600});writeFileSync(inventoryFile,JSON.stringify(inventory),{mode:0o600});
+  const helper=join(process.cwd(),"test/production/controller-recovery-process.ts");
+  const first=spawn(process.execPath,[helper,configFile,h.file,inventoryFile],{stdio:["ignore","pipe","pipe"]});
+  first.stdout.resume();first.stderr.resume();
+  await until(async()=>{
+    assert.equal(h.state.walletWaiting,true);
+    const db=new DatabaseSync(join(h.host.controller.dir,"controller.db"),{readOnly:true});
+    try{const row=db.prepare("select replayed_at,reconciled_at from recoveries order by n desc limit 1").get() as {replayed_at:number|null;reconciled_at:number|null}|undefined;
+      assert.ok(row?.replayed_at);assert.ok(row.reconciled_at);}finally{db.close();}
+  });
+  const firstExit=once(first,"exit");first.kill("SIGKILL");const [,firstSignal]=await firstExit;
+  assert.equal(firstSignal,"SIGKILL");h.state.releaseWallet?.();h.state.pausePipeline=false;
+
+  const journalFile=join(h.journal,"runner.jsonl"),preserved=readFileSync(journalFile);
+  const lines=preserved.toString("utf8").split("\n");
+  const altered=JSON.parse(lines[1]!) as {batch:{fee_rate?:number}};
+  altered.batch.fee_rate=2;lines[1]=JSON.stringify(altered);
+  writeFileSync(journalFile,lines.join("\n"));
+  await assert.rejects(promisify(execFile)(process.execPath,[helper,configFile,h.file,inventoryFile],{timeout:20000}),
+    (failure:unknown)=>{assert.match(String((failure as {stderr?:unknown}).stderr??failure),/controller journal no longer contains the restore prefix/);return true;});
+  writeFileSync(journalFile,preserved);
+
+  const second=await promisify(execFile)(process.execPath,[helper,configFile,h.file,inventoryFile],{timeout:20000});
+  const output=JSON.parse(second.stdout) as {result:{proofHash:string;position:number}};
+  assert.match(output.result.proofHash,/^[0-9a-f]{64}$/);assert.ok(output.result.position>2);
+  const db=new DatabaseSync(join(h.host.controller.dir,"controller.db"),{readOnly:true});
+  try{
+    const rows=db.prepare("select replayed_at,reconciled_at,ready_at from recoveries order by n").all() as {replayed_at:number|null;reconciled_at:number|null;ready_at:number|null}[];
+    assert.equal(rows.length,1);assert.ok(rows[0]!.replayed_at);assert.ok(rows[0]!.reconciled_at);assert.ok(rows[0]!.ready_at);
+  }finally{db.close();}
+  assert.equal(core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+});
+
+
+test("completed host recovery refuses batch state newer than its replay",async(t)=>{
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const {batch,evidence}=frozenBatchFixture(core,h.journal);writeRecoverySnapshot(h.journal,"001-b1",emptyRecoveryInventory(core).store);
+  const recovered=new BatchDatabase(join(h.host.controller.dir,"controller.db"));
+  const recovery=recovered.beginRecovery(evidence);recovered.markSubsRestored(recovery,"001-b1");
+  recovered.replay([batch],recovery,evidence);recovered.markReconciled(recovery);recovered.close();
+  new FileControllerJournal(h.journal,"runner").append({...batch,state:"staged"});
+  const inventory=emptyRecoveryInventory(core),input=await recoveryProcess(core,inventory);
+  await assert.rejects(promisify(execFile)(process.execPath,[input.helper,input.configFile,h.file,input.inventoryFile],{timeout:20000}),
+    (failure:unknown)=>{assert.match(String((failure as {stderr?:unknown}).stderr??failure),/latest journaled batch state/);return true;});
+  const db=new DatabaseSync(join(h.host.controller.dir,"controller.db"),{readOnly:true});
+  try{const recovery=db.prepare("select ready_at from recoveries").get() as {ready_at:number|null};
+    const stored=db.prepare("select state from batches where bid=?").get(batch.bid) as {state:string};
+    assert.equal(recovery.ready_at,null);assert.equal(stored.state,"frozen");}finally{db.close();}
+  const blocked=new BatchDatabase(join(h.host.controller.dir,"controller.db"));
+  assert.throws(()=>blocked.requireRecoveryReady(),/recovery is not ready/);blocked.close();
+  assert.equal(core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+});
+
+test("host recovery withholds then completes readiness for every validated pending recovery row",async(t)=>{
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const {batch,evidence}=frozenBatchFixture(core,h.journal);writeRecoverySnapshot(h.journal,"001-b1",emptyRecoveryInventory(core).store);
+  const controllerFile=join(h.host.controller.dir,"controller.db"),recovered=new BatchDatabase(controllerFile);
+  const first=recovered.beginRecovery(evidence);recovered.markSubsRestored(first,"001-b1");
+  recovered.replay([batch],first,evidence);recovered.markReconciled(first);
+  const secondRecovery=recovered.beginRecovery(evidence);recovered.markSubsRestored(secondRecovery,"001-b1");
+  recovered.replay([batch],secondRecovery,evidence);recovered.markReconciled(secondRecovery);recovered.close();
+  assert.notEqual(first,secondRecovery);
+  const direct=new DatabaseSync(controllerFile);direct.prepare("update recoveries set reconciled_at=null where n=?").run(first);direct.close();
+  const inventory=emptyRecoveryInventory(core),input=await recoveryProcess(core,inventory);
+  await assert.rejects(promisify(execFile)(process.execPath,[input.helper,input.configFile,h.file,input.inventoryFile],{timeout:20000}),
+    (failure:unknown)=>{assert.match(String((failure as {stderr?:unknown}).stderr??failure),/controller replay is not complete/);return true;});
+  const repair=new BatchDatabase(controllerFile);repair.markReconciled(first);repair.close();
+  const result=await promisify(execFile)(process.execPath,[input.helper,input.configFile,h.file,input.inventoryFile],{timeout:20000});
+  const output=JSON.parse(result.stdout) as {result:{proofHash:string}};assert.match(output.result.proofHash,/^[0-9a-f]{64}$/);
+  const db=new DatabaseSync(controllerFile,{readOnly:true});
+  try{const rows=db.prepare("select ready_at from recoveries order by n").all() as {ready_at:number|null}[];
+    assert.equal(rows.length,2);assert.ok(rows[0]!.ready_at);assert.ok(rows[1]!.ready_at);}finally{db.close();}
+  const ready=new BatchDatabase(controllerFile);ready.requireRecoveryReady();ready.close();
+  assert.equal(core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+});
+
+
+test("completed host recovery refuses before stale broadcast state can overwrite journaled transaction bytes",async(t)=>{
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  const root="a".repeat(64),txid="c".repeat(64),entry="1".repeat(32),delegate=h.state.input+":0";
+  core.state.conf=11;
+  h.state.root=root;h.state.chainRoot=root;h.state.txid=txid;h.state.transactionId=txid;h.state.txRoot=root;
+  h.state.walletIds=[txid];h.state.mined=true;
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const seed=new BatchDatabase(join(core.root,"seed-controller.db"));
+  const frozen=seed.freeze("@space",["o1"],"digest-1",null);
+  const armed=seed.patch(frozen.bid,{state:"broadcast",root,prior_root:null,entry_key:entry,delegate_in:delegate,fee_rate:1,txid,
+    intent:1,attempted:1,answer:JSON.stringify({txid}),raw:"aa",ancestors:JSON.stringify([["e".repeat(64),"bb"]])});
+  seed.close();
+  const protocol=frameRecord({seq:1,kind:"controller_protocol",version:3,requires:["preparation_abort_v1"]});
+  const journalFile=join(h.journal,"runner.jsonl");
+  writeFileSync(journalFile,protocol+"\n"+frameRecord({seq:2,kind:"batch",batch:armed})+"\n",{mode:0o600});
+  const evidence=journalEvidence(new FileControllerJournal(h.journal,"runner").entries());
+  writeRecoverySnapshot(h.journal,"001-b1","11111111-1111-1111-1111-111111111111");
+  const controllerFile=join(h.host.controller.dir,"controller.db"),recovered=new BatchDatabase(controllerFile);
+  const recovery=recovered.beginRecovery(evidence);recovered.markSubsRestored(recovery,"001-b1");
+  recovered.replay([{...armed,raw:null,ancestors:null}],recovery,evidence);recovered.markReconciled(recovery);recovered.close();
+  const inventory:RecoveryInventory={version:1,store:"11111111-1111-1111-1111-111111111111",sourceSequence:1,sequence:2,tipHeight:core.state.height,tipHash:core.state.hash,
+    orders:[{id:"o1",handle:"one@space",recipient:"51",status:"issuing"}],spaces:["@space"],
+    entries:[{entry,root,space:"@space",oids:["o1"],delegate,closed:false,superseded:false,txid,conflictTxid:null,revision:0}]};
+  const input=await recoveryProcess(core,inventory),before=readFileSync(journalFile);
+  await assert.rejects(promisify(execFile)(process.execPath,[input.helper,input.configFile,h.file,input.inventoryFile],{timeout:20000}),
+    (failure:unknown)=>{assert.match(String((failure as {stderr?:unknown}).stderr??failure),/latest journaled batch state/);return true;});
+  assert.equal(Buffer.compare(readFileSync(journalFile),before),0);
+  const db=new DatabaseSync(controllerFile,{readOnly:true});
+  try{const row=db.prepare("select ready_at from recoveries").get() as {ready_at:number|null};assert.equal(row.ready_at,null);}finally{db.close();}
+  const blocked=new BatchDatabase(controllerFile);assert.throws(()=>blocked.requireRecoveryReady(),/recovery is not ready/);blocked.close();
+  assert.equal(core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+});
+
+
+test("closed controller backup without a pending recovery row refuses before stale broadcast state can overwrite journaled transaction bytes",async(t)=>{
+  const core=await runtimeFixture(t),h=await recoveryHost(t,core,core.config);
+  const root="a".repeat(64),txid="c".repeat(64),entry="1".repeat(32),delegate=h.state.input+":0";
+  core.state.conf=11;
+  h.state.root=root;h.state.chainRoot=root;h.state.txid=txid;h.state.transactionId=txid;h.state.txRoot=root;
+  h.state.walletIds=[txid];h.state.mined=true;
+  mkdirSync(h.host.controller.dir,{recursive:true});
+  const seed=new BatchDatabase(join(core.root,"seed-controller.db"));
+  const frozen=seed.freeze("@space",["o1"],"digest-1",null);
+  const ancestors=JSON.stringify([["e".repeat(64),"bb"]]);
+  const armed=seed.patch(frozen.bid,{state:"broadcast",root,prior_root:null,entry_key:entry,delegate_in:delegate,fee_rate:1,txid,
+    intent:1,attempted:1,answer:JSON.stringify({txid}),raw:"aa",ancestors});
+  seed.close();
+  const protocol=frameRecord({seq:1,kind:"controller_protocol",version:3,requires:["preparation_abort_v1"]});
+  const journalFile=join(h.journal,"runner.jsonl");
+  writeFileSync(journalFile,protocol+"\n"+frameRecord({seq:2,kind:"batch",batch:armed})+"\n",{mode:0o600});
+  const controllerFile=join(h.host.controller.dir,"controller.db"),backup=new BatchDatabase(controllerFile);
+  const backupFrozen=backup.freeze("@space",["o1"],"digest-1",null);
+  const stale=backup.patch(backupFrozen.bid,{state:"broadcast",root,prior_root:null,entry_key:entry,delegate_in:delegate,fee_rate:1,txid,
+    intent:1,attempted:1,answer:JSON.stringify({txid}),raw:null,ancestors:null});
+  assert.equal(stale.bid,armed.bid);backup.close();
+  const initial=new DatabaseSync(controllerFile,{readOnly:true});
+  try{assert.equal((initial.prepare("select n from recoveries").all() as unknown[]).length,0);}finally{initial.close();}
+  const inventory:RecoveryInventory={version:1,store:"11111111-1111-1111-1111-111111111111",sourceSequence:1,sequence:2,tipHeight:core.state.height,tipHash:core.state.hash,
+    orders:[{id:"o1",handle:"one@space",recipient:"51",status:"issuing"}],spaces:["@space"],
+    entries:[{entry,root,space:"@space",oids:["o1"],delegate,closed:false,superseded:false,txid,conflictTxid:null,revision:0}]};
+  const input=await recoveryProcess(core,inventory),before=readFileSync(journalFile);
+  await assert.rejects(promisify(execFile)(process.execPath,[input.helper,input.configFile,h.file,input.inventoryFile],{timeout:20000}),
+    (failure:unknown)=>{assert.match(String((failure as {stderr?:unknown}).stderr??failure),/latest journaled batch state/);return true;});
+  assert.equal(Buffer.compare(readFileSync(journalFile),before),0);
+  const journaled=latest(new FileControllerJournal(h.journal,"runner").entries()).get(armed.bid);
+  assert.equal(journaled?.raw,"aa");assert.equal(journaled?.ancestors,ancestors);
+  assert.equal(readFileSync(journalFile,"utf8").includes('"kind":"store_reconciliation"'),false);
+  const db=new DatabaseSync(controllerFile,{readOnly:true});
+  try{const row=db.prepare("select raw,ancestors from batches where bid=?").get(armed.bid) as {raw:string|null;ancestors:string|null};
+    assert.equal(row.raw,null);assert.equal(row.ancestors,null);}finally{db.close();}
+  assert.equal(core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
 });

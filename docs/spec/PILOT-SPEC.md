@@ -115,16 +115,19 @@ pay the increased price first.
 
 ## Pilot production applicability
 
-The production release requires all non-deferred fixed-price cases except
-the Y cases, which exercise the separate owner-only mode. Cases A, B, L,
-X and J3–J4/J6–J10 require the shipped Python controller/runner's production
-tests; other applicable cases require TypeScript store production tests.
-The latter live in `ts/test/production/`, and independent model tests in
-`ts/test/model/`. Baseline Python store tests do not count for that target.
-The discovery checker is a coverage gate; the corresponding suites must
-also execute and pass. Every case in this pilot specification additionally
-requires its independent TypeScript model test under both gate modes.
-Test names alone do not establish implementation.
+The final production release requires all non-deferred fixed-price cases
+except the Y cases, which exercise the separate owner-only mode. Every
+applicable case requires TypeScript production tests. Cases A, B, L, X and
+J3–J4/J6–J10 are the controller/runner cases; their migration mapping is
+[TYPESCRIPT-CASE-MAP.md](TYPESCRIPT-CASE-MAP.md). During migration the shipped
+Python controller/runner tests remain comparison evidence, but they cannot
+satisfy the final all-TypeScript pilot gate. TypeScript production tests live
+in `ts/test/production/`, and independent model tests in `ts/test/model/`.
+Baseline Python store tests do not count for that target. The discovery
+checker is a coverage gate; the corresponding suites must also execute and
+pass. Every case in this pilot specification additionally requires its
+independent TypeScript model test under both gate modes. Test names alone do
+not establish implementation.
 
 The following exact baseline cases describe exposure behavior replaced by
 K5. The baseline cases and Python tests stay as historical checks. Every
@@ -166,14 +169,16 @@ wallet purchase, real Spaces browser sale or buyer-client acceptance.
 
 ## Cross-component qualification
 
-The production controller suite has typed, unconditional Node test entry
+The migration comparison suite has typed, unconditional Node test entry
 points in `ts/test/production/controller-cases.test.ts`. Its scenarios run
-fresh processes of the shipped Python controller and runner against the
-real TypeScript HTTP store, SQLite and journals. Only native RPCs, upstream
-proof verification and relay behavior are recorded. The coverage checker
-classifies this exact suite as controller evidence. Other TypeScript tests
-cannot satisfy a controller case merely by using its identifier. Simulated
-transactions and proofs are not Core, Spaces or buyer acceptance evidence.
+fresh processes of the Python controller and runner against the real
+TypeScript HTTP store, SQLite and journals. Only native RPCs, upstream proof
+verification and relay behavior are recorded. This suite preserves behavioral
+comparison during the port; it is not final pilot production evidence because
+it depends on Python. The replacement TypeScript controller/runner suite must
+cover the cases mapped in [TYPESCRIPT-CASE-MAP.md](TYPESCRIPT-CASE-MAP.md) with
+Python unavailable. Simulated transactions and proofs are not Core, Spaces or
+buyer acceptance evidence.
 
 J1, J2 and J5 concern the refund journal, which the pilot's TypeScript store
 owns. They require TypeScript production coverage. Their tests restore the

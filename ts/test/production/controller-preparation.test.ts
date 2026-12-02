@@ -24,19 +24,6 @@ test("TypeScript preparation freezes, stages and verifies one exact local commit
   });
 });
 
-test("B6: TypeScript freeze admits one open batch and preserves explicit exact eligible selection", async (t) => {
-  await preparedFixture(t, async (k, f) => {
-    for (const members of [["o1", "o1"], ["o1", "o999"], []]) await assert.rejects(using(k, c => c.freeze("@space", members)), /invalid|unavailable/);
-    assert.equal(batches(k.database).length, 0);
-    f.node.outputs[1]!.confirmations = 2;
-    await assert.rejects(using(k, c => c.freeze("@space", ["o1", "o2"])), /unavailable/); assert.equal(batches(k.database).length, 0);
-    const frozen = await using(k, c => c.freeze("@space", ["o1"])); assert.deepEqual(frozen.members, ["o1"]);
-    f.node.outputs[1]!.confirmations = 3;
-    await assert.rejects(using(k, c => c.freeze("@space", ["o2"])), /another batch/);
-    assert.equal(readNative(f.root).syncs, 0); assert.equal(readNative(f.root).commits, 0);
-  });
-});
-
 test("TypeScript stage safely reuses preexisting staged rows, parks strays and unparks only frozen members", async (t) => {
   await preparedFixture(t, async (k, f) => {
     await using(k, c => c.freeze("@space")); const native = readNative(f.root), keys = scripts(3);

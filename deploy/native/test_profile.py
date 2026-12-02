@@ -61,6 +61,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(set(runner['recovery_backend']),{'version','node','client','config'})
         self.assertIn('externalCredentials',host['services']['store'])
         self.assertIn('subs-fence.py',runner['subs']['stop_command'][1])
+        self.assertEqual(host['services']['subs']['command'][:2],['bin/node','native/subs-start.ts'])
         self.assertEqual(host['commands']['reconcile'][1],'${RELEASE}/native/reconcile.py')
         with self.assertRaises(Refused):generate(self.root/'input.json',out)
     def test_unqualified_capacity_and_missing_explicit_fields_refuse(self):

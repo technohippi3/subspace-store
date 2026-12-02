@@ -6,7 +6,7 @@ import { payment, use } from "./application-fixture.ts";
 import { supersessionFixture } from "./supersession-fixture.ts";
 import { armed } from "./commitment-fixture.ts";
 import { serveOperator } from "../../src/application/operator-http.ts";
-import { credential, faultProxy } from "./entry-http-fixture.ts";
+import { credential, faultProxy } from "./entry-http-common.ts";
 import { DurableStore } from "../../src/storage/store.ts";
 
 test("O77: reversal blocks a different checkout and entry for the same handle after cancellation", async (t) => {
@@ -70,6 +70,30 @@ test("O73: a rebatched certificate starts its own revision and later proof rever
     assert.deepEqual((yield* store.inspectionOrder("o1")).fulfillment, before);
     assert((yield* store.order(p.tokens[0]!)).recovery_incident!.reasons.includes("supersession_reversed"));
     assert.equal((yield* Effect.result(store.certificate(p.tokens[0]!)))._tag, "Failure");
+  }));
+});
+test("TypeScript certificate lookup binds member evidence to the requested entry", async (t) => {
+  const f = supersessionFixture(t);
+  await use(f, store => Effect.gen(function* () {
+    const p = yield* f.prepare(store); yield* store.registry.supersessions.accept(p.input);
+    const next = { entry: "8".repeat(32), root: "9".repeat(64), oids: ["o1", "o2"], delegate: "2".repeat(64) + ":0" };
+    yield* store.registry.entries.enter({ entry: next.entry, root: next.root, oids: next.oids }); yield* store.registry.entries.arm(next);
+    f.node.tip = 500; f.chain.hash = "e".repeat(64);
+    yield* store.registry.commitments.observe({ ...next, expectedRevision: 0,
+      observation: { ...f.facts(310,310,500), txid: "b".repeat(64) } });
+    const certificate = yield* store.registry.certificates.accept({ ...next, oid: "o1", revision: 1,
+      certificateRoot: next.root, certificateHeight: 310, message_b64: f.message.toString("base64") });
+    assert.equal(certificate.acknowledged, true);
+
+    const replacement = yield* store.registry.certificates.status(next), old = yield* store.registry.certificates.status(armed);
+    const current = replacement.members.find(member => member.oid === "o1")!, previous = old.members.find(member => member.oid === "o1")!;
+    assert.equal(replacement.acknowledged, true); assert.equal(current.certificateValid, true); assert.equal(current.certificateAcknowledged, true);
+    assert.equal(previous.certificateValid, false); assert.equal(previous.certificateAcknowledged, false);
+
+    const replacementDelivery = yield* store.registry.deliveries.status({ ...next, oid: "o1" });
+    const oldDelivery = yield* store.registry.deliveries.status({ ...armed, oid: "o1" });
+    assert.equal(replacementDelivery.certificateHash, certificate.hash); assert.equal(replacementDelivery.acknowledged, true);
+    assert.equal(oldDelivery.certificateHash, null); assert.equal(oldDelivery.acknowledged, false);
   }));
 });
 test("O68: proof reversal relocks paid orders and records incidents for cancelled or rebatching orders without undoing their history", async (t) => {

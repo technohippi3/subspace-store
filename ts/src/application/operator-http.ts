@@ -99,6 +99,7 @@ export function serveOperator(store: SalesStore, token: OperatorToken, port = 0)
       if (path === "/operator/deliveries/lookup") return { code: 200, value: yield* store.registry.deliveries.status(yield* deliveryBody(request, "lookup")) };
       if (path === "/operator/fulfillments") return { code: 200, value: yield* store.registry.deliveries.fulfill(yield* deliveryBody(request, "fulfill")) };
       if (path === "/operator/incidents/resolve") return { code: 200, value: yield* store.registry.deliveries.resolve(yield* deliveryBody(request, "resolve")) };
+      if (path === "/operator/certificates/lookup") return { code: 200, value: yield* store.registry.certificates.status(yield* bound(request, true)) };
       if (path === "/operator/certificates") return { code: 200, value: yield* store.registry.certificates.accept(yield* certificateBody(request)) };
       if (path === "/operator/commitments/lookup") return { code: 200, value: yield* store.registry.commitments.current(yield* bound(request, true)) };
       if (path === "/operator/commitments") return { code: 200, value: yield* store.registry.commitments.observe(yield* commitment(request)) };

@@ -1,0 +1,261 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { Effect } from "effect";
+import { serveOperator } from "../../src/application/operator-http.ts";
+import { use } from "./application-fixture.ts";
+import { commitmentFixture, armed } from "./commitment-fixture.ts";
+import { credential, faultProxy } from "./entry-http-common.ts";
+import { checkpoint, kernel, local, put, using, type Kernel } from "./controller-port-fixture.ts";
+import type { BatchState } from "../../src/controller/records.ts";
+import type { CommitmentChainPorts, CommitmentObservationFacts } from "../../src/controller/ports.ts";
+import { HttpRegistry } from "../../src/controller/registry-client.ts";
+
+function seed(k: Kernel, txid: string, state: BatchState = "broadcast") {
+  const row = { ...local(k.database), state, entry_key: armed.entry, txid,
+    delegate_in: armed.delegate, intent: 1, attempted: 1, mined_height: null };
+  put(k.database, row); k.journal.append(row); return row;
+}
+function subject(k: Kernel, chain: CommitmentChainPorts) {
+  return { ...k, ports: { ...k.ports, capture: () => Effect.succeed(null), commitment: chain } };
+}
+function frames(k: Kernel) {
+  return readFileSync(join(k.directory, "controller.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
+}
+function observationIntents(k: Kernel) {
+  return frames(k).filter(frame => frame.kind === "commitment_observation");
+}
+
+test("A33: TypeScript controller observation acknowledgments precede progress and retries reobserve", async (t) => {
+  const f = commitmentFixture(t); f.node.tip = 200;
+  await use(f, store => Effect.gen(function* () {
+    yield* f.prepare(store); const listener = yield* serveOperator(store, Effect.succeed(credential));
+    yield* Effect.promise(async () => {
+      const proxy = await faultProxy(t, listener.url), k = kernel(f.root, proxy.url);
+      let facts = f.facts(50, 50, 200), coreReads = 0;
+      const chain: CommitmentChainPorts = {
+        coreTip: () => Effect.sync(() => { coreReads++; return { height: facts.tipHeight, hash: facts.tipHash }; }),
+        spacedTip: () => Effect.sync(() => ({ hash: facts.tipHash })),
+        transactionPosition: () => Effect.sync(() => facts.minedHeight === null ? null : { height: facts.minedHeight, depth: facts.tipHeight - facts.minedHeight }),
+        commitmentRoot: () => Effect.sync(() => facts.rootHeight === null ? null : { root: armed.root, height: facts.rootHeight }),
+        newestRootAnchor: () => Effect.sync(() => facts.anchorHeight),
+      };
+      const controllerPorts = subject(k, chain); seed(k, facts.txid);
+      proxy.control.beforeCommitment = payload => {
+        const intent = observationIntents(k).at(-1), report = payload as Record<string, unknown>;
+        assert.ok(intent); assert.equal(intent.entry_key, report.entry); assert.equal(intent.root, report.root);
+        assert.deepEqual(intent.members, report.oids); assert.equal(intent.delegate, report.delegate);
+        assert.equal(intent.expected_revision, report.expectedRevision); assert.deepEqual(intent.observation, report.observation);
+      };
+
+      await assert.rejects(using(controllerPorts, controller => Effect.gen(function* () {
+        k.journal.down = true; return yield* controller.watch("b1");
+      })), /journal|unavailable/);
+      k.journal.down = false;
+      assert.equal(proxy.control.commitments, 0); assert.equal(local(k.database).state, "broadcast");
+
+      k.journal.commitmentObservationDown = true;
+      await assert.rejects(using(controllerPorts, controller => controller.watch("b1")), /commitment observation journal/);
+      k.journal.commitmentObservationDown = false;
+      assert.equal(proxy.control.commitments, 0); assert.equal(local(k.database).state, "broadcast");
+
+      const append = f.journal.append;
+      f.journal.append = value => { if (value.changes.some(change => change.kind === "commitment")) f.journal.down = true; return append(value); };
+      await assert.rejects(using(controllerPorts, controller => controller.watch("b1")), /observation not acknowledged/);
+      f.journal.append = append; f.journal.down = false;
+      assert.equal(proxy.control.commitments, 1); assert.equal(local(k.database).state, "broadcast");
+      assert.equal(local(k.database).mined_height, null);
+
+      f.node.tip = 201; facts = f.facts(50, 50, 200);
+      const readsBeforeRetry = coreReads;
+      assert.equal(await using(controllerPorts, controller => controller.watch("b1")), "final");
+      assert.equal(local(k.database).state, "final"); assert.equal(local(k.database).mined_height, 50);
+      assert.equal(proxy.control.commitments, 2); assert(coreReads > readsBeforeRetry);
+      const recorded = await Effect.runPromise(store.registry.commitments.current(armed));
+      assert.equal(recorded.revision, 2); assert.equal(recorded.observation?.tipHeight, 201);
+      assert.equal(await using(controllerPorts, controller => controller.certificateStatus("b1")), "awaiting_certificate_verification");
+
+      f.node.tip = 202; facts = f.facts(50, null, 200);
+      assert.equal(await using(controllerPorts, controller => controller.watch("b1")), "mined");
+      assert.equal(await using(controllerPorts, controller => controller.watch("b1")), "mined");
+      assert.equal(proxy.control.commitments, 4);
+      const lost = await Effect.runPromise(store.registry.commitments.current(armed));
+      assert.equal(lost.revision, 4); assert.equal(lost.observation?.phase, "mined"); assert.equal(lost.observation?.tipHeight, 202);
+      const alerts = await using(controllerPorts, controller => controller.alerts());
+      assert.equal(alerts.filter(alert => alert.kind === "finality_lost").length, 1);
+      await assert.rejects(using(controllerPorts, controller => controller.verifyCertificates("b1")), /not final/);
+      assert.equal((await using(controllerPorts, controller => controller.alerts())).filter(alert => alert.kind === "finality_lost").length, 1);
+    });
+  }));
+});
+
+test("TypeScript watch preserves a locally superseded batch without supersession recovery", async (t) => {
+  const f = commitmentFixture(t); f.node.tip = 200;
+  await use(f, store => Effect.gen(function* () {
+    yield* f.prepare(store); const listener = yield* serveOperator(store, Effect.succeed(credential));
+    yield* Effect.promise(async () => {
+      const proxy = await faultProxy(t, listener.url), k = kernel(f.root, proxy.url), facts = f.facts(50, 50, 200);
+      let coreReads = 0;
+      const chain: CommitmentChainPorts = {
+        coreTip: () => Effect.sync(() => { coreReads++; return { height: facts.tipHeight, hash: facts.tipHash }; }),
+        spacedTip: () => Effect.succeed({ hash: facts.tipHash }),
+        transactionPosition: () => Effect.succeed({ height: 50, depth: 150 }),
+        commitmentRoot: () => Effect.succeed({ root: armed.root, height: 50 }),
+        newestRootAnchor: () => Effect.succeed(200),
+      };
+      seed(k, facts.txid, "superseded");
+      const beforeJournal = readFileSync(join(k.directory, "controller.jsonl"));
+      assert.equal(await using(subject(k, chain), controller => controller.watch("b1")), "superseded");
+      assert.equal(local(k.database).state, "superseded"); assert.equal(proxy.control.commitments, 0); assert.equal(coreReads, 0);
+      assert.deepEqual(readFileSync(join(k.directory, "controller.jsonl")), beforeJournal);
+    });
+  }));
+});
+
+test("A34: TypeScript commitment observation retries changed tips and requires matching root height", async (t) => {
+  {
+    const f = commitmentFixture(t); f.node.tip = 201; f.chain.hash = "e".repeat(64);
+    await use(f, store => Effect.gen(function* () {
+      yield* f.prepare(store); const listener = yield* serveOperator(store, Effect.succeed(credential));
+      yield* Effect.promise(async () => {
+        const proxy = await faultProxy(t, listener.url), k = kernel(f.root, proxy.url), facts = f.facts(201, 201, 201);
+        let coreReads = 0, currentHash = "c".repeat(64);
+        const chain: CommitmentChainPorts = {
+          coreTip: () => Effect.sync(() => {
+            coreReads++; const height = coreReads === 1 ? 200 : 201; currentHash = height === 200 ? "c".repeat(64) : "e".repeat(64);
+            return { height, hash: currentHash };
+          }),
+          spacedTip: () => Effect.sync(() => ({ hash: currentHash })),
+          transactionPosition: () => Effect.succeed({ height: 201, depth: 0 }),
+          commitmentRoot: () => Effect.succeed({ root: armed.root, height: 201 }),
+          newestRootAnchor: () => Effect.succeed(201),
+        };
+        seed(k, facts.txid);
+        assert.equal(await using(subject(k, chain), controller => controller.watch("b1")), "mined");
+        assert.equal(coreReads, 4); assert.equal(proxy.control.commitments, 1);
+        const recorded = await Effect.runPromise(store.registry.commitments.current(armed));
+        assert.equal(recorded.observation?.tipHeight, 201); assert.equal(recorded.observation?.minedHeight, 201);
+      });
+    }));
+  }
+  {
+    const f = commitmentFixture(t); f.node.tip = 200;
+    await use(f, store => Effect.gen(function* () {
+      yield* f.prepare(store); const listener = yield* serveOperator(store, Effect.succeed(credential));
+      yield* Effect.promise(async () => {
+        const proxy = await faultProxy(t, listener.url), k = kernel(f.root, proxy.url), facts = f.facts(50, 50, 194);
+        let coreReads = 0, currentHash = "c".repeat(64);
+        const chain: CommitmentChainPorts = {
+          coreTip: () => Effect.sync(() => {
+            coreReads++; const height = coreReads % 2 ? 200 : 201; currentHash = height === 200 ? "c".repeat(64) : "e".repeat(64);
+            return { height, hash: currentHash };
+          }),
+          spacedTip: () => Effect.sync(() => ({ hash: currentHash })),
+          transactionPosition: () => Effect.succeed({ height: 50, depth: 150 }),
+          commitmentRoot: () => Effect.succeed({ root: armed.root, height: 50 }),
+          newestRootAnchor: () => Effect.succeed(194),
+        };
+        seed(k, facts.txid);
+        await assert.rejects(using(subject(k, chain), controller => controller.watch("b1")), /changed during commitment observation/);
+        assert.equal(coreReads, 6); assert.equal(proxy.control.commitments, 0); assert.equal(local(k.database).state, "broadcast");
+      });
+    }));
+  }
+  {
+    const f = commitmentFixture(t); f.node.tip = 200;
+    await use(f, store => Effect.gen(function* () {
+      yield* f.prepare(store); const listener = yield* serveOperator(store, Effect.succeed(credential));
+      yield* Effect.promise(async () => {
+        const proxy = await faultProxy(t, listener.url), k = kernel(f.root, proxy.url), facts = f.facts(50, 50, 194);
+        const chain: CommitmentChainPorts = {
+          coreTip: () => Effect.succeed({ height: 200, hash: facts.tipHash }),
+          spacedTip: () => Effect.succeed({ hash: facts.tipHash }),
+          transactionPosition: () => Effect.succeed({ height: 50, depth: 150 }),
+          commitmentRoot: () => Effect.succeed({ root: armed.root, height: 51 }),
+          newestRootAnchor: () => Effect.succeed(194),
+        };
+        seed(k, facts.txid);
+        assert.equal(await using(subject(k, chain), controller => controller.watch("b1")), "mined");
+        assert.equal(proxy.control.commitments, 1); assert.equal(local(k.database).state, "mined");
+        const recorded = await Effect.runPromise(store.registry.commitments.current(armed));
+        assert.equal(recorded.observation?.depth, 150); assert.equal(recorded.observation?.rootHeight, null); assert.equal(recorded.observation?.phase, "mined");
+      });
+    }));
+  }
+});
+
+
+test("A35: TypeScript commitment receipts enforce identity shape and report acknowledgments", async (t) => {
+  const batch = { ...checkpoint(), state: "broadcast" as const, entry_key: armed.entry, txid: "a".repeat(64),
+    delegate_in: armed.delegate, intent: 1, attempted: 1 };
+  const facts: CommitmentObservationFacts = { txid: batch.txid, tipHeight: 200, tipHash: "b".repeat(64), minedHeight: 50, rootHeight: 50, anchorHeight: 194 };
+  const binding = { entry: armed.entry, root: armed.root, oids: [...armed.oids], delegate: armed.delegate };
+  const validObservation = { ...facts, phase: "final", depth: 150, covered: true };
+  const validReceipt = { ...binding, revision: 1, observation: validObservation, acknowledged: true };
+  let response: unknown = validReceipt, reportRequests = 0;
+  const server = createServer((request, responseWriter) => {
+    const parts: Buffer[] = [];
+    request.on("data", part => parts.push(Buffer.from(part)));
+    request.on("end", () => { if (request.url === "/operator/commitments") reportRequests++; responseWriter.writeHead(200, { "Content-Type": "application/json" }); responseWriter.end(JSON.stringify(response)); });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
+  const address = server.address(); if (!address || typeof address === "string") throw Error("receipt fixture unavailable");
+  const registry = new HttpRegistry(`http://127.0.0.1:${address.port}`, Effect.succeed(credential));
+
+  response = validReceipt;
+  assert.equal((await Effect.runPromise(registry.commitmentStatus(batch))).observation?.txid, facts.txid);
+  response = { ...validReceipt, observation: { ...validObservation, txid: "c".repeat(64) } };
+  await assert.rejects(Effect.runPromise(registry.commitmentStatus(batch)), /transaction differs/);
+  response = { ...binding, revision: 0, observation: null, acknowledged: true };
+  assert.equal((await Effect.runPromise(registry.commitmentStatus(batch))).revision, 0);
+
+  response = validReceipt;
+  assert.equal((await Effect.runPromise(registry.reportCommitment(batch, 0, facts))).revision, 1);
+  assert.equal(reportRequests, 1);
+  await assert.rejects(Effect.runPromise(registry.reportCommitment(batch, 0, { ...facts, txid: "c".repeat(64) })), /transaction differs/);
+  assert.equal(reportRequests, 1);
+  const invalid = [
+    { entry: "2".repeat(32) }, { root: "c".repeat(64) }, { oids: ["o2", "o1"] }, { delegate: "e".repeat(64) + ":0" }, { revision: 0 }, { revision: 2 },
+    { observation: { ...validObservation, txid: "bad" } },
+    { observation: { ...validObservation, tipHash: "bad" } },
+    { observation: { ...validObservation, tipHeight: true } },
+    { observation: { ...validObservation, minedHeight: 201 } },
+    { observation: { ...validObservation, minedHeight: -1 } },
+    { observation: { ...validObservation, rootHeight: 201 } },
+    { observation: { ...validObservation, rootHeight: 50.5 } },
+    { observation: { ...validObservation, anchorHeight: 201 } },
+    { observation: { ...validObservation, anchorHeight: "194" } },
+    { observation: { ...validObservation, phase: "mined" } },
+    { observation: { ...validObservation, depth: 149 } },
+    { observation: { ...validObservation, covered: false } },
+    { observation: { ...validObservation, tipHash: "c".repeat(64) } },
+    { observation: { ...validObservation, txid: "c".repeat(64) } },
+  ];
+  for (const change of invalid) {
+    response = { ...validReceipt, ...change };
+    await assert.rejects(Effect.runPromise(registry.reportCommitment(batch, 0, facts)), /commitment|invalid|differs/);
+  }
+
+  const f = commitmentFixture(t); f.node.tip = 200;
+  await use(f, store => Effect.gen(function* () {
+    yield* f.prepare(store); const listener = yield* serveOperator(store, Effect.succeed(credential));
+    yield* Effect.promise(async () => {
+      const proxy = await faultProxy(t, listener.url), k = kernel(f.root, proxy.url);
+      const chain: CommitmentChainPorts = {
+        coreTip: () => Effect.succeed({ height: 200, hash: facts.tipHash }), spacedTip: () => Effect.succeed({ hash: facts.tipHash }),
+        transactionPosition: () => Effect.succeed({ height: 50, depth: 150 }), commitmentRoot: () => Effect.succeed({ root: armed.root, height: 50 }),
+        newestRootAnchor: () => Effect.succeed(194),
+      };
+      seed(k, facts.txid);
+      proxy.control.commitmentResponse = JSON.stringify({ ...validReceipt, observation: { ...validObservation, phase: "broadcast" } });
+      await assert.rejects(using(subject(k, chain), controller => controller.watch("b1")), /inconsistent commitment phase/);
+      const intent = observationIntents(k).at(-1), report = proxy.control.commitmentPayloads.at(-1) as Record<string, unknown>;
+      assert.ok(intent); assert.equal(intent.expected_revision, report.expectedRevision); assert.deepEqual(intent.observation, report.observation);
+      const row = local(k.database); assert.equal(row.state, "broadcast"); assert.equal(row.mined_height, null);
+      assert.equal((await using(subject(k, chain), controller => controller.alerts())).length, 0);
+    });
+  }));
+});

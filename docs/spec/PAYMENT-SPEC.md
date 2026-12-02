@@ -185,6 +185,16 @@ and resumable replay, and the migration of an older controller database
 same space, which a restored host needs for an order fulfilled before the
 loss, is A19.
 
+## Subsequent pilot implementation decision
+
+The workspace_owner subsequently required all first-party pilot runtime and
+project tooling to use TypeScript. The workspace_owner confirmed this scope on
+2026-12-02. The original adoption date is unrecorded. The
+mixed-language combination above supplies the behavioral reference. Run
+installation, sale, refund and replacement-host recovery with Python
+unavailable to project commands before proposing the successor freeze.
+[Migration inventory](../TYPESCRIPT-MIGRATION-INVENTORY.md)
+
 ## Terms, depth arithmetic and thresholds
 
 An order is created on the server when checkout starts. It holds the space,
@@ -549,23 +559,25 @@ recorded, the answer says so and gives no address, and the order link shows
 none, until it arrives; asking again then returns the same quote while its
 hold lasts. The hold's clock runs from the quote either way (J11, H8, H9).
 
-Open: hold abuse. A request and a quote cost nothing and need no account, so
-one caller can keep a name "taken for now" indefinitely by quoting again as
-each hold ends. A reproduction against the service's API over a simulated
-chain showed this on 2026-11-07; no committed test covers it. It is an open
-design issue and blocks any public pilot. A fix has to limit repeated
-acquisition, not only concurrent holds: a per-passport quota that counts
-active holds still lets the same holder take the name again after every
-expiry. Proof-gated names need a rule on how often one nullifier may hold a
-name. Public names have no identity to count, so they need an admission
-policy of their own. The design below is the one for them: the
-workspace_owner adopted it for the first pilot on 2026-11-10, with the
-values and changes in the pilot decisions at the top of this file. It
-is modeled in `PILOT-SPEC.md` (K1–K9, K18), but is not implemented in the production store.
+Historical hold-abuse finding. A request and a quote cost nothing and need no
+account, so one caller could keep a name "taken for now" indefinitely by quoting
+again as each hold ended. A reproduction against the service's API over a
+simulated chain showed this on 2026-11-07, before the adopted policy had
+committed tests. That finding motivated the public-name admission design below;
+it is not the current implementation status. The adopted policy is modeled in
+`PILOT-SPEC.md` (K1–K9, K18) and implemented in the TypeScript production store,
+with production cases in `ts/test/production/sales.test.ts`,
+`ts/test/production/sales-safety.test.ts` and
+`ts/test/production/pilot-history-cases.test.ts`. The frozen Python owner-only
+baseline does not implement it. Proof-gated names still need a separate rule on
+how often one nullifier may hold a name; that rule is deferred with eligibility.
+The workspace_owner adopted the public-name design below for the first pilot on
+2026-11-10, with the values and changes in the pilot decisions at the top of
+this file.
 
 Hold admission for public names, with the exposure limit (draft
 2026-11-10, revised after review; adopted for the pilot with the changes at
-the top of this file, 2026-11-10; not implemented).
+the top of this file, 2026-11-10).
 Without an identity, the one thing a caller can't repeat for free is a
 payment. So free reservations are rationed per name and store-wide, and
 nothing a caller can do for free may stop sales: at worst it removes the
@@ -1299,7 +1311,8 @@ refusals.
   `Referrer-Policy: no-referrer` and a content security policy that
   allows no scripts and no framing. All text is HTML-escaped.
 
-The attended runner. The operator carries orders through issuance with one
+The required attended TypeScript runner. This is a migration requirement, not a
+claim that the replacement is complete. The operator carries orders through issuance with one
 command-line tool, one step per command, attended. It drives the
 controller (`CONTROLLER-DESIGN.md`) through the store's operator API.
 Steps with no on-chain effect run on the command alone: preparing a batch,
@@ -1312,7 +1325,7 @@ given as `--confirm`. Without it nothing changes. Certificates are
 delivered to the store only after libveritas verified them with every
 check of the controller's step 11.
 
-The runner builds the controller (`controller/`) from a host
+The runner builds the TypeScript controller from a host
 configuration alone: addresses, cookie files, the store's operator token
 file, the operator wallet's name, the commands that stop and start
 `subs`, and what the running `subs` can do. It imports nothing from the
@@ -1444,7 +1457,10 @@ refund. Then issue another test batch successfully and verify its
 certificates. The rehearsal is in `CONTROLLER-DESIGN.md`. It measures two
 times, the store's replay from its journal and the complete recovery until
 issuance and refunds can safely resume, and records the history size each
-was measured on. Their targets are open points. Issuing another batch
+was measured on. The pilot decisions of 2026-11-10 require under one
+minute for a representative 10,000-order journal and under four
+hours for complete recovery from replacement-host setup, including chain
+catch-up. Issuing another batch
 after the recovery depends on `subs` being told the `txid` of a later
 commitment restored without it: with the pinned `subs` that commitment
 blocks the space's next local commit (R17), and the gate can't pass. It
@@ -1460,7 +1476,7 @@ and the runner for every operator step it has a command for.
 history, and what it didn't cover: an owner-signed PSBT refund family,
 which the API can't export, a separate off-host store with its own
 credentials, and anything off regtest. Passing the gate needs at least a
-separate off-host store, the workspace_owner's recovery-time targets, a
+separate off-host store, measurements meeting the adopted recovery-time targets, a
 reviewed recovery procedure for the deployment's `subs`, and a rehearsal
 of the refund funding method the launch uses. For the pilot that is
 attended hot-wallet refunds (pilot decisions, 2026-11-10). A reviewer
@@ -1484,11 +1500,14 @@ sales:
    Nacho request, a Bitcoin invoice, the private progress link, and
    verified certificate delivery, all through the real service. A
    cancellation with its refund is shown through the same service too.
-   This needs the checkout and the attended operator runner. Both exist
-   on regtest (scenario 10). The runner builds the controller from a host
-   configuration, and runs on regtest only.
+   This needs the checkout and the attended operator runner. Their Python
+   reference versions have regtest end-to-end evidence; the required TypeScript
+   replacement does not yet have equivalent acceptance evidence. The runner
+   checks an explicit regtest or mainnet configuration, but it has no mainnet
+   acceptance receipt.
 3. A small public pilot can be operated. That means one chosen
-   hold-admission policy (chosen on 2026-11-10, still to build), bounded
+   hold-admission policy (chosen on 2026-11-10 and implemented in the
+   TypeScript production store), bounded
    operator-wallet
    funding, and a way to pause sales and handle alerts. Attended
    operation is enough; neither a general abuse-prevention system nor an
@@ -1837,8 +1856,10 @@ for public names, with its numbers, full payment for a late
 reacquisition, same-block ties to the earlier quote, and a race loser
 refunded less the refund fee; the 15-minute hold; refund funding,
 attended hot-wallet refunds with owner-signed PSBTs deferred; how the
-exposure limit is set; and the recovery-time targets. Each is still to
-build or to demonstrate.
+exposure limit is set; and the recovery-time targets. Some are now
+implemented in the TypeScript production store; each still requires the exact
+release review, acceptance evidence or workspace_owner value needed before
+launch.
 
 Deferred with the features they belong to, so not decisions for the
 first launch: the hold-abuse rule for proof-gated names (how often one

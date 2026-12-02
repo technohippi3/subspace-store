@@ -1,15 +1,16 @@
 import { test } from "node:test";
+import { Effect } from "effect";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
-import { FileControllerJournal } from "../../src/controller/journal.ts";
+import { FileControllerJournal, latest } from "../../src/controller/journal.ts";
 import { preparationHistory } from "../../src/controller/preparation-history.ts";
 import { withPreparation } from "./controller-preparation-fixture.ts";
 import { readNative, saveNative, stagedHandle } from "./controller-preparation-native.ts";
 import { batches, scripts } from "./controller-rebuild-fixture.ts";
-import { using } from "./controller-port-fixture.ts";
+import { local, using } from "./controller-port-fixture.ts";
 
 async function command(root: string, operator: string, native: string, operation: string, mode = "continue", python = false) {
   const args = [root, operator, native, operation, mode, "b1"];
@@ -85,5 +86,30 @@ test("Python preparation shares exact HTTP receipts, one-commit intent and globa
     await command(f.root, operator, native.url, "freeze", "continue", true); await command(f.root, operator, native.url, "stage", "continue", true);
     await assert.rejects(command(f.root, operator, native.url, "commit", "after-commit-response", true), exited);
     assert.match((await command(f.root, operator, native.url, "commit", "continue", true)).error!, /already requested|ambiguous/); assert.equal(readNative(f.root).commits, 1);
+  });
+});
+
+test("checkpoint acknowledgment interruption is repaired only after live reread", async (t) => {
+  await withPreparation(t, async k => {
+    const snapshot = { directory: k.directory, objects: 3,
+      storeJournal: { sequence: 1, hash: null }, controllerJournal: { sequence: 1, hash: null } };
+    const ports = { ...k.ports, checkpoint: { snapshot: () => Effect.succeed(snapshot) } };
+    const subject = { ...k, ports };
+    await using(subject, controller => Effect.gen(function* () {
+      const frozen = yield* controller.freeze("@space");
+      yield* controller.stage(frozen.bid); yield* controller.commitLocal(frozen.bid); yield* controller.prove(frozen.bid);
+    }));
+    k.journal.appendDown = true;
+    await assert.rejects(using(subject, controller => controller.checkpoint("b1")), /simulated controller journal append outage/);
+    assert.equal(local(k.database).state, "checkpointed");
+    k.journal.appendDown = false;
+    await assert.rejects(using(subject, controller => controller.inspectCheckpoint("b1")), /not acknowledged|restore_required/);
+    await using(subject, controller => Effect.gen(function* () {
+      const repaired = yield* controller.repairCheckpointAcknowledgment("b1");
+      assert.equal(repaired.state, "checkpointed");
+      assert.equal((yield* controller.inspectCheckpoint("b1")).state, "checkpointed");
+    }));
+    const acknowledged = latest(k.journal.entries()).get("b1");
+    assert.equal(acknowledged?.state, "checkpointed");
   });
 });

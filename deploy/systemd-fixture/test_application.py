@@ -93,7 +93,7 @@ class ApplicationPackageTests(unittest.TestCase):
         return json.loads(self.host.exec('/usr/bin/python3','-c',code,self.config).stdout)
 
     def seller(self,*arguments):
-        return json.loads(self.host.exec('/usr/bin/python3',self.current+'/native/seller.py','--config',self.config,*arguments,timeout=60).stdout)
+        return json.loads(self.host.exec(self.current+'/bin/node',self.current+'/native/seller.ts','--config',self.config,*arguments,timeout=60).stdout)
 
     def buyer(self,method,path,body=None):
         code="import json,sys,urllib.request;req=urllib.request.Request(sys.argv[1],data=None if sys.argv[3]=='null' else sys.argv[3].encode(),headers={'Content-Type':'application/json'},method=sys.argv[2]);r=urllib.request.urlopen(req,timeout=30);print(r.read().decode())"

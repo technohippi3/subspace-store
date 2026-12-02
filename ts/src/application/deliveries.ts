@@ -29,10 +29,10 @@ export class Deliveries {
       const input = yield* checked(() => statusInput(value));
       return yield* c.queue.withPermit(Effect.gen(function* () {
         const { state } = yield* c.refresh(); yield* checked(() => armed(state, input));
-        const cert = state.certificates.find(v => v.oid === input.oid), report = state.commitments.find(v => v.entry === input.id);
+        const cert = state.certificates.find(v => v.oid === input.oid && v.entry === input.id), report = state.commitments.find(v => v.entry === input.id);
         return { oid: input.oid, entry: input.id, revision: report?.revision ?? 0, certificateHash: cert?.hash ?? null,
           fulfilled: state.orders.find(o => o.id === input.oid)!.status === "fulfilled",
-          acknowledged: yield* acknowledgedCertificate(c, state, input.oid) };
+          acknowledged: yield* acknowledgedCertificate(c, state, input.oid, input.id) };
       }));
     });
   }
@@ -52,7 +52,7 @@ export class Deliveries {
               !basisCovered(input.relayRoot, input.relayHeight, input.root, report.observation)) fail("delivery certificate/root is not current");
           return report;
         });
-        if (!(yield* acknowledgedCertificate(c, state, input.oid))) return yield* checked(() => fail("delivery certificate not acknowledged", "unavailable"));
+        if (!(yield* acknowledgedCertificate(c, state, input.oid, input.id))) return yield* checked(() => fail("delivery certificate not acknowledged", "unavailable"));
         yield* checked(() => {
           const order = state.orders.find(o => o.id === input.oid)!;
           if (order.status === "fulfilled") return; // Preserve the first delivery forever.
@@ -67,7 +67,7 @@ export class Deliveries {
         const f = state.fulfillments.find(v => v.oid === input.oid)!, saved = yield* c.storage.acknowledged("fulfillment", input.oid);
         return { oid: input.oid, entry: input.id, fulfilled: true,
           acknowledged: !!saved && JSON.stringify(saved.value) === JSON.stringify(f) && (yield* c.storage.confirm(saved.seq)) &&
-            (yield* acknowledgedCertificate(c, state, input.oid)) };
+            (yield* acknowledgedCertificate(c, state, input.oid, input.id)) };
       }));
     });
   }

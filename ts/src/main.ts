@@ -21,6 +21,9 @@ try {
     process.stdout.write(JSON.stringify({ event: "ready", network: config.network }) + "\n");
     yield* Effect.never;
   })), { signal: controller.signal });
-} catch {
-  if (!controller.signal.aborted) { process.stderr.write("store runtime failed; configuration, credentials or local services unavailable\n"); process.exitCode = 1; }
+} catch (error) {
+  if (!controller.signal.aborted) {
+    if (process.env.SUBSPACE_RECOVERY_DEBUG === "1") process.stderr.write((error instanceof Error ? error.stack ?? error.message : String(error)) + "\n");
+    process.stderr.write("store runtime failed; configuration, credentials or local services unavailable\n"); process.exitCode = 1;
+  }
 } finally { process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); }

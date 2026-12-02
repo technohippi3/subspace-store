@@ -1,5 +1,6 @@
 """Only installer-owned native services and per-start secret retrieval."""
 import grp
+import json
 import os
 from pathlib import Path
 import pwd
@@ -8,6 +9,14 @@ import stat
 from common import ID, command, json_file, paths, public_directory, require, sync_directory
 
 UNIT_DIRECTORY = Path("/usr/lib/systemd/system")
+
+
+def render(config, release, secrets):
+    """Render installer-owned units through the release-pinned TypeScript renderer."""
+    result = command([str(release / "bin/node"), str(release / "native/units.ts"), "render",
+                      "--config", str(config["_file"]), "--secrets-config", str(config["secretsConfig"]), "--secrets-stdin", "--release", str(release)],
+                     input=json.dumps(secrets, separators=(",", ":")).encode())
+    return json.loads(result)
 
 
 def shared_lock(path):
@@ -59,59 +68,15 @@ def prepare(config, release):
     require(secret_root.is_absolute() and secret_root.parts[:2] == ('/', 'run') and
             len(secret_root.parts) > 2 and all(ID.fullmatch(part) for part in secret_root.parts[2:]),
             "runtime-storage-required")
-    runtime_directory = '/'.join(secret_root.parts[2:])
     secret_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     secret_identity = pwd.getpwnam("subspace-secrets")
     os.chown(secret_root, secret_identity.pw_uid, secret_identity.pw_gid)
-    installed = []
-    # Bootstrap lives outside the release and is provisioned by the operator.
-    require("maintenance" in secrets["roles"], "missing-maintenance-secrets")
-    for role in secrets["roles"]:
-        fetch_name = "subspace-secrets-" + config["installation"] + "-" + role + ".service"
-        fetch_lines = ["[Unit]", "Description=Fetch installation runtime credentials", "After=network-online.target", "Wants=network-online.target",
-            "[Service]", "Type=oneshot", "User=subspace-secrets", "Group=subspace-secrets", "UMask=0077", "TimeoutStartSec=30",
-            "RuntimeDirectory=" + runtime_directory, "RuntimeDirectoryMode=0700", "RuntimeDirectoryPreserve=yes",
-            "Environment=PYTHONDONTWRITEBYTECODE=1",
-            "PrivateTmp=yes", "ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes", "ReadWritePaths=" + str(secret_root),
-            "ExecStart=/usr/bin/python3 " + str(release / "native/fetch-secrets.py") + " --config " + config["secretsConfig"] + " --role " + role]
-        if secrets["source"] == "infisical":
-            fetch_lines.append("LoadCredentialEncrypted=bootstrap:/etc/credstore.encrypted/subspace-" + config["installation"] + "-infisical.cred")
-        else:
-            fetch_lines[-1]="ExecStart=/usr/bin/python3 " + str(release / "native/fetch-secrets.py") + " --config %d/source-config --role " + role
-            fetch_lines.append('LoadCredential=source-config:'+config['secretsConfig'])
-            fetch_lines.extend("LoadCredential=offline-" + name + ":" + config["runtimeDirectory"] + "/attended/" + role + "/" + name for name in secrets["roles"][role])
-        (UNIT_DIRECTORY / fetch_name).write_text("\n".join(fetch_lines) + "\n")
-        installed.append(fetch_name)
-    for role, service in config["services"].items():
-        require(role in secrets["roles"], "missing-service-secrets")
-        fetch_name = "subspace-secrets-" + config["installation"] + "-" + role + ".service"
-        name = "subspace-" + config["installation"] + "-" + role + ".service"
-        lines = ["[Unit]", "Description=Native installation " + role, "Requires=" + fetch_name, "After=" + fetch_name,
-            "[Service]", "Type=simple", "User=" + service["user"], "Group=" + service["group"], "UMask=0077",
-            "Environment=PYTHONDONTWRITEBYTECODE=1",
-            "ExecStart=/usr/bin/python3 " + config["currentPath"] + "/native/service-launch.py --config " + config["_file"] + " " + role,
-            "Restart=on-failure", "RestartPreventExitStatus=75", "RestartSec=2", "TimeoutStopSec=30", "KillMode=control-group",
-            "PrivateTmp=yes", "ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes", "PrivateMounts=yes",
-            "ReadWritePaths=" + config["baseDirectory"], "[Install]", "WantedBy=multi-user.target"]
-        if role == "proxy":
-            lines.insert(-2, "AmbientCapabilities=CAP_NET_BIND_SERVICE")
-            lines.insert(-2, "CapabilityBoundingSet=CAP_NET_BIND_SERVICE")
-        for credential, output in service["credentials"].items():
-            require(output in secrets["roles"][role], "missing-service-secret")
-            lines.insert(-2, "LoadCredential=" + credential + ":" + str(secret_root / role / output))
-        for credential, source in service.get("externalCredentials", {}).items():
-            lines.insert(-2, "LoadCredential=" + credential + ":" + source)
-        if role == 'subs':
-            lines.insert(-2, 'Environment=RUST_LOG=error')
-        # Credential directives belong to [Service], never [Install].
-        marker = lines.index("[Install]")
-        directives = [x for x in lines[marker + 1:] if x.startswith(("LoadCredential=", "Environment="))]
-        lines = lines[:marker] + directives + ["[Install]", "WantedBy=multi-user.target"]
-        (UNIT_DIRECTORY / name).write_text("\n".join(lines) + "\n")
-        installed.append(name)
+    rendered = render(config, release, secrets)
+    for name, text in rendered.items():
+        (UNIT_DIRECTORY / name).write_text(text)
     sync_directory(UNIT_DIRECTORY)
     command(["/usr/bin/systemctl", "daemon-reload"])
-    return installed
+    return list(rendered)
 
 
 def unit(config, role):

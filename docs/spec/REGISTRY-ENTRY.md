@@ -74,15 +74,23 @@ route. The earlier inspection-only summary-list shape was not released.
 | --- | --- |
 | `POST /operator/orders/<oid>/batch-entry` | Fresh observation; return `batch_entry` and `issuing_recheck`. Empty body or `{}` only. |
 | Bound entry creation | `ENTRY-RECOVERY.md` replaces the earlier anonymous issuing HTTP route with an exact entry/root/member binding. |
-| `POST /operator/orders/<oid>/journal` | Flush pending entries and confirm the current order against its live journal receipt. Empty body or `{}` only. |
+| `POST /operator/orders/<oid>/journal` | Flush pending entries and confirm the current order against its live journal receipt. Empty body or `{}` only. The receipt contains exactly `acknowledged`, `status`, `certificateValid`, `certificateRevision`, `commitmentRevision` and `certificateAcknowledged`. The first field remains the generic exact-order send-gate evidence; the last separately requires live acknowledgment of the exact valid certificate, order, commitment, immutable entry and arm. Certificate fields are null or false when no certificate exists. |
 | `POST /operator/pending` | Exactly `{"oids":[...]}`; select or clear the frozen set and report acknowledgment. |
 
 Runtime amendment, 2026-11-13: the active bound Python client and TypeScript
-preparation client require an exact `{acknowledged:boolean}` receipt.
-HTTP 200 with false does not permit sync or staged completion. An absent
-reply is not a completed false receipt and retains the global preparation
-ambiguity barrier in `CONTROLLER-PREPARATION.md`. The legacy Python store
-transport is unchanged.
+preparation client require the order-journal receipt's boolean
+`acknowledged` field. HTTP 200 with false does not permit sync or staged
+completion. An absent reply is not a completed false receipt and retains the
+global preparation ambiguity barrier in `CONTROLLER-PREPARATION.md`. The
+legacy Python store transport is unchanged.
+
+Runtime amendment, 2026-11-26: the same receipt carries the exact member
+status and certificate evidence fields listed above. This is additive store
+evidence, not permission to use a historical status as a send guard. The
+TypeScript certificate-status check requires the generic order acknowledgment
+and the stronger certificate acknowledgment to describe one commitment
+revision. The Python send-gate client continues to read only the generic
+boolean field.
 
 A separate authenticated loopback listener, with its own injected subs
 credential, serves `GET /pending?space=@space` and `GET /health`. Its
@@ -102,3 +110,4 @@ members, duplicate IDs and invalid query shapes refuse before mutation.
 | O9 | buyer, operator and subs listeners | use another role's credential/route or malformed batch/query shapes | reject before mutation, keep callbacks and financial sends absent, and expose only the frozen public handle/script pairs to subs |
 | O10 | the actual Python runner HTTP client, TypeScript store and controller send guard | lose either journal, then recover | no attempted send while either guard is unavailable; one recording-stand-in send after both are confirmed |
 | O11 | an invalid pending record in the journal | start the application | refuse without erasing the record and release ownership for inspection |
+| O185 | one paid fixture checkout and the shipped TypeScript controller process | prepare, checkpoint, restart and remove the native commitment | the same order, members and root inspect as checkpointed after restart; disappearance or change refuses before issuance consumption |
