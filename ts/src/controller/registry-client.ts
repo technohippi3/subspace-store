@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
+import { SINGLE_USE } from "../http-client.ts";
+import { channel } from "node:diagnostics_channel";
 import { Effect } from "effect";
 import { checked, ControllerError, refuse } from "./errors.ts";
-import { entryPayload, outpoint, type Batch } from "./records.ts";
-import type { ArmReceipt, EntryReceipt, Lookup, OrderBinding, RegistryPort, Result } from "./ports.ts";
+import { entryPayload, hash, outpoint, type Batch } from "./records.ts";
+import type { ArmReceipt, CertificateAcceptanceReceipt, CertificateEvidence, CommitmentObservationFacts, CommitmentReceipt, DeliveryStatusReceipt, EntryReceipt, FulfillmentReceipt, Lookup, OrderBinding, OrderJournalEvidence, RegistryPort, Result } from "./ports.ts";
 import { orderBinding } from "./rebuild-records.ts";
 import { strictJson } from "./json.ts";
 import { canonicalHandle, validP2tr } from "../recipient.ts";
@@ -26,7 +29,71 @@ export function entryReceipt(value: unknown, b: Batch, lookup = false, arm = fal
       value.granted && !value.acknowledged)) refuse("invalid exclusive controller arm response", "invalid");
   return structuredClone(value) as unknown as EntryReceipt | ArmReceipt;
 }
+
+function safeHeight(value: unknown, tip: number, nullable: boolean): value is number | null {
+  return (value === null && nullable) || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= tip);
+}
+function commitmentReceipt(value: unknown, binding: { entry: string; root: string; oids: readonly string[]; delegate: string },
+    report?: { expectedRevision: number; observation: CommitmentObservationFacts }): CommitmentReceipt {
+  shape(value, "entry,root,oids,delegate,revision,observation,acknowledged");
+  const row = value as Record<string, unknown>;
+  if (row.entry !== binding.entry || row.root !== binding.root || row.delegate !== binding.delegate ||
+      !Array.isArray(row.oids) || row.oids.length !== binding.oids.length || row.oids.some((oid, index) => oid !== binding.oids[index]) ||
+      typeof row.revision !== "number" || !Number.isSafeInteger(row.revision) || row.revision < 0 ||
+      typeof row.acknowledged !== "boolean") refuse("invalid or mismatched commitment receipt", "invalid");
+  if (row.observation === null) {
+    if (row.revision !== 0 || report) refuse("missing commitment observation", "invalid");
+    return structuredClone(value) as unknown as CommitmentReceipt;
+  }
+  shape(row.observation, "txid,tipHeight,tipHash,minedHeight,rootHeight,anchorHeight,phase,depth,covered");
+  const o = row.observation as Record<string, unknown>;
+  if (!hash(o.txid) || !hash(o.tipHash) || typeof o.tipHeight !== "number" || !Number.isSafeInteger(o.tipHeight) || o.tipHeight < 0 ||
+      !safeHeight(o.minedHeight, o.tipHeight, true) || !safeHeight(o.rootHeight, o.tipHeight, true) || !safeHeight(o.anchorHeight, o.tipHeight, true) ||
+      o.rootHeight !== null && o.rootHeight !== o.minedHeight) refuse("invalid commitment observation receipt", "invalid");
+  const depth = o.minedHeight === null ? null : (o.tipHeight as number) - (o.minedHeight as number);
+  const phase = depth === null ? "broadcast" : depth >= 150 && o.rootHeight === o.minedHeight ? "final" : "mined";
+  const covered = phase === "final" && o.anchorHeight !== null && (o.anchorHeight as number) - (o.minedHeight as number) >= 144;
+  if (o.phase !== phase || o.depth !== depth || o.covered !== covered || row.revision < 1)
+    refuse("inconsistent commitment phase receipt", "invalid");
+  if (report && (row.revision !== report.expectedRevision + 1 ||
+      Object.entries(report.observation).some(([key, fact]) => o[key] !== fact))) refuse("commitment report acknowledgment differs", "invalid");
+  return structuredClone(value) as unknown as CommitmentReceipt;
+}
+function commitmentBinding(b: Batch) {
+  if (!outpoint(b.delegate_in)) refuse("controller commitment has no bound delegate", "invalid");
+  return { ...entryPayload(b), delegate: b.delegate_in };
+}
+
+function certificateReceipt(value: unknown, b: Batch, revision: number, oid: string, certificateRoot: string,
+    certificateHeight: number, message: Uint8Array): CertificateAcceptanceReceipt {
+  shape(value, "oid,entry,revision,certificateRoot,certificateHeight,hash,length,acknowledged");
+  const row = value as Record<string, unknown>, digest = createHash("sha256").update(message).digest("hex");
+  if (row.oid !== oid || row.entry !== b.entry_key || row.revision !== revision || row.certificateRoot !== certificateRoot ||
+      row.certificateHeight !== certificateHeight || row.hash !== digest || row.length !== message.length ||
+      typeof row.acknowledged !== "boolean") refuse("invalid or mismatched certificate receipt", "invalid");
+  return structuredClone(value) as unknown as CertificateAcceptanceReceipt;
+}
+
+/** One record per registry failure reported only as "controller registry response
+ * unavailable". Publishing is inert without a subscriber. A record carries no
+ * credential, origin, order identifier, query or response bytes. */
+export interface RegistryUnavailable {
+  readonly route: string; readonly phase: "request" | "body" | "decode"; readonly elapsedMs: number;
+  readonly status: number | null; readonly error: string; readonly cause: string | null; readonly code: string | null;
+}
+export const registryUnavailable = channel("subspace.controller.registry-unavailable");
+export function registryRoute(path: string): string {
+  return path.split("?")[0]!.replace(/^\/operator\/orders\/[^/]+/, "/operator/orders/:order");
+}
+function failureCode(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : null;
+}
+function errorName(value: unknown): string | null {
+  return value instanceof Error && /^[A-Za-z]{1,64}$/.test(value.name) ? value.name : null;
+}
+
 export class HttpRegistry implements RegistryPort {
+  readonly boundEntries = true;
   private readonly origin: string;
   private readonly credential: Result<string>;
   private readonly timeout: number;
@@ -41,11 +108,14 @@ export class HttpRegistry implements RegistryPort {
     const self = this;
     return Effect.gen(function* () {
       const credential = yield* self.credential;
+      let phase: RegistryUnavailable["phase"] = "request", status: number | null = null, started = 0;
       return yield* Effect.tryPromise({ try: async () => {
         if (credential.length < 32 || credential.length > 4096 || /\s/.test(credential)) refuse("invalid controller operator credential", "invalid");
+        started = performance.now();
         const response = await fetch(self.origin + path, { method: payload === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(self.timeout),
-          headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
+          headers: { ...SINGLE_USE, Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
           ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
+        status = response.status; phase = "body";
         const chunks: Uint8Array[] = []; let size = 0;
         if (response.body) {
           const reader = response.body.getReader();
@@ -56,9 +126,19 @@ export class HttpRegistry implements RegistryPort {
             }
           } finally { reader.releaseLock(); }
         }
+        phase = "decode";
         if (response.status !== 200) refuse("controller registry operation refused", response.status >= 500 ? "unavailable" : "refused");
         return strictJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-      }, catch: error => error instanceof ControllerError ? error : new ControllerError({ code: "unavailable", message: "controller registry response unavailable" }) });
+      }, catch: error => {
+        if (error instanceof ControllerError) return error;
+        if (registryUnavailable.hasSubscribers) {
+          const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+          registryUnavailable.publish({ route: registryRoute(path), phase, elapsedMs: Math.round(performance.now() - started), status,
+            error: errorName(error) ?? "unknown", cause: errorName(cause),
+            code: failureCode((cause as { code?: unknown } | undefined)?.code) ?? failureCode((error as { code?: unknown }).code) } satisfies RegistryUnavailable);
+        }
+        return new ControllerError({ code: "unavailable", message: "controller registry response unavailable" });
+      } });
     });
   }
   lookup(b: Batch): Result<Lookup> {
@@ -100,6 +180,23 @@ export class HttpRegistry implements RegistryPort {
       yield* checked("validate requested member", () => { if (!b.members.includes(oid)) refuse("unknown controller member", "invalid"); });
       const value = yield* self.request(`/operator/orders/${oid}`);
       return yield* checked("validate order binding", () => orderBinding(value, b, oid));
+    });
+  }
+  journalOk(b: Batch, oid: string): Result<OrderJournalEvidence> {
+    const self = this; return Effect.gen(function* () {
+      yield* checked("validate journal member", () => { if (!b.members.includes(oid)) refuse("unknown controller member", "invalid"); });
+      const raw = yield* self.request(`/operator/orders/${oid}/journal`, {});
+      return yield* checked("validate order journal response", () => {
+        shape(raw, "acknowledged,status,certificateValid,certificateRevision,commitmentRevision,certificateAcknowledged");
+        const revision = (value: unknown, minimum: number, name: string) => (value === null) ||
+          (typeof value === "number" && Number.isSafeInteger(value) && value >= minimum) ||
+          refuse(`invalid order journal ${name}`, "invalid");
+        if (typeof raw.acknowledged !== "boolean" || typeof raw.certificateAcknowledged !== "boolean" ||
+            !ORDER_STATUSES.includes(raw.status as OrderStatus) || typeof raw.certificateValid !== "boolean" ||
+            !revision(raw.certificateRevision, 1, "certificate revision") || !revision(raw.commitmentRevision, 0, "commitment revision"))
+          refuse("invalid order journal evidence", "invalid");
+        return structuredClone(raw) as unknown as OrderJournalEvidence;
+      });
     });
   }
   inspect(oid: string): Result<OrderBinding> {
@@ -146,6 +243,93 @@ export class HttpRegistry implements RegistryPort {
         shape(raw, "acknowledged"); if (typeof raw.acknowledged !== "boolean") refuse("invalid pending preparation receipt", "invalid");
         return raw.acknowledged;
       });
+    });
+  }
+
+  certificateEvidence(b: Batch): Result<CertificateEvidence> {
+    const self = this; return Effect.gen(function* () {
+      const binding = commitmentBinding(b), raw = yield* self.request("/operator/certificates/lookup", binding);
+      return yield* checked("validate certificate evidence receipt", () => {
+        shape(raw, "entry,revision,acknowledged,members");
+        if (raw.entry !== b.entry_key || typeof raw.revision !== "number" || !Number.isSafeInteger(raw.revision) || raw.revision < 0 ||
+            typeof raw.acknowledged !== "boolean" || !Array.isArray(raw.members) || raw.members.length !== b.members.length)
+          refuse("invalid or mismatched certificate evidence", "invalid");
+        for (const [index, member] of raw.members.entries()) {
+          shape(member, "oid,status,certificateValid,certificateAcknowledged");
+          if (member.oid !== b.members[index] || !ORDER_STATUSES.includes(member.status as OrderStatus) ||
+              typeof member.certificateValid !== "boolean" || typeof member.certificateAcknowledged !== "boolean")
+            refuse("invalid certificate member evidence", "invalid");
+        }
+        return structuredClone(raw) as unknown as CertificateEvidence;
+      });
+    });
+  }
+  commitmentStatus(b: Batch): Result<CommitmentReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = commitmentBinding(b), raw = yield* self.request("/operator/commitments/lookup", binding);
+      return yield* checked("validate commitment status receipt", () => {
+        const receipt = commitmentReceipt(raw, binding);
+        if (receipt.observation && receipt.observation.txid !== b.txid) refuse("commitment transaction differs from controller", "invalid");
+        return receipt;
+      });
+    });
+  }
+  acceptCertificate(b: Batch, revision: number, oid: string, certificateRoot: string, certificateHeight: number,
+      message: Uint8Array): Result<CertificateAcceptanceReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = yield* checked("certificate binding", () => {
+        if (!b.members.includes(oid) || !hash(certificateRoot) || !Number.isSafeInteger(certificateHeight) || certificateHeight < 0 ||
+            message.length < 1 || message.length > 1_048_576) refuse("invalid certificate callback", "invalid");
+        return commitmentBinding(b);
+      });
+      const raw = yield* self.request("/operator/certificates", { ...binding, revision, oid, certificateRoot, certificateHeight,
+        message_b64: Buffer.from(message).toString("base64") });
+      return yield* checked("validate certificate receipt", () => certificateReceipt(raw, b, revision, oid, certificateRoot, certificateHeight, message));
+    });
+  }
+
+  deliveryStatus(b: Batch, oid: string): Result<DeliveryStatusReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = yield* checked("delivery status binding", () => {
+        if (!b.members.includes(oid)) refuse("unknown controller member", "invalid"); return commitmentBinding(b);
+      });
+      const raw = yield* self.request("/operator/deliveries/lookup", { ...binding, oid });
+      return yield* checked("validate delivery status receipt", () => {
+        shape(raw, "oid,entry,revision,certificateHash,fulfilled,acknowledged");
+        if (raw.oid !== oid || raw.entry !== b.entry_key || typeof raw.revision !== "number" || !Number.isSafeInteger(raw.revision) ||
+            raw.revision < 0 || typeof raw.fulfilled !== "boolean" || typeof raw.acknowledged !== "boolean" ||
+            (raw.certificateHash !== null && !hash(raw.certificateHash)) ||
+            (raw.acknowledged && (raw.revision === 0 || raw.certificateHash === null)))
+          refuse("invalid or mismatched delivery status", "invalid");
+        return structuredClone(raw) as unknown as DeliveryStatusReceipt;
+      });
+    });
+  }
+  fulfillOrder(b: Batch, revision: number, oid: string, certificateHash: string, relayRoot: string, relayHeight: number,
+      proofHash: string): Result<FulfillmentReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = yield* checked("fulfillment binding", () => {
+        if (!b.members.includes(oid) || !Number.isSafeInteger(revision) || revision < 1 || !hash(certificateHash) || !hash(relayRoot) ||
+            !Number.isSafeInteger(relayHeight) || relayHeight < 0 || !hash(proofHash)) refuse("invalid fulfillment callback", "invalid");
+        return commitmentBinding(b);
+      });
+      const raw = yield* self.request("/operator/fulfillments", { ...binding, revision, oid, certificateHash, relayRoot, relayHeight, proofHash });
+      return yield* checked("validate fulfillment receipt", () => {
+        shape(raw, "oid,entry,fulfilled,acknowledged");
+        if (raw.oid !== oid || raw.entry !== b.entry_key || raw.fulfilled !== true || typeof raw.acknowledged !== "boolean")
+          refuse("invalid or mismatched fulfillment acknowledgment", "invalid");
+        return structuredClone(raw) as unknown as FulfillmentReceipt;
+      });
+    });
+  }
+  reportCommitment(b: Batch, expectedRevision: number, observation: CommitmentObservationFacts): Result<CommitmentReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = commitmentBinding(b), report = { expectedRevision, observation };
+      yield* checked("validate commitment report transaction", () => {
+        if (observation.txid !== b.txid) refuse("commitment transaction differs from controller", "invalid");
+      });
+      const raw = yield* self.request("/operator/commitments", { ...binding, ...report });
+      return yield* checked("validate commitment report receipt", () => commitmentReceipt(raw, binding, report));
     });
   }
   failing(b: Batch, issuing: boolean): Result<readonly string[]> {

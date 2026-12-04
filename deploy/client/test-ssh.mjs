@@ -160,9 +160,31 @@ test('actual OpenSSH pins the host, preserves encrypted recovery after seller lo
   }
   command('docker', ['cp', prepared + '/.', name + ':/recovery/store/']);
   command('docker', ['exec', name, 'chown', '-R', 'recovery:recovery', '/recovery/store']);
+  let lastReadProcess;
+  const pagingClient = new RecoveryClient(config, (...args) => {
+    const start = performance.now();
+    const child = spawnSync(...args);
+    lastReadProcess = { elapsedMs: Math.round(performance.now() - start),
+      status: child.status, signal: child.signal, errorCode: child.error?.code ?? null,
+      stderr: child.stderr?.toString('utf8').slice(-4096) ?? '' };
+    return child;
+  });
   const begin = performance.now(); let after = 0; let pages = 0;
   while (after < 10_000) {
-    const page = journalRead(client, 'store', after, 1024); after += page.entries.length; pages++;
+    lastReadProcess = null;
+    const readStarted = performance.now();
+    try {
+      const page = journalRead(pagingClient, 'store', after, 1024);
+      if (process.env.SUBSPACE_TEST_PAGE_TIMES === '1') {
+        t.diagnostic(JSON.stringify({ operation: 'journal-read', after, pages, entries: page.entries.length,
+          elapsedMs: Math.round(performance.now() - readStarted), sshMs: lastReadProcess?.elapsedMs }));
+      }
+      after += page.entries.length;
+      pages++;
+    } catch (error) {
+      t.diagnostic(JSON.stringify({ operation: 'journal-read', after, pages, elapsedMs: Math.round(performance.now() - readStarted), ssh: lastReadProcess }));
+      throw error;
+    }
   }
   const milliseconds = Math.round(performance.now() - begin);
   t.diagnostic(JSON.stringify({ generatedEncryptedEntries: after, pages, milliseconds }));

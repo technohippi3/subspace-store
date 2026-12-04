@@ -1,0 +1,22 @@
+{
+  "scope": "fresh full TypeScript suite and recovery-file rerun on the same uncommitted revision",
+  "createdUtc": "20261129T100446Z",
+  "node": "v24.14.0",
+  "sourceCommit": "a0bd72e3a740f5a3fcfed4990c936e176ef1ece4",
+  "workingTree": "uncommitted",
+  "recoveryFile": {
+    "tests": 12,
+    "passed": 12,
+    "failed": 0,
+    "log": "reconciliation-runtime.log"
+  },
+  "fullSuite": {
+    "tests": 826,
+    "passed": 826,
+    "failed": 0,
+    "durationMilliseconds": 502604.312785,
+    "log": "full-suite.log"
+  },
+  "o149Evidence": "O149-live-replay.json",
+  "sanitization": "workstation absolute paths replaced with role-neutral placeholders; SHA256SUMS covers payload files only"
+}

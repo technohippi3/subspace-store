@@ -1,0 +1,565 @@
+{
+ "run_id": "typescript-milestone-011",
+ "label": "regtest",
+ "started_at": "2026-11-27T14:04:33.595Z",
+ "checks": [
+  {
+   "name": "operator delegation transactions are mined for both preset spaces",
+   "value": true
+  },
+  {
+   "name": "real bitcoind, spaced, prover, certrelay and subs listeners are ready",
+   "value": true
+  },
+  {
+   "name": "subs is configured against the real prover and the TypeScript registry listener",
+   "value": true
+  },
+  {
+   "name": "shipped TypeScript store starts against real Core",
+   "value": true
+  },
+  {
+   "name": "fresh buyer checkout pays and converts on real Core",
+   "value": "2c8c9d100f219d9b62f86befc49b32baf4a154a54c81ef710867e344347672b1"
+  },
+  {
+   "name": "shipped controller prepare completes staging, local commit, proving admission and checkpoint",
+   "value": "b1"
+  },
+  {
+   "name": "first_sale issue sends exactly one commitment transaction",
+   "value": "1b1f0bdf44900555ee3490b6b3119ad669dc1ee259892df3b665d328c7dd8340"
+  },
+  {
+   "name": "first_sale certify accepts the real libveritas-verified certificate",
+   "value": true
+  },
+  {
+   "name": "first_sale independent libveritas verification matches buyer download, handle, recipient and sovereignty",
+   "value": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880"
+  },
+  {
+   "name": "first_sale shipped publish command reaches final native publication status",
+   "value": 1
+  },
+  {
+   "name": "first_sale relay delivery verifies independently",
+   "value": true
+  },
+  {
+   "name": "first_sale shipped fulfill command is acknowledged by the store",
+   "value": true
+  },
+  {
+   "name": "second sale requires and completes real non-initial proving",
+   "value": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43"
+  },
+  {
+   "name": "second_sale issue sends exactly one commitment transaction",
+   "value": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371"
+  },
+  {
+   "name": "second_sale certify accepts the real libveritas-verified certificate",
+   "value": true
+  },
+  {
+   "name": "second_sale independent libveritas verification matches buyer download, handle, recipient and sovereignty",
+   "value": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030"
+  },
+  {
+   "name": "second_sale shipped publish command reaches final native publication status",
+   "value": 2
+  },
+  {
+   "name": "second_sale relay delivery verifies independently",
+   "value": true
+  },
+  {
+   "name": "second_sale shipped fulfill command is acknowledged by the store",
+   "value": true
+  },
+  {
+   "name": "restart and retry cause no additional publication call or fulfillment callback for the completed sale",
+   "value": true
+  },
+  {
+   "name": "shipped seller refund command builds one deterministic cancellation refund",
+   "value": "5d596d6880c331de73f89dfb6089a1a73887d4bbce9ba5b409ea71eda70d887e"
+  },
+  {
+   "name": "cancelled order produces the same refund transaction, one durable intent and exactly one matching Core send across retry",
+   "value": "5d596d6880c331de73f89dfb6089a1a73887d4bbce9ba5b409ea71eda70d887e"
+  }
+ ],
+ "adapter_url": "http://127.0.0.1:18953",
+ "proxies": {
+  "core": "http://127.0.0.1:36393",
+  "operator": "http://127.0.0.1:46797"
+ },
+ "first_sale_purchase": {
+  "handle": "one@test10000",
+  "payment_txid": "2c8c9d100f219d9b62f86befc49b32baf4a154a54c81ef710867e344347672b1",
+  "recipient": "5120b9f97b80dd8cca0cd3d41eee8fe756d10e94707d3a75cb148240514bc79cdff9"
+ },
+ "first_sale_preparation": {
+  "operation": "prepare",
+  "bid": "b1",
+  "space": "@test10000",
+  "state": "checkpointed",
+  "members": [
+   "o1"
+  ],
+  "root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "prior_root": null,
+  "digest": "36fe415f5857b1a0923ac2d5421db2ae5b062ab3e751e41d07b5e9f48548a621",
+  "txid": null,
+  "mined_height": null,
+  "entry_key": null,
+  "snapshot": {
+   "directory": "<repository>/regtest/.run/typescript-milestone-011/snapshots/001-b1",
+   "objects": 8,
+   "storeJournal": {
+    "sequence": 11,
+    "hash": "021d05ac8206353796dfa910663ae545c9788ce00f02c7d11603f666e66fc680"
+   },
+   "controllerJournal": {
+    "sequence": 15,
+    "hash": "c113288004a94c535351ac83dac82a5ad71e5371fcedbff4c815661d8b2d47c3"
+   }
+  }
+ },
+ "first_sale_issuance": {
+  "operation": "issue",
+  "bid": "b1",
+  "space": "@test10000",
+  "state": "broadcast",
+  "members": [
+   "o1"
+  ],
+  "root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "prior_root": null,
+  "digest": "36fe415f5857b1a0923ac2d5421db2ae5b062ab3e751e41d07b5e9f48548a621",
+  "txid": "1b1f0bdf44900555ee3490b6b3119ad669dc1ee259892df3b665d328c7dd8340",
+  "mined_height": null,
+  "entry_key": "540b1222fceb4170bddd2b7ee45d0739",
+  "attempted": 1
+ },
+ "first_sale_certification": {
+  "operation": "certify",
+  "bid": "b1",
+  "space": "@test10000",
+  "state": "final",
+  "members": [
+   "o1"
+  ],
+  "root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "prior_root": null,
+  "digest": "36fe415f5857b1a0923ac2d5421db2ae5b062ab3e751e41d07b5e9f48548a621",
+  "txid": "1b1f0bdf44900555ee3490b6b3119ad669dc1ee259892df3b665d328c7dd8340",
+  "mined_height": 3454,
+  "entry_key": "540b1222fceb4170bddd2b7ee45d0739",
+  "certificates": {
+   "o1": {
+    "handle": "one@test10000",
+    "ok": true,
+    "stored": true
+   }
+  }
+ },
+ "first_sale_certificate_digest_sha256": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+ "first_sale_publication": {
+  "operation": "publish",
+  "bid": "b1",
+  "space": "@test10000",
+  "state": "final",
+  "members": [
+   "o1"
+  ],
+  "root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "prior_root": null,
+  "digest": "36fe415f5857b1a0923ac2d5421db2ae5b062ab3e751e41d07b5e9f48548a621",
+  "txid": "1b1f0bdf44900555ee3490b6b3119ad669dc1ee259892df3b665d328c7dd8340",
+  "mined_height": 3454,
+  "entry_key": "540b1222fceb4170bddd2b7ee45d0739",
+  "enrolled": [
+   "o1"
+  ],
+  "outstanding": [
+   "o1"
+  ],
+  "results": [
+   {
+    "called": true,
+    "publish_status": {
+     "o1": "final"
+    },
+    "final": [
+     "o1"
+    ]
+   }
+  ]
+ },
+ "first_sale_publication_adapter_calls": 1,
+ "first_sale_fulfillment": {
+  "controller": {
+   "operation": "fulfill",
+   "bid": "b1",
+   "space": "@test10000",
+   "state": "final",
+   "members": [
+    "o1"
+   ],
+   "root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+   "prior_root": null,
+   "digest": "36fe415f5857b1a0923ac2d5421db2ae5b062ab3e751e41d07b5e9f48548a621",
+   "txid": "1b1f0bdf44900555ee3490b6b3119ad669dc1ee259892df3b665d328c7dd8340",
+   "mined_height": 3454,
+   "entry_key": "540b1222fceb4170bddd2b7ee45d0739",
+   "oid": "o1",
+   "delivery": {
+    "confirmed": true,
+    "fulfillment": {
+     "oid": "o1",
+     "entry": "540b1222fceb4170bddd2b7ee45d0739",
+     "fulfilled": true,
+     "acknowledged": true
+    }
+   }
+  },
+  "order": {
+   "oid": "o1",
+   "name": "one@test10000",
+   "recipient_spk": "5120b9f97b80dd8cca0cd3d41eee8fe756d10e94707d3a75cb148240514bc79cdff9",
+   "status": "fulfilled",
+   "price": 10000,
+   "price_reserve": 10000,
+   "dest_address": "bcrt1p64vuw7xklwtgsyqexma5srxljwd36clm9rtnl3930knc9v7zf8lsc539qt",
+   "journaled_status": "fulfilled",
+   "confirmed_sum": 10000,
+   "batchable_sum": 10000,
+   "settled_sum": 10000,
+   "refunded_total": 0,
+   "reserved": 0,
+   "reasons": [],
+   "fulfillment": {
+    "version": 1,
+    "oid": "o1",
+    "entry": "540b1222fceb4170bddd2b7ee45d0739",
+    "revision": 3,
+    "certificateHash": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+    "proofHash": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+    "relayRoot": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+    "relayHeight": 3454,
+    "batchHeight": 3454,
+    "anchorHeight": 3600,
+    "tipHeight": 3604,
+    "tipHash": "3d7db583b69554c28f95e01266d83f6d54f0f384e03a635d86247cd8670624d7"
+   },
+   "incident": null
+  }
+ },
+ "second_sale_purchase": {
+  "handle": "two@test10000",
+  "payment_txid": "00bc3c1d571e6e044a9456ea17a24c42ab527df7d954863e91a65e68dbd0c055",
+  "recipient": "5120c5b6433c0fb126483c33139ea568249f7451bb5b5ffce9bec536d31a23f4fcdf"
+ },
+ "second_sale_preparation": {
+  "operation": "prepare",
+  "bid": "b2",
+  "space": "@test10000",
+  "state": "checkpointed",
+  "members": [
+   "o2"
+  ],
+  "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+  "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+  "txid": null,
+  "mined_height": null,
+  "entry_key": null,
+  "snapshot": {
+   "directory": "<repository>/regtest/.run/typescript-milestone-011/snapshots/002-b2",
+   "objects": 9,
+   "storeJournal": {
+    "sequence": 69,
+    "hash": "33ecb42a14b03d3ec954ffea2364983d4412849f269f50f444c3832c86c80ec0"
+   },
+   "controllerJournal": {
+    "sequence": 53,
+    "hash": "e5246188f9049a7e34bae08839d99fd1b91c8eed9b84db468d877ecd5912811f"
+   }
+  }
+ },
+ "second_sale_proof": {
+  "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+  "pipeline": {
+   "has_pending": true,
+   "staged_count": 0,
+   "commitment_idx": 1,
+   "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+   "txid": null,
+   "steps": {
+    "local": "complete",
+    "proving": "complete",
+    "broadcast": "in_progress",
+    "confirmed": "pending",
+    "finalized": "pending",
+    "published": "pending"
+   },
+   "current_step": "broadcast",
+   "message": "Ready to broadcast",
+   "unpublished": 1,
+   "pending_proofs": 0,
+   "estimate": null,
+   "prover_configured": true,
+   "proving_job_active": false,
+   "proof_index": null,
+   "proof_total": null
+  },
+  "journaled_push_completions": 1
+ },
+ "second_sale_issuance": {
+  "operation": "issue",
+  "bid": "b2",
+  "space": "@test10000",
+  "state": "broadcast",
+  "members": [
+   "o2"
+  ],
+  "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+  "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+  "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+  "mined_height": null,
+  "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+  "attempted": 1
+ },
+ "second_sale_certification": {
+  "operation": "certify",
+  "bid": "b2",
+  "space": "@test10000",
+  "state": "final",
+  "members": [
+   "o2"
+  ],
+  "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+  "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+  "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+  "mined_height": 3608,
+  "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+  "certificates": {
+   "o2": {
+    "handle": "two@test10000",
+    "ok": true,
+    "stored": true
+   }
+  }
+ },
+ "second_sale_certificate_digest_sha256": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+ "second_sale_publication": {
+  "operation": "publish",
+  "bid": "b2",
+  "space": "@test10000",
+  "state": "final",
+  "members": [
+   "o2"
+  ],
+  "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+  "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+  "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+  "mined_height": 3608,
+  "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+  "enrolled": [
+   "o2"
+  ],
+  "outstanding": [
+   "o2"
+  ],
+  "results": [
+   {
+    "called": true,
+    "publish_status": {
+     "o2": "final"
+    },
+    "final": [
+     "o2"
+    ]
+   }
+  ]
+ },
+ "second_sale_publication_adapter_calls": 2,
+ "second_sale_fulfillment": {
+  "controller": {
+   "operation": "fulfill",
+   "bid": "b2",
+   "space": "@test10000",
+   "state": "final",
+   "members": [
+    "o2"
+   ],
+   "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+   "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+   "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+   "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+   "mined_height": 3608,
+   "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+   "oid": "o2",
+   "delivery": {
+    "confirmed": true,
+    "fulfillment": {
+     "oid": "o2",
+     "entry": "d6c726bb5d9548be9e2f5a8d348088b3",
+     "fulfilled": true,
+     "acknowledged": true
+    }
+   }
+  },
+  "order": {
+   "oid": "o2",
+   "name": "two@test10000",
+   "recipient_spk": "5120c5b6433c0fb126483c33139ea568249f7451bb5b5ffce9bec536d31a23f4fcdf",
+   "status": "fulfilled",
+   "price": 10000,
+   "price_reserve": 10000,
+   "dest_address": "bcrt1pu4cg47w6kaand53np7jecyfrxm0tp2qpnvcga8spee72svqzfzmssd3nux",
+   "journaled_status": "fulfilled",
+   "confirmed_sum": 10000,
+   "batchable_sum": 10000,
+   "settled_sum": 10000,
+   "refunded_total": 0,
+   "reserved": 0,
+   "reasons": [],
+   "fulfillment": {
+    "version": 1,
+    "oid": "o2",
+    "entry": "d6c726bb5d9548be9e2f5a8d348088b3",
+    "revision": 5,
+    "certificateHash": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+    "proofHash": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+    "relayRoot": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+    "relayHeight": 3608,
+    "batchHeight": 3608,
+    "anchorHeight": 3780,
+    "tipHeight": 3782,
+    "tipHash": "3ea932181b658052fca52f6151a6ad5ada29d6c504a1f6895dac2e6c2a88a5a5"
+   },
+   "incident": null
+  }
+ },
+ "completed_sale_restart_retry": {
+  "publication_calls_before": 2,
+  "publication_calls_after": 2,
+  "fulfillment_callbacks_before": 2,
+  "fulfillment_callbacks_after": 2,
+  "publish_result": {
+   "operation": "publish",
+   "bid": "b2",
+   "space": "@test10000",
+   "state": "final",
+   "members": [
+    "o2"
+   ],
+   "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+   "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+   "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+   "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+   "mined_height": 3608,
+   "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+   "enrolled": [],
+   "outstanding": [],
+   "results": []
+  },
+  "fulfill_result": {
+   "operation": "fulfill",
+   "bid": "b2",
+   "space": "@test10000",
+   "state": "final",
+   "members": [
+    "o2"
+   ],
+   "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+   "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+   "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+   "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+   "mined_height": 3608,
+   "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+   "oid": "o2",
+   "delivery": {
+    "confirmed": true,
+    "fulfillment": {
+     "oid": "o2",
+     "entry": "d6c726bb5d9548be9e2f5a8d348088b3",
+     "fulfilled": true,
+     "acknowledged": true
+    }
+   }
+  }
+ },
+ "refund": {
+  "order": "o3",
+  "payment_txid": "1ce156bbbf6c05e832d4b8a764222342e169d54cee0c297916988373524a9f65",
+  "gid": "g-e49e6446-f310-40aa-8627-2504701e97b8",
+  "refund_txid": "5d596d6880c331de73f89dfb6089a1a73887d4bbce9ba5b409ea71eda70d887e",
+  "after_restart": {
+   "gid": "g-e49e6446-f310-40aa-8627-2504701e97b8",
+   "oid": "o3",
+   "kind": "cancellation",
+   "cause": "buyer",
+   "phase": "built",
+   "acknowledged": true,
+   "txid": "5d596d6880c331de73f89dfb6089a1a73887d4bbce9ba5b409ea71eda70d887e",
+   "refund_address": "bcrt1pzvzafxp6dds2u9zndgppauyzvsreshpkfdwuxdwf7zgdj2rjlp6sg4qjd4",
+   "charged_sats": 10000,
+   "maximum_charge_sats": 10000,
+   "to_buyer_sats": 9778,
+   "fee_sats": 222,
+   "buyer_fee_sats": 222,
+   "merchant_fee_sats": 0,
+   "status": "mempool",
+   "confirmations": 0,
+   "intent_acknowledged": true,
+   "broadcast_intents": 1,
+   "broadcast_result": "accepted"
+  },
+  "retry": {
+   "gid": "g-e49e6446-f310-40aa-8627-2504701e97b8",
+   "oid": "o3",
+   "kind": "cancellation",
+   "cause": "buyer",
+   "phase": "built",
+   "acknowledged": true,
+   "txid": "5d596d6880c331de73f89dfb6089a1a73887d4bbce9ba5b409ea71eda70d887e",
+   "refund_address": "bcrt1pzvzafxp6dds2u9zndgppauyzvsreshpkfdwuxdwf7zgdj2rjlp6sg4qjd4",
+   "charged_sats": 10000,
+   "maximum_charge_sats": 10000,
+   "to_buyer_sats": 9778,
+   "fee_sats": 222,
+   "buyer_fee_sats": 222,
+   "merchant_fee_sats": 0,
+   "status": "mempool",
+   "confirmations": 0,
+   "intent_acknowledged": true,
+   "broadcast_intents": 1,
+   "broadcast_result": "accepted"
+  },
+  "matching_sendrawtransaction_calls": 1,
+  "sendrawtransaction_calls": [
+   {
+    "method": "POST",
+    "path": "/",
+    "rpcMethod": "sendrawtransaction",
+    "hex_sha256": "a3e187274f7f376b8f5b2770c94711fc0a49c81084b26b125e4270efcc6702ba"
+   }
+  ]
+ },
+ "commands": {
+  "reproduce": "SUBSPACE_SUBS_BIN=<repository>/regtest/.cache/bin/subs-combined SUBSPACE_RELAY=1 SUBSPACE_TYPESCRIPT_STACK_ISOLATED=1 regtest/in-netns.sh node ts/regtest/milestone.ts typescript-milestone-011-reproduction",
+  "controller_config": "<repository>/regtest/.run/typescript-milestone-011/typescript/controller-config.json"
+ },
+ "status": "passed",
+ "finished_at": "2026-11-27T14:05:55.100Z"
+}

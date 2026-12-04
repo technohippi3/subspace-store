@@ -1,4 +1,5 @@
 import { open, readFile, type FileHandle } from "node:fs/promises";
+import { SINGLE_USE } from "./http-client.ts";
 import { Effect } from "effect";
 import { loadConfiguration } from "./runtime/config.ts";
 import { credentials } from "./runtime/credentials.ts";
@@ -14,7 +15,7 @@ try{
     call:async(method,path,value)=>{
       const credential=await Effect.runPromise(token);
       const response=await fetch(`http://127.0.0.1:${config.listen.operator}${path}`,{method,
-        headers:{Authorization:`Bearer ${credential}`,"Content-Type":"application/json"},
+        headers:{...SINGLE_USE,Authorization:`Bearer ${credential}`,"Content-Type":"application/json"},
         ...(value===undefined?{}:{body:JSON.stringify(value)}),signal:AbortSignal.timeout(15000)});
       const text=await response.text();if(text.length>4_194_304)throw Error("operator receipt too large");
       const receipt:unknown=JSON.parse(text);

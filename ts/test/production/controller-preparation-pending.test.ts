@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { preparationHistory } from "../../src/controller/preparation-history.ts";
 import { withPreparation } from "./controller-preparation-fixture.ts";
-import { credential, faultProxy } from "./entry-http-fixture.ts";
+import { credential, faultProxy } from "./entry-http-common.ts";
 import { checkpoint, delegate, put, using } from "./controller-port-fixture.ts";
 import { batches, scripts } from "./controller-rebuild-fixture.ts";
 import { payment } from "./application-fixture.ts";

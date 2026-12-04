@@ -6,7 +6,7 @@ import { DurableStore } from "../../src/storage/store.ts";
 import { use } from "./application-fixture.ts";
 import { certificateFixture } from "./certificate-fixture.ts";
 import { armed } from "./commitment-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e);
 function delivery(certificateHash: string, revision = 1) {

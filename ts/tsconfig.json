@@ -17,5 +17,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "model", "test", "regtest", "tools"]
+  "include": ["src", "model", "test", "regtest", "tools", "../deploy/native/fetch-secrets.ts", "../deploy/native/service-launch.ts", "../deploy/native/subs-start.ts", "../deploy/native/maintenance-view.ts", "../deploy/native/seller.ts", "../deploy/native/profile.ts", "../deploy/native/host-preflight.ts", "../deploy/native/units.ts", "../deploy/replay/timing.mts", "../deploy/replay/client-timing.mts"]
 }

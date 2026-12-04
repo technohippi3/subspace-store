@@ -5,7 +5,7 @@ import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { checked, refuse } from "../../src/controller/errors.ts";
 import { kernel, FaultJournal } from "./controller-port-fixture.ts";
 import { fixture, use, type Fixture } from "./application-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 import { nativeClient, nativeServer, readNative } from "./controller-preparation-native.ts";
 import { serveOperator } from "../../src/application/operator-http.ts";
 import { servePending } from "../../src/application/pending-http.ts";
@@ -15,12 +15,12 @@ import { paidMembers } from "./controller-rebuild-fixture.ts";
 
 export const pendingCredential = "mock-preparation-pending-credential".padEnd(48, "x");
 export async function withPreparation(t: TestContext, work: (k: ReturnType<typeof preparationKernel>, f: Fixture,
-  native: Awaited<ReturnType<typeof nativeServer>>, store: SalesStore, operator: string) => Promise<void>) {
+  native: Awaited<ReturnType<typeof nativeServer>>, store: SalesStore, operator: string, tokens: readonly string[]) => Promise<void>) {
   const f = fixture(t);
   await use(f, store => Effect.gen(function* () {
-    yield* paidMembers(store, f); const operator = yield* serveOperator(store, Effect.succeed(credential)), pending = yield* servePending(store, Effect.succeed(pendingCredential));
+    const tokens = yield* paidMembers(store, f); const operator = yield* serveOperator(store, Effect.succeed(credential)), pending = yield* servePending(store, Effect.succeed(pendingCredential));
     const native = yield* Effect.promise(() => nativeServer(t, f.root, pending.url, pendingCredential));
-    const k = preparationKernel(f, operator.url, native.url); yield* Effect.promise(() => work(k, f, native, store, operator.url));
+    const k = preparationKernel(f, operator.url, native.url); yield* Effect.promise(() => work(k, f, native, store, operator.url, tokens));
   }));
 }
 

@@ -1,0 +1,60 @@
+(node:3005753) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ O93: shipped offline reconciliation completes one controller proof and starts only a paused normal runtime (1664.36355ms)
+✔ O95: recovery independently verifies exact Core transactions, operator-wallet history and fresh Spaces/subs roots (85.974033ms)
+✔ O96: controller completion requires the exact latest live journal record and matching canonical digest (20.225339ms)
+✔ O98: a lost commitment broadcast reply is adopted from positive mempool evidence without another broadcast (1157.122831ms)
+✔ interrupted host recovery resumes a journaled adoption and completes its archive without another broadcast (3360.7699ms)
+✔ interrupted host recovery completes signed-byte capture after local adoption without another broadcast (2448.407711ms)
+✖ interrupted host recovery resumes completed replay and reaches readiness without another broadcast (1262.375527ms)
+✔ completed host recovery refuses batch state newer than its replay (469.387867ms)
+✔ host recovery withholds then completes readiness for every validated pending recovery row (915.433856ms)
+✔ completed host recovery refuses before stale broadcast state can overwrite journaled transaction bytes (487.129517ms)
+✔ closed controller backup without a pending recovery row refuses before stale broadcast state can overwrite journaled transaction bytes (415.060348ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 10
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12656.113797
+
+✖ failing tests:
+
+test at test/production/reconciliation-runtime.test.ts:375:1
+✖ interrupted host recovery resumes completed replay and reaches readiness without another broadcast (1262.375527ms)
+  Error: Command failed: <node-24.14.0> <repository>/ts/test/production/controller-recovery-process.ts <temporary>/runtime-config.json <temporary>/controller-recovery/host.json <temporary>/inventory.json
+  (node:3006119) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+  (Use `node --trace-warnings ...` to show where the warning was created)
+  file://<repository>/ts/src/controller/errors.ts:8
+    throw new ControllerError({ code, message });
+          ^
+  
+  ControllerError: controller database does not agree with the latest journaled batch state; explicit recovery required
+      at refuse (file://<repository>/ts/src/controller/errors.ts:8:9)
+      at requireLatestJournaledBatchState (file://<repository>/ts/src/controller/restore.ts:70:17)
+      at runControllerRecovery (file://<repository>/ts/src/runtime/controller-recovery.ts:644:5)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async file://<repository>/ts/test/production/controller-recovery-process.ts:12:16 {
+    code: 'restore_required',
+    _tag: 'ControllerError'
+  }
+  
+  Node.js v24.14.0
+  
+      at genericNodeError (node:internal/errors:985:15)
+      at wrappedFn (node:internal/errors:539:14)
+      at ChildProcess.exithandler (node:child_process:417:12)
+      at ChildProcess.emit (node:events:508:28)
+      at maybeClose (node:internal/child_process:1100:16)
+      at Socket.<anonymous> (node:internal/child_process:457:11)
+      at Socket.emit (node:events:508:28)
+      at Pipe.<anonymous> (node:net:346:12) {
+    code: 1,
+    killed: false,
+    signal: null,
+    cmd: '<node-24.14.0> <repository>/ts/test/production/controller-recovery-process.ts <temporary>/runtime-config.json <temporary>/controller-recovery/host.json <temporary>/inventory.json',
+    stdout: '',
+    stderr: "(node:3006119) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nfile://<repository>/ts/src/controller/errors.ts:8\n  throw new ControllerError({ code, message });\n        ^\n\nControllerError: controller database does not agree with the latest journaled batch state; explicit recovery required\n    at refuse (file://<repository>/ts/src/controller/errors.ts:8:9)\n    at requireLatestJournaledBatchState (file://<repository>/ts/src/controller/restore.ts:70:17)\n    at runControllerRecovery (file://<repository>/ts/src/runtime/controller-recovery.ts:644:5)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async file://<repository>/ts/test/production/controller-recovery-process.ts:12:16 {\n  code: 'restore_required',\n  _tag: 'ControllerError'\n}\n\nNode.js v24.14.0\n"
+  }

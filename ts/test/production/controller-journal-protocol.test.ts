@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { DatabaseSync } from "node:sqlite";
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { withPreparation } from "./controller-preparation-fixture.ts";
@@ -28,8 +29,11 @@ test("actual old TypeScript kernels refuse mandatory file and remote history bef
     symlinkSync(resolve("node_modules"), join(old, "ts/node_modules"), "dir");
     const run = async (mode: string, database: string) => JSON.parse((await execute(process.execPath,
       ["test/production/controller-legacy-protocol-process.ts", old, database, k.directory, mode], { timeout: 20_000 })).stdout) as { opened: boolean; calls: number };
-    for (const mode of ["file", "remote"]) assert.deepEqual(await run(mode, k.database), { opened: true, calls: 0 });
-    const older = join(f.root, "older.db"); copyFileSync(k.database, older);
+    const legacySchema = join(f.root, "legacy-schema.db"); copyFileSync(k.database, legacySchema);
+    const migration = new DatabaseSync(legacySchema);
+    migration.exec("alter table recoveries drop column journal_seq; alter table recoveries drop column journal_sha256"); migration.close();
+    for (const mode of ["file", "remote"]) assert.deepEqual(await run(mode, legacySchema), { opened: true, calls: 0 });
+    const older = join(f.root, "older.db"); copyFileSync(legacySchema, older);
     requireAbortProtocol(k.journal);
     for (const mode of ["file", "remote"]) assert.deepEqual(await run(mode, older), { opened: false, calls: 0 });
     assert.equal((await using(k, c => c.batch("b1"))).state, "frozen");

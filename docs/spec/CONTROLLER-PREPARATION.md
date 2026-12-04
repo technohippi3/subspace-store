@@ -149,6 +149,65 @@ local or same-batch journal send evidence. Without preparation readback ports,
 TypeScript refuses that first retirement. An already retired parent's
 completion retry remains read-only and permits its child to progress.
 
+## TypeScript proof completion and coordinated checkpoint
+
+Runtime amendment, 2026-11-26: the TypeScript controller now owns the
+`committed_local` to `proved` to `checkpointed` transitions behind the
+shipped attended `ts/src/controller.ts` command. `prepare` performs freeze,
+stage, local commit, proof completion and checkpoint as separately durable
+transitions; `continue` resumes only the batch's current state, and `inspect`
+is read-only. Every mutating command requires the exact object confirmation.
+
+For issuance the normalized controller configuration accepts
+`minimumFeeRateSatVb` and `maximumFeeRateSatVb`. Both are positive
+integers, with an ordered range and a maximum of 100,000. The attended
+command is `issue <bid> --fee-rate <sat/vB> --confirm <bid>`. Explicit
+confirmation and an integer within the configured range are both required
+before issuance. An older configuration without the range still supports
+inspection and preparation. Supply operator-selected bounds before issue.
+
+After local commitment, proof completion and checkpoint can still verify a
+cancelled member against its immutable frozen recipient and native root.
+Issuance rechecks eligibility and rolls back a known-unsent parent before
+building the paid successor. The before-send checks retain the identity,
+journal, store entry and possible-send fences.
+
+Proof completion rereads the immutable store bindings and the complete exact
+native commitment before saving `proved`. For an initial commitment the rule
+is explicit: no proof input is invented and no provider push is made; the
+native pipeline must report zero pending proofs, no active proving job, and
+`proving` as `skipped` or `complete` for that same root and membership. A
+noninitial commitment requires `proving` to be `complete`, never merely
+`skipped`. If a native push is needed, one exact batch/root/proof-index intent
+is journaled and confirmed live before the single forwarding call, and its
+validated response is journaled before polling. An intent without that
+completion is permanent automatic-submission ambiguity and blocks retry even
+when later pipeline state looks plausible. This narrow native fence does not
+claim production prover billing ownership or cryptographic proof verification;
+those remain separate provider/native prerequisites.
+
+The coordinated checkpoint port is a first-party TypeScript adapter, not test
+database seeding. It stops `subs` through the configured command, requires the
+status endpoint to refuse connections, copies the real subs data directory
+without following symbolic links, creates consistent SQLite backup images of
+the store and controller databases, records store and controller journal
+positions in a manifest, verifies every copied subs byte against the stopped
+source, requires the service still to be stopped, atomically publishes the
+snapshot directory, starts `subs`, and waits for a valid status response. The
+controller performs exact commitment/member/pipeline readback before and after
+that snapshot. Only the post-restart readback permits `checkpointed`. If the
+root or any member identity disappears or changes, the batch remains
+unavailable to issuance and checkpoint inspection refuses; a later plausible
+root is not silently adopted.
+
+The local milestone fixture executes these commands in a child process with
+Python absent from `PATH`, against the real TypeScript store HTTP boundary,
+SQLite journals, a recording native HTTP service and actual filesystem copies.
+Its native service is still a recording stand-in: the initial-commitment rule,
+control, snapshot and refusal behavior are executable evidence, while real
+Merkle proving, prover billing ownership, package acceptance and production
+activation are not.
+
 ## Evidence boundary
 
 Runtime amendment following external audit, 2026-11-13: the selected Python
@@ -186,3 +245,16 @@ The native service is a recording stand-in with made-up roots. These checks
 establish source protocol and normal-process crash behavior, not real Merkle
 commitments, proving, snapshot safety, Spaces sends, package acceptance,
 whole-host recovery or production activation.
+
+Runtime amendment, 2026-11-26: the shipped TypeScript controller now wires the
+same checkpointed batch into issuance and certificate verification through the
+normalized native/chain/certificate HTTP boundary. Before the first-send
+attempt is marked or the store arm is requested, the exact native commitment is
+reread; after a granted arm it is reread again immediately before broadcast.
+Pre-arm loss leaves the attempt unused, post-arm loss records uncertainty, and
+neither path broadcasts. A crash after the checkpoint database write but before
+its journal append is repairable only by rereading the live commitment and then
+durably appending the checkpoint acknowledgment; other gaps require recovery.
+The local fixture evidence remains a recording native/chain/certificate
+stand-in, not cryptographic certificate, wallet, prover or production native
+qualification.

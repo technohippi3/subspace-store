@@ -28,6 +28,8 @@ PRESET = CACHE / "preset" / "bitcoin_core_regtest_data"
 
 PORTS = {
     "bitcoind": 18943,
+    "core_proxy": 18956,
+    "adapter": 18957,
     "spaced": 18944,
     "spaced_proxy": 18945,
     "subs": 18946,
@@ -299,19 +301,20 @@ class Stack:
 
     def start_proxies(self):
         for name, listen, target in (("spaced_proxy", "spaced_proxy", "spaced"),
-                                     ("subs_proxy", "subs_proxy", "subs")):
+                                     ("subs_proxy", "subs_proxy", "subs"),
+                                     ("core_proxy", "core_proxy", "bitcoind")):
             if self.running(name):
                 continue
             self._spawn(name, [sys.executable, "-P", "-m", "regtest.harness.faultproxy",
                                str(PORTS[listen]), str(PORTS[target]),
                                str(self.dir / f"{name}.ctl")],
                         env={"PYTHONPATH": str(HERE.parent)})
-        self._wait("proxies", lambda: Http(
-            f"http://127.0.0.1:{PORTS['spaced_proxy']}", timeout=5).get("/__proxy__"))
+        self._wait("proxies", lambda: [Http(
+            f"http://127.0.0.1:{PORTS[name]}", timeout=5).get("/__proxy__") for name in ("spaced_proxy", "subs_proxy", "core_proxy")])
 
     def stop_all(self):
-        for name in ("registry", "subs", "certrelay", "subs_proxy", "prover",
-                     "spaced_proxy", "spaced", "bitcoind"):
+        for name in ("registry", "adapter", "subs", "certrelay", "subs_proxy", "prover",
+                     "spaced_proxy", "core_proxy", "spaced", "bitcoind"):
             self.stop_process(name)
 
 

@@ -53,11 +53,13 @@ It does not backport TypeScript pilot payment rules to the Python store.
 `NETWORK-READINESS.md` adds the installation-wide lifetime fence to raw Python
 and TypeScript entrypoints as another lifecycle-only safety amendment.
 
-The public pilot uses the TypeScript store with the Python controller and
-attended runner. Those components retain the applicable controller rules
-and must pass the shipped combination's integration and recovery checks.
-The end state removes the project's Python implementation and tooling;
-temporary Python comparisons are not a permanent runtime dependency.
+The mixed-language tree using the TypeScript store with the Python controller
+and attended runner is now a behavioral reference only. The corrected pre-pilot
+requirement is that all first-party runtime code and project tooling are
+TypeScript before a pilot release freeze. Temporary Python comparisons may run
+during migration, but they are not a release dependency and the final payload
+must not require Python. [TYPESCRIPT-MIGRATION-INVENTORY.md](../TYPESCRIPT-MIGRATION-INVENTORY.md)
+records the dependency inventory and first porting task.
 
 The [controller audit follow-up](../CONTROLLER-AUDIT-2026-11-13.md) takes
 priority over the next controller port increment. It records the selected
@@ -66,6 +68,11 @@ recovery, its effect on already-sent batches, and durable prover-submission
 ownership remain required work; the root repair does not resolve them.
 
 ## Implementation status
+
+The paragraphs below record successive implementation increments. The
+[readiness review](../TYPESCRIPT-MIGRATION-INVENTORY.md#pilot-readiness-review-2026-12-02)
+records the later regtest milestones, current installation dependencies
+and results of the revised release gate.
 
 The pilot production gate requires coverage for every applicable case. The
 native package, generated host profile, Infisical retrieval, encrypted SSH
@@ -128,15 +135,15 @@ live; that fixture does not qualify wallet or whole-host recovery.
 `HOST-RECOVERY.md` extends the qualification procedure with fresh seller-node
 and wallet paths from onboarding backups. Known mined history is its scope;
 the complete multi-space in-flight recovery gate remains separate.
-The TypeScript browser checkout now has production C1–C12 coverage through
-the same commands as JSON (`CHECKOUT-SPEC.md`). Real-stack browser sale/refund
+The TypeScript browser checkout has development tests for C1–C12 through
+the same commands as JSON (`CHECKOUT-SPEC.md`). Their file uses a Python
+fixture and still needs Python-free production coverage. Real-stack browser sale/refund
 qualification against the final signed inventory and identified Nacho
-buyer acceptance remain. Required sale/refund, supersession and recovery
-cases now have shipped-component production coverage; this does not turn
-recorded adapters into native-chain or deployed-stack acceptance. `NETWORK-READINESS.md` adds
+buyer acceptance remain. Sale/refund, supersession and recovery tests
+exercise parts of the mixed-language reference package. `NETWORK-READINESS.md` adds
 explicit production network and durable payment wallet identity, authenticated
 paused bootstrap and a separate TypeScript public pilot runner path. Its component tests do not establish mainnet transactions.
-The source production-coverage gate now passes. Native export, scoped QR
+The revised all-TypeScript production gate remains blocked. Native export, scoped QR
 capabilities and cold-start/maintenance lifecycle rules have model and production
 coverage in `NATIVE-EXPORT.md` and `RUNTIME.md`. That source gate does not
 establish the signed package, buyer-client or operator acceptance gates.
@@ -150,11 +157,12 @@ real-native same-payload recovery and operator gate remain required.
 
 The seller CLI and repeatable policy operations now follow
 `SELLER-OPERATIONS.md`, including explicit request limits and funded owner
-invoices. Cross-component production cases now execute the shipped Python
-controller against the real TypeScript store. They close controller binding,
-finality, cancellation, journal and deficit coverage with explicit pilot
-applicability in `PILOT-SPEC.md`. They also expose and fix B5's durable
-rebuild throttle and L8's missing-byte incident. Payment allocation now
+invoices. Cross-component comparison cases execute the Python controller
+against the real TypeScript store. They exercise controller binding,
+finality, cancellation, journal and deficit behavior. The TypeScript
+replacement files are mapped in `TYPESCRIPT-CASE-MAP.md`. The comparisons
+also informed fixes for B5's durable rebuild throttle and L8's missing-byte
+incident. Payment allocation now
 records H11/T3's durable warning when the wallet repeats a retained
 destination. Required restore cases now execute in production coverage.
 Final signed-package/native acceptance and owner phone acceptance remain
@@ -172,9 +180,11 @@ batch's bound entry, first-send arm, known-unsent close/rebuild, durable
 rebuild throttle and normal-process restart. Rootless first retirement
 requires native head/member evidence. `CONTROLLER-PREPARATION.md` defines
 the strict explicit-member API, global pending/staging ambiguity barrier,
-one-shot commit and conservative reconciliation refusals. Proving and
-checkpointing remain subsequent ports, so no preparation success can be
-used as a proved issuance precondition.
+one-shot commit and conservative reconciliation refusals. A narrow TypeScript
+proof/checkpoint transition now exists for the local attended boundary in
+`CONTROLLER-PREPARATION.md`, including the explicit initial-commitment rule.
+It uses recording native facts and does not qualify genuine proving, provider
+billing, native setup or production activation.
 It retains Python-shaped SQLite/JSONL history and the existing remote journal
 protocol. `CONTROLLER-PORT.md` defines its scope and stand-in broadcast tests.
 Runtime amendments, 2026-11-13: active Python preparation is extracted from
@@ -185,11 +195,10 @@ and store transport remain unchanged. Prior journal history is preserved;
 older writers ignoring the ownership events cannot alternate mid-stage.
 These lifecycle repairs add no payment model policy. Tests use real store
 HTTP/SQLite and recording native public facts, not genuine native proofs.
-The shipped runner continues to select the Python controller. Proving,
-checkpointing, the remaining controller lifecycle, native setup/adapters,
-native preparation qualification and full replacement
-qualification still precede removal; this development slice changes no
-pilot activation gate.
+The shipped runner continues to select the Python controller for the active
+system. General proving, the remaining controller lifecycle, native setup/adapters,
+native preparation qualification and full replacement qualification still
+precede removal; this development slice changes no pilot activation gate.
 
 The 2026-11-13 runtime amendments repair two discovered gaps in both the
 active Python controller and the TypeScript port. A failed parent is deduped
@@ -209,9 +218,9 @@ this is not a payment-policy backport or arbitrary-history cutover claim.
 | 3 | Build the native installer, updater and Alchemy existing-host driver. Prepare import/reuse only if existing financial or issuance history requires it. | The same standalone package runs by hand and through Alchemy. Tests cover signature failures, resource deletion doing nothing to host data, host-key mismatch, competing writers, interrupted updates and reconciliation before readiness. |
 | 4 | Rehearse fresh installation and recovery on a disposable host using stage 3's package; exercise history preservation if cutover actually has prior state. | Existing payment addresses and their order attribution, issued handles, certificates, orders, refunds, uncertain attempts, identifiers and journal continuity survive. Host-loss recovery also works from the recovery set. No fresh-wallet shortcut forgets issued names. |
 | 5 | Deliver the pilot's seller CLI: guided setup, price changes, seller reservations and withdrawal, global and per-space pauses, status and recovery diagnostics. | Repeatable commands preview affected invoices and persist accepted changes. Named cases cover reservations, withdrawal/reopening, price changes and restore. A setup wizard calls these same commands rather than maintaining another configuration path. |
-| Public-pilot gate | Release the TypeScript store with the Python controller and runner only after stages 1–5. | Production case coverage, the buyer and operator acceptance gates, complete sale and refund, deployed-stack recovery and explicit authorization to open sales. The review pause at ten conversions is implemented. |
+| Public-pilot gate | Release the all-TypeScript implementation only after stages 1–5 and the controller, runner, installer, recovery, fixture and tooling ports. | Production case coverage, the buyer and operator acceptance gates, complete sale and refund, deployed-stack recovery and explicit authorization to open sales. Qualification runs with Python unavailable to project commands. The review pause at ten conversions is implemented. |
 | 6, after the pilot | Add open catalog, bulk import and space archiving; complete convenient onboarding of additional spaces. | Both catalog modes work per space. Searches create no orders; order creation is bounded separately from holds; issuance availability includes subs, chain and externally issued or in-flight names. |
-| 7 | Port the remaining controller, runner, reference-model behavior and tooling, then remove Python. | The independent model, named cases, generated traces, regtest and recovery checks run without Python. The replacement controller demonstrates the same broadcast and recovery guarantees. |
+| 7, before the pilot freeze | Port the remaining controller, runner, reference-model behavior, installer, recovery, fixtures and tooling, then remove Python as a project dependency. | The independent model, named cases, generated traces, regtest and recovery checks run without Python. Installation, sale, refund and replacement-host recovery pass with Python unavailable to project commands. The replacement controller demonstrates the same broadcast and recovery guarantees. |
 
 The Python track runs alongside these stages. Check node readiness when it
 is useful, without waiting for stage 4. Before an owner-only test purchase,
@@ -239,15 +248,15 @@ their implementation and integration tests. Until then, the acceptance
 tasks in this plan remain unverified work. Do not add skipped placeholders,
 temporary exemptions or another case-status system to keep CI green.
 
-`python3 tools/case_coverage.py --release pilot` is implemented and passes
-on the current source. It rejects unknown arguments and
-fails when any required pilot case lacks a production test of its shipped
-component. It runs in the pilot-readiness workflow after the relevant test
-suites. Future artifact publication must depend on this readiness result.
-A TypeScript model test, a Python store test or baseline-vector agreement cannot satisfy a TypeScript-store
-production requirement. Applicable Python controller/runner production
-tests do count while those components ship. Explicit supersession mappings
-identify replaced baseline cases; they do not excuse missing pilot rules.
+`python3 tools/case_coverage.py --release pilot` requires an eligible
+TypeScript production test for every applicable case and a passing Python-free
+execution receipt for those case/file pairs. The pilot-readiness workflow
+supplies the receipt and expected commit after running the suites.
+Publication depends on that result. Model tests, Python controller/runner
+comparisons and baseline vectors supply development evidence. Explicit
+supersession mappings identify replaced baseline cases. See the
+[migration inventory](../TYPESCRIPT-MIGRATION-INVENTORY.md#python-comparison-typescript-evidence)
+for the outstanding discovery, execution and revision gaps.
 Runtime boundaries need API/integration evidence in addition to pure
 production-reducer tests. The development gate may pass on model coverage
 while this release gate fails; paid sales stay closed in that state.

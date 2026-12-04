@@ -144,8 +144,11 @@ link. Existing files, malformed nominations or mismatched confirmations refuse.
 
 ## Commands and diagnostics
 
-Run commands with the existing installed runtime configuration. Omitting
-`--apply` previews a change; including it submits that exact preview.
+Run commands with the existing installed runtime configuration. For policy
+and owner-invoice changes, omitting `--apply` previews a change and including
+it submits that exact preview. Refund commands are separate attended actions:
+they do not use `--apply`, and broadcast requires the reviewed transaction and
+exact group confirmation.
 
 ```text
 node ts/src/seller.ts <config> space add <space> --apply
@@ -157,6 +160,9 @@ node ts/src/seller.ts <config> pause|resume --apply
 node ts/src/seller.ts <config> admission set <window-seconds> <maximum-requests> <maximum-orders> --apply
 node ts/src/seller.ts <config> owner invoice <request.json> --operation <id> --confirm <handle> --save-link <private-path> --apply
 node ts/src/seller.ts <config> owner retry <operation-record> --save-link <new-private-path> --apply
+node ts/src/seller.ts <config> refund <oid> --cause buyer|merchant [--kind cancellation|excess]
+node ts/src/seller.ts <config> refund-status <gid>
+node ts/src/seller.ts <config> broadcast-refund <gid> --txid <reviewed-txid> --confirm <gid>
 node ts/src/seller.ts <config> status
 node ts/src/seller.ts <config> diagnose
 ```
@@ -166,8 +172,9 @@ counters, holds, exposure, monotonic review count and uncertain refund sends.
 The existing status retains live chain facts, journal acknowledgment, refund
 deadlines, incidents and application recovery state. Diagnose identifies
 missing readiness and points to documented offline recovery. Neither command
-signs, retries refunds or clears recovery flags. A setup wizard is optional;
-these validated commands are the only policy configuration path it may use.
+signs, retries refunds or clears recovery flags. The refund inspection command
+reads the current bounded receipt without signing or sending. A setup wizard
+is optional; these validated commands are the only policy configuration path it may use.
 
 These are independent model and production component results. They do not
 establish funded sales, a deployed package, wallet actions or client acceptance.

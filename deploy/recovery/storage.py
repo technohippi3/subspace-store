@@ -87,8 +87,15 @@ def directory(parent, name):
 
 
 def read(parent, name, maximum=MAX_OBJECT):
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC |
-                 os.O_NONBLOCK, dir_fd=parent)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    try:
+        # An owned object is read without an access-time update, so the
+        # fsync below has no new metadata to write on a first read. Every
+        # object and directory is still synced before its bytes are returned.
+        fd = os.open(name, flags | getattr(os, "O_NOATIME", 0), dir_fd=parent)
+    except PermissionError:
+        # O_NOATIME requires ownership; the ownership check below refuses.
+        fd = os.open(name, flags, dir_fd=parent)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and

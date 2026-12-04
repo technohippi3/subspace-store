@@ -1,5 +1,6 @@
 import { command, ownerInput, type SellerCommand } from "./application/seller-service.ts";
 import { request } from "./application/records.ts";
+import { inspectAttendedRefund, parseAttendedRefundCommand, runAttendedRefundTransport } from "./attended-refund-runner.ts";
 
 export interface SellerClient {
   call(method:"GET"|"POST",path:string,value?:unknown):Promise<{[key:string]:unknown}>;
@@ -7,14 +8,14 @@ export interface SellerClient {
   reserveLink(path:string,intent:{[key:string]:unknown}):Promise<void>;
   saveLink(path:string,value:{order:string;order_link:string|null}):Promise<void>;
 }
-const usage="seller <config> status|diagnose|space add <space>|space pause/resume <space>|name list/price <handle> <sats>|name reserve/unreserve/withdraw/reopen <handle>|pause|resume|admission set <window-seconds> <maximum-requests> <maximum-orders>|owner retry <private-operation-record> --save-link <new-private-path> [--apply]|owner invoice <request.json> --operation <id> --confirm <handle> --save-link <private-path> [--apply]";
+const usage="seller <config> status|diagnose|refund <oid> [--kind cancellation|excess] --cause buyer|merchant|refund-status <gid>|broadcast-refund <gid> --txid <reviewed-txid> --confirm <gid>|space add <space>|space pause/resume <space>|name list/price <handle> <sats>|name reserve/unreserve/withdraw/reopen <handle>|pause|resume|admission set <window-seconds> <maximum-requests> <maximum-orders>|owner retry <private-operation-record> --save-link <new-private-path> [--apply]|owner invoice <request.json> --operation <id> --confirm <handle> --save-link <private-path> [--apply]";
 export async function sellerCommand(args:readonly string[],client:SellerClient):Promise<unknown>{
   const positional:string[]=[],flags=new Map<string,string|boolean>();
   for(let i=0;i<args.length;i++){
     const arg=args[i]!;if(!arg.startsWith("--")){positional.push(arg);continue;}
     if(flags.has(arg))throw Error(usage);
     if(arg==="--apply")flags.set(arg,true);
-    else if(["--operation","--confirm","--save-link"].includes(arg)&&args[i+1]&&!args[i+1]!.startsWith("--"))flags.set(arg,args[++i]!);
+    else if(["--operation","--confirm","--save-link","--cause","--kind","--txid"].includes(arg)&&args[i+1]&&!args[i+1]!.startsWith("--"))flags.set(arg,args[++i]!);
     else throw Error(usage);
   }
   const [group,action,name,amount,extra]=positional;
@@ -28,6 +29,15 @@ export async function sellerCommand(args:readonly string[],client:SellerClient):
       ...(!seller?.explicit_limits?["explicit_admission_limits"]:[]),
       ...((seller?.uncertain_refund_sends as unknown[]|undefined)?.length?["attended_refund_inspection"]:[])],
       recovery:"Stop and fence the old instance before the documented restore/recover/reconcile commands. Never clear recovery flags by hand."};
+  }
+  if(group==="refund"||group==="broadcast-refund"){
+    if(positional.length!==2||[...flags.keys()].some(k=>["--apply","--operation","--save-link"].includes(k)))throw Error(usage);
+    const parts=[group,action!];for(const [key,value] of flags)parts.push(key,String(value));
+    return runAttendedRefundTransport(parseAttendedRefundCommand(parts),{call:(method,path,value)=>client.call(method,path,value)});
+  }
+  if(group==="refund-status"){
+    if(positional.length!==2||flags.size)throw Error(usage);
+    return inspectAttendedRefund(action!,{call:(method,path,value)=>client.call(method,path,value)});
   }
   if(group==="owner"){
     if(!["invoice","retry"].includes(action!)||positional.length!==3)throw Error(usage);

@@ -1,15 +1,28 @@
 import { test } from 'node:test';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { cpSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { capturePlatformProgress } from './platform-progress.ts';
+import { retainO149Diagnostic } from './o149-diagnostic.ts';
 
 const execute=promisify(execFile), repository=process.env.SUBSPACE_PACKAGE_SOURCE_ROOT ?? fileURLToPath(new URL('../../../',import.meta.url));
 const temporary=mkdtempSync(join(tmpdir(),'subspace-package-production-'));
-process.once('exit',()=>rmSync(temporary,{recursive:true,force:true}));
+const configuredEvidence=process.env.SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY;
+process.once('exit', () => {
+  const source = join(temporary, 'evidence');
+  try {
+    if (configuredEvidence && existsSync(source)) {
+      mkdirSync(configuredEvidence, { recursive: true, mode: 0o700 });
+      for (const name of ['O149-live-replay.json', 'O149-partial-timings.json']) {
+        if (existsSync(join(source, name))) cpSync(join(source, name), join(configuredEvidence, name));
+      }
+    }
+    retainO149Diagnostic(source, [configuredEvidence, process.env.SUBSPACE_PACKAGE_DIAGNOSTICS_DIRECTORY]);
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
+});
 const deployment=join(temporary,'deploy'), environment:NodeJS.ProcessEnv={...process.env,SUBSPACE_PACKAGE_APPLICATION_SOURCE:repository,
   SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY:join(temporary,'evidence')};
 // A nested Node test runner must execute its own files, not inherit the
@@ -59,6 +72,44 @@ function qualifyBackend(){return backend??=(async()=>{
 })();}
 // Shared workers execute their real assertions once in this test process.
 // No stored receipt is accepted as a substitute for any execution below.
+
+test('O149 failure diagnostic is retained in configured output directories after the test process exits',async()=>{
+ if(process.env.SUBSPACE_O149_DIAGNOSTIC_CHILD==='1'){
+  mkdirSync(join(temporary,'evidence'),{recursive:true});
+  if(['threshold','success'].includes(process.env.SUBSPACE_O149_DIAGNOSTIC_MODE??''))writeFileSync(join(temporary,'evidence','O149-live-replay.json'),JSON.stringify({childNode:{version:'v24.14.0'},wallMilliseconds:process.env.SUBSPACE_O149_DIAGNOSTIC_MODE==='threshold'?61000:12345,withinRestoreRequirement:process.env.SUBSPACE_O149_DIAGNOSTIC_MODE!=='threshold'})+'\n',{mode:0o600});
+  else {
+   writeFileSync(join(temporary,'evidence','O149-partial-timings.json'),JSON.stringify({
+     timings:{sshPageMs:10},failedCommand:{operation:'journal-read',after:1024,elapsedMs:20}
+   })+'\n',{mode:0o600});
+   writeFileSync(join(temporary,'evidence','O149-live-replay-failure.json'),JSON.stringify({childNode:{version:'v24.14.0'},wallMilliseconds:123,
+    stderrTail:'Error: off-host recovery unavailable operation=journal-read code=unsafe-credential-file\n'})+'\n',{mode:0o600});
+  }
+  return;
+ }
+ for(const mode of ['failure','threshold','success']){
+  const root=mkdtempSync(join(tmpdir(),'o149-diagnostic-retention-')),evidence=join(root,'evidence'),diagnostics=join(root,'diagnostics');
+  const env:NodeJS.ProcessEnv={...process.env,SUBSPACE_O149_DIAGNOSTIC_CHILD:'1',SUBSPACE_O149_DIAGNOSTIC_MODE:mode,SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY:evidence,SUBSPACE_PACKAGE_DIAGNOSTICS_DIRECTORY:diagnostics};
+  delete env.NODE_TEST_CONTEXT;
+  const child=spawnSync(process.execPath,['--test','--test-name-pattern','O149 failure diagnostic',fileURLToPath(import.meta.url)],{env,encoding:'utf8',timeout:30000});
+  if(child.status!==0)throw Error(child.stderr||child.stdout);
+  for(const output of [evidence,diagnostics]){
+   const row=JSON.parse(readFileSync(join(output,'O149-diagnostic.json'),'utf8')) as Record<string,unknown>;
+   const outcome=mode==='threshold'?'threshold_exceeded':mode==='success'?'success':'failure',wall=mode==='threshold'?61000:mode==='success'?12345:123;
+   if(row.case!=='O149'||row.outcome!==outcome||row.childNodeVersion!=='v24.14.0'||row.wallMilliseconds!==wall)throw Error('invalid retained O149 diagnostic');
+   if(mode==='failure'&&(row.operation!=='journal-read'||row.code!=='unsafe-credential-file'))throw Error('invalid retained O149 failure detail');
+   if(mode!=='failure'&&(row.operation!==null||row.code!==null))throw Error('completed diagnostic carries an open-failure detail');
+   if(mode==='success'&&output===evidence&&!existsSync(join(output,'O149-live-replay.json')))throw Error('measured O149 receipt was not retained');
+   if(mode==='failure'&&output===evidence) {
+     const partial=JSON.parse(readFileSync(join(output,'O149-partial-timings.json'),'utf8'));
+     if(partial.timings.sshPageMs!==10||partial.failedCommand.after!==1024||'stderrTail' in partial)
+       throw Error('invalid retained partial replay timings');
+   }
+   if(JSON.stringify(row).includes(root))throw Error('retained diagnostic exposes a local path');
+  }
+  rmSync(root,{recursive:true,force:true});
+ }
+});
+
 test('O140: signed native release rejects corruption and an untrusted signer',async()=>{await qualifyRelease();});
 test('O141: native install and idempotence use the same artifact as Alchemy',async()=>{await qualifyPlatform();});
 test('O142: native update blocks live holds and preserves recorded address and review history',async()=>{
@@ -82,7 +133,7 @@ test('O183: native subs paths preserve literal space names while snapshot traver
   await qualifyBackend();await qualifySsh();
 });
 test('O149: actual current application restores ten thousand validated orders over encrypted SSH within one minute',async()=>{
-  await prepare();await run('python3',[join(deployment,'replay/replay.py'),'--source-root',repository],deployment,600000);
+  await prepare();await run('python3',[join(deployment,'replay/replay.py'),'--source-root',repository],deployment,600000,{SUBSPACE_PACKAGE_NODE:process.execPath});
 });
 test('O150: signed rollback and explicit reviewed admission state survive native maintenance',async()=>{
   await qualifyRelease();await prepare();await run('docker',['run','--rm','--network','none','--mount',

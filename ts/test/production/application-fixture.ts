@@ -14,8 +14,9 @@ export const refundPolicy: RefundPolicy = { minimumRate: 1000, maximumRate: 100_
 export const script = "5120" + "1".padStart(64, "0");
 export class Journal extends FileJournal {
   down = false;
+  appendFailure: ((value: Entry) => boolean) | undefined;
   override append(value: Entry): undefined {
-    if (this.down) throw Error("simulated journal outage");
+    if (this.down || this.appendFailure?.(value)) throw Error("simulated journal outage");
     return super.append(value);
   }
   override read() {

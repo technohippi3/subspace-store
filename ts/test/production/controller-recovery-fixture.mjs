@@ -21,7 +21,7 @@ export async function restoreBoundary(t,w,callback){
   const x=w.chain;let value;
   if(req.method==='GET'){value={root:x.root,txid:x.known?x.txid:null};res.end(JSON.stringify(value));return;}
   const q=JSON.parse(Buffer.concat(chunks).toString());calls.push(q.method);
-  const tx={txid:x.txid,vin:[{txid:x.delegate.split(':')[0],vout:Number(x.delegate.split(':')[1])}],vout:[{scriptPubKey:{hex:'6a20'+x.root}}],...(x.minedHeight===null?{}:{blockhash:'b'.repeat(64)})};
+  const tx={txid:x.txid,vin:[{txid:x.delegate.split(':')[0],vout:Number(x.delegate.split(':')[1])}],vout:[{scriptPubKey:{hex:'6a5220'+x.root}}],...(x.minedHeight===null?{}:{blockhash:'b'.repeat(64)})};
   switch(q.method){
    case 'getblockchaininfo':value={blocks:w.f.node.tip,bestblockhash:x.tipHash,chain:'regtest'};break;
    case 'getserverinfo':value={network:'regtest',tip:{hash:x.tipHash},ready:true};break;

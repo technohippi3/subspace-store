@@ -1,0 +1,2773 @@
+{
+ "version": 1,
+ "run_id": "typescript-milestone-011",
+ "created_at": "2026-11-27T14:37:27.118871Z",
+ "label": "regtest",
+ "base_revision": "a0bd72e3a740f5a3fcfed4990c936e176ef1ece4",
+ "branch": "port/store-envelope-projection",
+ "node_version": "v24.14.0",
+ "npm_version": "11.21.2",
+ "run_status": "passed",
+ "run_started_at": "2026-11-27T14:04:33.595Z",
+ "run_finished_at": "2026-11-27T14:05:55.100Z",
+ "sanitization": "This evidence directory copies public certificates, anchors and verifier output only. It omits credentials, cookies, bearer tokens, private order links, wallets, chain state and local runtime configuration. Absolute local paths in the machine report are replaced with placeholders. Source inputs are identified by SHA-256; this manifest is not a source archive and not a substitute for committing the implementation.",
+ "source_inputs": {
+  "scope": "TypeScript runtime and regtest harness sources, package/version inputs, pinned service binaries, verifier binary, and preset chain inputs used by the run. TypeScript tests are excluded because the only post-run edit was a production-test fixture and did not participate in the run.",
+  "files": [
+   {
+    "path": "regtest/in-netns.sh",
+    "sha256": "ee366566c97fafb6a7717c8c2b5af44b1f6c0002b406a56278fece1ea4b206ab",
+    "bytes": 441,
+    "mode": "0o775"
+   },
+   {
+    "path": "regtest/pins.env",
+    "sha256": "bbbb66e91f541c2bea6a69be7cb569a2708f63c74f2f18428292dc13650f26dd",
+    "bytes": 1615,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/verifier/Cargo.lock",
+    "sha256": "a102670f3a1c2a4131dea110eef3537634b09030fcb9250fe5fe313240d9bebb",
+    "bytes": 44416,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/verifier/Cargo.toml",
+    "sha256": "8b5b0404247f4585e21f1d1edf4b874265fdc2e0dad1f815a16bb420825535f1",
+    "bytes": 613,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/verifier/src/bin/records.rs",
+    "sha256": "9ea2943c915fb439659bd8e01b9c2f243173b4d7cdf72b40a09a07da77455fab",
+    "bytes": 5952,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/verifier/src/lib.rs",
+    "sha256": "17890ed761bcb63780e05653598b6babf3836b1e6ef73af1880b49dcf931cf73",
+    "bytes": 3284,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/verifier/src/main.rs",
+    "sha256": "655c257c81fda0cf4756dfed365abde806cfb77a6a395128d136e2fe0eced414",
+    "bytes": 4336,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/package-lock.json",
+    "sha256": "3e29ef2d7293e9cf3bf94a2ff6a244c0dd43b4d43647df069fc8d5e2c1e3a1bf",
+    "bytes": 13580,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/package.json",
+    "sha256": "2b0a6f331e80dbff8245678948450c4797e381a7e60cd2a18092def557b9cd7f",
+    "bytes": 697,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/certificates.ts",
+    "sha256": "a7dea4d9dec77177d2f7ef85faf40a3023a769a8bcf40389a129056ff57c4b42",
+    "bytes": 2544,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/commitments.ts",
+    "sha256": "4f202525da1cb5acd90b60531d898db51928be25deba8e36eb697e73d1517e22",
+    "bytes": 3306,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/core.test.ts",
+    "sha256": "744f9f3b52003fa2cf0c5ce6fcbf313dabedbfea136d69074f9d6eafb83dde20",
+    "bytes": 32935,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/entry-lifecycle.ts",
+    "sha256": "8d77f6124e99851cb63fd59f0d18605fe01cd2df7ceee47464cdc46613d8b55a",
+    "bytes": 2041,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/fulfillment.ts",
+    "sha256": "79f02d192562ce3370a85d4e65c0544d1d7849b6b3f72e1f5929051605e52afc",
+    "bytes": 2943,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/live-adapter.ts",
+    "sha256": "6e09b477b21f944d63bcf1da59c869845c1a6acf1ccdeef83a0c0c4c74d61399",
+    "bytes": 16198,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/milestone.ts",
+    "sha256": "072d3ec251cb8f911d6521ff2c3d770ce6f3dd065308b46392da85ca8e46e64a",
+    "bytes": 34860,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/outage.test.ts",
+    "sha256": "ff127f23e31cdce58b06354fd5394ba0eebb59fed128b106f51bc5f2fbe0d973",
+    "bytes": 24362,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/qualification.ts",
+    "sha256": "732a886b6b9391475008c874c1aa0bb50ca364bdd1797e72c437d02e046c8627",
+    "bytes": 7441,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/recovery.ts",
+    "sha256": "2829399ea59a5b7f8a1b52bc792dd90661d58f9736c60aeed287100da548f6d4",
+    "bytes": 4107,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/runtime.ts",
+    "sha256": "b2b8aab0326d19e012af5af7243654ca60db136dd9ae04e3c9502fa5273b7e8b",
+    "bytes": 8648,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/subs-control.ts",
+    "sha256": "28831741fd080f7ee24af14cc486174681e5ea1e1a887d05c854a62b0e716b72",
+    "bytes": 2001,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/regtest/supersessions.ts",
+    "sha256": "f07419d81408f48da68a74c480bf33de59c3882662ba8f842f718933c8e41d64",
+    "bytes": 6346,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/admission.ts",
+    "sha256": "65d274cb2ee64641fc458f29a0502c2ce44cac78c479bef459f2d18d86d9c7a8",
+    "bytes": 8061,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/assessments.ts",
+    "sha256": "09b370f90a1a01df03398faf05bd9a879fe129f31aa2c383e3b2ba68604b55e0",
+    "bytes": 4295,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/authenticated-http.ts",
+    "sha256": "205663367370e64521a8aad08d442ee1b9a5c3afa50837bf32660dd05b5996e1",
+    "bytes": 3772,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/bound-entries.ts",
+    "sha256": "77769efa1acf62232eca4b163d0e871d0e95fea8460bb4a5c2101ff0b100cef9",
+    "bytes": 7260,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/bound-records.ts",
+    "sha256": "e2e710e249db912ea5fd98554049b25406759a0371d120c4d04fb611009b35ab",
+    "bytes": 4833,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/catalog-http.ts",
+    "sha256": "f6a5885bb410726878c8eae19fa6858e1090b6e1c40d3a4870387d9cffbf767a",
+    "bytes": 1282,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/certificate-cache.ts",
+    "sha256": "cc420b4301f03a4a570d1f375359e58b56a32dc10909943456044bab0daf0a52",
+    "bytes": 2279,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/certificate-export-http.ts",
+    "sha256": "aa1b7268d5b9460511fc0b421a3cfcc8ff685262625984560b1c784960bdbaf4",
+    "bytes": 4240,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/certificate-export.ts",
+    "sha256": "a57e68541b53db8e7c2d051f5e03eb690035775b73d90a98ac9990041045217f",
+    "bytes": 16508,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/certificate-http.ts",
+    "sha256": "d5ff3084d0a67647524d023123c7fcb478a06eb687c83a12542d0e3cfd028bd3",
+    "bytes": 1220,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/certificate-records.ts",
+    "sha256": "12e89ab14770fc2333ec13d78733fa7332aa5a80a1410c567c070ccd54f1cc43",
+    "bytes": 5376,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/certificates.ts",
+    "sha256": "2ef4c01e9f974164ddff358eba7e434e3fc97d8411fc413fda7529cfb9f0183d",
+    "bytes": 7722,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/checkout.ts",
+    "sha256": "26452a8b80b1d107033430770b8bf698e022b3117829bfb8e06331e9f8e39ce0",
+    "bytes": 22145,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/commitment-records.ts",
+    "sha256": "1650655adfafb57a05c1014e68a636d76ccae77a2aad4e44b0fef5c9cec2f00e",
+    "bytes": 3532,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/commitments.ts",
+    "sha256": "34e30c96331ffec8013ee35e68582ee64fe6a59c631f7fddf30ea7aa1db46356",
+    "bytes": 3626,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/deliveries.ts",
+    "sha256": "138d74a4f53a2fcf2c05c1c3ed7e9e180c5ec4e2f3fdbbfddbbc0b6aeb82ba40",
+    "bytes": 5653,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/delivery-http.ts",
+    "sha256": "05edcbcd2d2deb6a59c767af4731469c4b57699d495f8eadea73c18c060c38f8",
+    "bytes": 1283,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/delivery-records.ts",
+    "sha256": "0e6e32d696387b653c94ee95108092431817db66bdfb83898d94a240c57e8b03",
+    "bytes": 6360,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/entry.ts",
+    "sha256": "26807d55be954a6cfe9b92effe804e177dd2ad2e353a4df4b590b81a4ba29ffb",
+    "bytes": 2256,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/export-records.ts",
+    "sha256": "568fba0f22fa5de3c6d3debdd6d5f525cc1a8568ff9038a62077249159c6f01c",
+    "bytes": 2174,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/http.ts",
+    "sha256": "f220e8496bc9e69204fc7a6111dfb900951e8b786b565057dc701423983c55ca",
+    "bytes": 7743,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/maintenance.ts",
+    "sha256": "a994d701c8f8605566dc6669eda88c5a293b885a1d1bd902b4bbc3c2b7f75219",
+    "bytes": 4347,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/monitor.ts",
+    "sha256": "94292eb02b0b2e5dc873050e7ad4683984596ba448d77f775ea41f24b70905f5",
+    "bytes": 10739,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/operator-http.ts",
+    "sha256": "7cc4e155705c4d4f80c6ec11346a06d3bddd8201ba7dcbd94a60ff7a8bf90e04",
+    "bytes": 9527,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/pending-http.ts",
+    "sha256": "8cd0b89fbf629272935bfff87fbfdb91701dd2cfe8caa63b02338387e475378c",
+    "bytes": 1127,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/persistence.ts",
+    "sha256": "9ded347bbecee2057e362f885c5939bb9a7e50c188b61abfb6e7ac2c3a42f995",
+    "bytes": 856,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/reconciliation-records.ts",
+    "sha256": "0c5c6470e62720f72660957cfb5ea703c5a545903ff5b5ce51b0bc728bec2299",
+    "bytes": 6353,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/reconciliation.ts",
+    "sha256": "398e793758a2db050ce38e2657288474e5b12bee198f74c9cb047d55efaf6c22",
+    "bytes": 3845,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/records.ts",
+    "sha256": "daf7a8ff68aa8a6be47332fe19bcac040aaaf3abbe818bef0762993f5bf8b5cc",
+    "bytes": 28071,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/recovery.ts",
+    "sha256": "c378f503d1dfaef12a7f88ccda40e01591d647276a3d2e8ec97d9210d0fc501c",
+    "bytes": 6292,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/refund-http.ts",
+    "sha256": "eceb07730de094c4cff3139be1e90fbe30f0b9f220a1fbacdcc61f0d856daeb9",
+    "bytes": 1596,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/refund-receipt.ts",
+    "sha256": "c9631a41dc072be68e099d73013f865b4eb5c712d6dabe2423026f9df525aafb",
+    "bytes": 906,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/registry.ts",
+    "sha256": "63383091655d4eea3bad68e6d781a2a4918975cf7ce1274df33fc4c7a04b0343",
+    "bytes": 6061,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/sales.ts",
+    "sha256": "c10dcf759fd8df5df9c38b866477a4d67b1a10406ac03094ec1261b0467fca7b",
+    "bytes": 7385,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/seller-http.ts",
+    "sha256": "2e48503c0be6b6c82bc496e7239de0a37636eb9d25f27156f16121935fa33de0",
+    "bytes": 1303,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/seller-records.ts",
+    "sha256": "48dd4bfd67ce010fc1c313c46ed86672d84a2f19fb49fe4fe3a6ef7a4d64d564",
+    "bytes": 7744,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/seller-service.ts",
+    "sha256": "65d76b9c6837dd74356f9d012ff96e5d54117b19215804b33de7e557336ee958",
+    "bytes": 14048,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/startup-pause.ts",
+    "sha256": "682b109380dc36dad4c521d27ff0ccc32736fa80d8a7675c2eea8f08a12a89dd",
+    "bytes": 578,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/store.ts",
+    "sha256": "77b3818a6a03ac658b2ebf556dd1f708fe7772615c12cb98cc7513ccc6f951ed",
+    "bytes": 46784,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/supersession-http.ts",
+    "sha256": "006313521de7bd5cbb4353e06d71e9656d00f2ee903f5b0d0636c5b95a0d72c1",
+    "bytes": 1120,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/supersession-records.ts",
+    "sha256": "76348f1cf6f2fd88b347d5686e9e5ff541c028279764988d9dd4eec352253077",
+    "bytes": 5510,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/application/supersessions.ts",
+    "sha256": "e98512760d3971e2ce884f933d284c64e5202064884829663da7400ae36627af",
+    "bytes": 4951,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/attended-refund-runner.ts",
+    "sha256": "630ae680b413bd40e9737c81c3482db58ef77ed08e46c8328899e55b5dc76504",
+    "bytes": 7678,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/core.ts",
+    "sha256": "22314e238ceab843a2b145eb8f0e299bc40a90fc248e7836bf0f99143f6d48d9",
+    "bytes": 11689,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/excess-fee.ts",
+    "sha256": "d4a935465e22a97568e004e95e27f3b7565cb7f7b79886bc7277c3faf23dfc8e",
+    "bytes": 3506,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/exclusivity.ts",
+    "sha256": "e92827192a6f71286999b9a3338001458c8be22e4946413afc39d46ba589ca89",
+    "bytes": 1734,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/identity.ts",
+    "sha256": "0e124f50e78ecf93348d1b290a3fe0e23df4939c384328f91977830a0034f267",
+    "bytes": 3322,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/observe-identity.ts",
+    "sha256": "f48085797521912428bbb0187b5409939f894e753ab4080bf4fcad8457f288e3",
+    "bytes": 1966,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/rebuild-funding.ts",
+    "sha256": "3d25a61e14ce2346c1fcdb7d08ae81e387f4ba13381db707f527debf6e556715",
+    "bytes": 6212,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/refund-estimate.ts",
+    "sha256": "0cfe2a66516d8c804a2169670cf58138801ef3bd3ad429472e6220e2378080ac",
+    "bytes": 6564,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/refund-sender.ts",
+    "sha256": "c43c024487aea742813e8f74b48672ad1a5a8b1c00ce878675214f42e939db60",
+    "bytes": 10550,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/refunds.ts",
+    "sha256": "9fb2512bba7c820ebcab8c11ab7745fe63979bde2cbeed1c8f07e381574e0646",
+    "bytes": 14889,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/rpc.ts",
+    "sha256": "b9ad3f81e2e8f138593750e5f921738eb8899448f3d438338676942037a1ee0d",
+    "bytes": 4720,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/supersession.ts",
+    "sha256": "0bd4fe035fb9461a8c71c47b478830b55b0ddea03cab30889fda45af8dcf6575",
+    "bytes": 2994,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/bitcoin/validation.ts",
+    "sha256": "542694e560832fac7719621a8d690f9de1609ad82e635d586a84fb12fd623ae0",
+    "bytes": 1655,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller-runner.ts",
+    "sha256": "b155ed71a19c6322545a1005d432b5e7fbc0b945c2e22d044c65f3f5d7ba3e8b",
+    "bytes": 13499,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller.ts",
+    "sha256": "51d547a02dd73608f8d796811ba071d72c4f25a66f43eefd19cc723b38b664d6",
+    "bytes": 14498,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/checkpoint.ts",
+    "sha256": "6743126821883aefc1c4ac7e8b9136ffb858b7a2f69366b4db011a6387f92f78",
+    "bytes": 10348,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/database.ts",
+    "sha256": "55d15a9c6434404cefa538493de786e3a1296db0106d5078563ad7daf3b59f88",
+    "bytes": 12629,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/errors.ts",
+    "sha256": "3021563249b66fb671fc2f663f715f24ea3a55326d6781bcf64faceb84f736eb",
+    "bytes": 682,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/http.ts",
+    "sha256": "0bc6fabd98c356a76f7c3dcaddcf7c6b35aed7722be497b3747d309c3059496b",
+    "bytes": 994,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/issuance.ts",
+    "sha256": "431178678f2265b7f34240ec3cfaf93d04ce587ed2d20fee192d6a436eacfbff",
+    "bytes": 51951,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/journal-protocol.ts",
+    "sha256": "ab9d635fad004c139c23ade0222201b5c54e4daec4b1b8121d20390805da7d94",
+    "bytes": 2197,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/journal.ts",
+    "sha256": "5a27c616066438b0765e31b472602559ab290d36d80163978fcf5c9b1d6871da",
+    "bytes": 14830,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/json.ts",
+    "sha256": "9bac8f99b2085d6cb0729e56b2bac0037215ce3fdce9011d0863be3feda67c09",
+    "bytes": 853,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/kernel-adapters.ts",
+    "sha256": "63e24f29fd56b102ecf01cb8dd769e4d33ec076fc270caba86240fb9f3f913b5",
+    "bytes": 8662,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/ports.ts",
+    "sha256": "9da8971418bebcc60aa0b3b527ce05d1d1604c692277169ef21bc2cdfd02250b",
+    "bytes": 9436,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation-abort.ts",
+    "sha256": "5a2abf845ff07814584381770977e14a66482b6cb317752a34af425aaf445246",
+    "bytes": 4865,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation-adapters.ts",
+    "sha256": "bedf7a6502531aa46d28d6d60a81d60edbfa690e95c6fa3446d367f55312de1a",
+    "bytes": 7249,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation-facts.ts",
+    "sha256": "2e901e8f0544dffdbdaa98168d968102d8dbe88af4ce14ff37613c953b722132",
+    "bytes": 7543,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation-history.ts",
+    "sha256": "f6e8cdcdd1c1bf8c9aad66d3b3064c1e6c117a022047f3099a06c496e89ed9ef",
+    "bytes": 7990,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation-ports.ts",
+    "sha256": "c29e2032030495cae93d1dcc3f1f8c00e15d0900ae62e178d2b01fcfa8d1316b",
+    "bytes": 1281,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation-readback.ts",
+    "sha256": "9f3e66b4a2389de876a462776db6283507232726bfbdef349cf2cc39a4002d2d",
+    "bytes": 6562,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/preparation.ts",
+    "sha256": "f5391a92d4a700bd3e1ff7df7929cb5f359bc0a2e41fa9a4cd10e37a7c5de29f",
+    "bytes": 23569,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/prover.ts",
+    "sha256": "443e6f7a8ac1ceeca91c29e3b957bd79de1e45ce476b2a9b86d513e9bce49e47",
+    "bytes": 24733,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/rebuild-policy.ts",
+    "sha256": "f28c77f67b16f10ec7ab5e04fb25c419281f71188d6da3fd9dcf314830763837",
+    "bytes": 3579,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/rebuild-records.ts",
+    "sha256": "63a91c115d10feeff43bd1408b473c3354f329eb7ab9e1fc539b5b2188eaf790",
+    "bytes": 2122,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/records.ts",
+    "sha256": "55196db804260567861d7e7b736de9b709bac208b315413fdbac1926ccfa8e77",
+    "bytes": 5410,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/registry-client.ts",
+    "sha256": "5704f580fd978fef307adb84c88d75cb428594b0a73a187d5902b4d98b222459",
+    "bytes": 21551,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/release.ts",
+    "sha256": "e1e30cc017246644723b6899af1c97255e0a7cc9cb21dd866ea832ff5d1d688a",
+    "bytes": 13280,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/restart.ts",
+    "sha256": "337aa1ea28957ec74826ad32fba743e4adbb8d9776ef3d89b2daa2fbe6dbbf7a",
+    "bytes": 3918,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/controller/restore.ts",
+    "sha256": "32ed9432c0567e28750bf71d9ee3f01436aa0d979a91a6b8d36e2893fbe39410",
+    "bytes": 3780,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/funds.ts",
+    "sha256": "c703d5d3d9f6d2cdf34de813f7c546f4550e9fa81c8465da1f41d7f046ea01ae",
+    "bytes": 21748,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/incident.ts",
+    "sha256": "8df727627d7f043968d4dae0af18d6d9b9af3b75cb60061dacb8b10d63aeb051",
+    "bytes": 2832,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/main.ts",
+    "sha256": "6bc4e9c51fe5e9bcb7e11c46e7c7062833a82196f03958d9a31d3f682f0f8191",
+    "bytes": 1445,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/order.ts",
+    "sha256": "fdddb78c4046122c0eec587ced3c92534974e109d9d2c45f439759ae2af85f70",
+    "bytes": 17471,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/recipient.ts",
+    "sha256": "0c6b0084e69f11d2c087beb2d88640c66ff17a75fe7bfefda91252b821193919",
+    "bytes": 5854,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/attempts.ts",
+    "sha256": "d28319774819485136f16b9479f49adf2eee116b2281b3ab1e32d1df85398f44",
+    "bytes": 6334,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/book.ts",
+    "sha256": "9023af566c4978d910bd776cb3a9038dc2002f4eeb17a82a751c6f8ff8556d2a",
+    "bytes": 6012,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/families.ts",
+    "sha256": "93e8179d988cad4285257fbda538e3e5ca367735a86f0a78e0c353fe80a62d0c",
+    "bytes": 5531,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/observations.ts",
+    "sha256": "995ba9cb1b389db1ec5f182b63f5bc4e65c0f85bdbaeca3eebb512c0f20d7394",
+    "bytes": 6268,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/policy.ts",
+    "sha256": "06ae15356688f8eef52dc6a32153a3f2632080b75486346231aad2e7e90319bf",
+    "bytes": 2525,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/records.ts",
+    "sha256": "1e7cc14102da6bec499cf2da8a45e1a49abd42cc360236066da89bb5261130cd",
+    "bytes": 5637,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/refunds/types.ts",
+    "sha256": "ebeef8313e0b5cdabd431902543f9f4c0ac66dd849262eb0b2a61aca5774478a",
+    "bytes": 4404,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/config.ts",
+    "sha256": "6165eec4d4da176b188b729655dffcf36a5ec4b5713222e6569fd70408d15339",
+    "bytes": 6145,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/credentials.ts",
+    "sha256": "6bcd2bfe03993c779f9b9c2c3f24e43a8f912bfeedc79a1cc84db9286b463174",
+    "bytes": 1488,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/export-anchors.ts",
+    "sha256": "d2ac1eef209cca3d0da10fa4c0615305b1e1d712efdf4cae734ecf8d3d821341",
+    "bytes": 2811,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/installation-fence.ts",
+    "sha256": "1b4253ac351b13d120b049e941a2b7a8c5f30c7a999f0b5f9055ba88a6a9efa1",
+    "bytes": 3126,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/reconciliation.ts",
+    "sha256": "74986c50fc8326021da636b1d571bb0ce933397cef0a220473c00f52bc511b9a",
+    "bytes": 8025,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/recovery.ts",
+    "sha256": "9542ec5a83187a05d9709999a83ee1f402f9d7c152aea6a78b41f3f9d2699f12",
+    "bytes": 3019,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/remote-controller-proof.ts",
+    "sha256": "fc0f2083cedf5d73fdf97fd3652350e12ce8098a6508de1df7c6e244db5fe6b7",
+    "bytes": 2100,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/server.ts",
+    "sha256": "1176023288d52fcedbee179b3388b25c029c2d1955072d32e2a281a53c079017",
+    "bytes": 4066,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/runtime/systemd-credential.ts",
+    "sha256": "5a1123c05014c11f35d3432019b73792496e0f4240208c1a47919e378dc09351",
+    "bytes": 1441,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/seller-cli.ts",
+    "sha256": "07f23f027885fe7b43b2cd2c5b3fa044e242d365eb74ab036363766bff33c1a0",
+    "bytes": 6418,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/seller.ts",
+    "sha256": "45d8ca84367850c5f5d90593d589686a4e35018ee4f4f2d6190c7faa083eeb88",
+    "bytes": 2520,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/codec.ts",
+    "sha256": "9886388ad56cebc8f0c9cd1e807c5d2cbb9be1c082897550748b7a0b8f61ea45",
+    "bytes": 3146,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/envelope-file-journal.ts",
+    "sha256": "d21c027862dad63ec694872baf0f9ce973e7b0a25c482537b0f2dc8d64854a1f",
+    "bytes": 5337,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/envelope-outbox.ts",
+    "sha256": "bee6d0e99938f8640d8a9038c30d4fe2764a9cfc50ec6cb26b0fccbee1f52a40",
+    "bytes": 15624,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/envelope-ssh-journal.ts",
+    "sha256": "7bc9a47d3539bad2847ae377f57b15ab5f60ecd1101e78cbd7b4f7a01d1db8f6",
+    "bytes": 5714,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/journal-canonical.ts",
+    "sha256": "7c7ba2015c9c79f40a29e4ef93375ab1c1144d5df266b09cfbf5d277346c4ad3",
+    "bytes": 2925,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/journal-envelope.ts",
+    "sha256": "be7cd11e8a2b4deb919cf938240cf6ce5ce657ba8dc0b083b1acc5fb83243a71",
+    "bytes": 7831,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/journal.ts",
+    "sha256": "5293a7b6b0164d67097dbf68698e943469df8bbfa8cdfdd07ecbf5e08e787056",
+    "bytes": 4344,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/ownership.ts",
+    "sha256": "357873584f3e283a5aa5c51225f437088916f9146ab47108097f6e72349e2799",
+    "bytes": 1349,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/ssh-journal.ts",
+    "sha256": "d7b3bc14f22da45e49901028a8662499e5849faa0ea7328b79571ec7288bcf89",
+    "bytes": 5535,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/storage/store.ts",
+    "sha256": "e50d4fa64880a04cf4f6665d59fe295dc26dda2e7dde8d3f890137d92084c588",
+    "bytes": 20529,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/src/view.ts",
+    "sha256": "204ccb816bdfd4b023603dd9a15ac452ef5edbfc05f8bb92ce36c1ec6257a769",
+    "bytes": 1972,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/tools/build-native-export.ts",
+    "sha256": "86908d7ee95ce9eef9e438c9a91ab7de53583973d25f2ed6ff737a753746397d",
+    "bytes": 6206,
+    "mode": "0o664"
+   },
+   {
+    "path": "ts/tsconfig.json",
+    "sha256": "79b93da168addf56f9e2b41f6d473d34879dba80c4d5a81451029886bbd44f7e",
+    "bytes": 576,
+    "mode": "0o664"
+   }
+  ],
+  "pinned_binaries": [
+   {
+    "path": "regtest/.cache/bin/bitcoind",
+    "sha256": "61d4cdbbc831d5349734c12e749fa435dc818792ff58663a7c1ffbd4695f05bd",
+    "bytes": 17908424,
+    "mode": "0o755"
+   },
+   {
+    "path": "regtest/.cache/bin/spaced",
+    "sha256": "c00525a094acd69d11a98e6df650fe1e5bb9df55fa510fb1eb8b06109f607144",
+    "bytes": 24698296,
+    "mode": "0o775"
+   },
+   {
+    "path": "regtest/.cache/bin/subs-combined",
+    "sha256": "656b22c0d5ef08bd058bf174221950553c7a703a91c9cf967db38df56bf9cb41",
+    "bytes": 23933440,
+    "mode": "0o775"
+   },
+   {
+    "path": "regtest/.cache/bin/subs-prover",
+    "sha256": "c079dc6b756c32aef29baa72e4f33f6d9c3d5a70ccdbf0447d5be44095c6436a",
+    "bytes": 103386968,
+    "mode": "0o775"
+   },
+   {
+    "path": "regtest/.cache/bin/certrelay",
+    "sha256": "82a134cccdd1f8e935424bd88f5f2770545f2f104258cba6a6e24b7f8d57fd71",
+    "bytes": 38861680,
+    "mode": "0o775"
+   },
+   {
+    "path": "regtest/verifier/target/release/subspace-regtest-verifier",
+    "sha256": "cbb3c47a572cbffbcdb5a4516348686765a3544ce0bf2ecce4efad1dd96884be",
+    "bytes": 4422216,
+    "mode": "0o775"
+   }
+  ],
+  "preset_files": [
+   {
+    "path": "regtest/.cache/preset/__MACOSX/bitcoin_core_regtest_data/._.DS_Store",
+    "sha256": "2f380f4a3d05a8d90c2106f50da75064e9ce57a598599dc5404f8f69a0223aa9",
+    "bytes": 120,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/__MACOSX/bitcoin_core_regtest_data/bitcoind/._.DS_Store",
+    "sha256": "2f380f4a3d05a8d90c2106f50da75064e9ce57a598599dc5404f8f69a0223aa9",
+    "bytes": 120,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/__MACOSX/bitcoin_core_regtest_data/bitcoind/regtest/._.DS_Store",
+    "sha256": "2f380f4a3d05a8d90c2106f50da75064e9ce57a598599dc5404f8f69a0223aa9",
+    "bytes": 120,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/.DS_Store",
+    "sha256": "528caa378165a99b1f10b97fcec4fff2531bee051ea977add85a6c91cc3f2fe2",
+    "bytes": 8196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/.DS_Store",
+    "sha256": "661c527717a0d5e210c7714a20cbf60f49da63fa7d279210da1204f2c35e1c21",
+    "bytes": 6148,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/.DS_Store",
+    "sha256": "9a027237337ea031a7e9205abb2d18138e4fb922794d1adf4b26c5b1c5b0c5a9",
+    "bytes": 8196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/.lock",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/anchors.dat",
+    "sha256": "78fc33f46f947a187f581a3d7d01021f835b60331e007af1c48b72a9543c36c8",
+    "bytes": 37,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/banlist.json",
+    "sha256": "c7ad74c62509f992a4cb768298353dfe0b4cb5d791cc55619120d23863bb6aa0",
+    "bytes": 31,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/blk00000.dat",
+    "sha256": "0ac0acdefe8cc6e6cf0ce2ca9f75baf9d137c76c275d862247d8023736b69e70",
+    "bytes": 16777216,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/000159.ldb",
+    "sha256": "97d1d6eb03bf221f5413fd3ded6847d3ce5571d520e1088ef65ddd4995cf1674",
+    "bytes": 484977,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/000161.ldb",
+    "sha256": "2124ca8c09af36f5bd8020711ffe36dc84bf33c03e36f06e70a0bebc3d7e3127",
+    "bytes": 193,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/000164.ldb",
+    "sha256": "be6844c026d50c11669888d7d46db257f94fb7e193aaf8fcf983df9517dc80ee",
+    "bytes": 373,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/000165.log",
+    "sha256": "cd199268e03c6209de4b1b7047a44f17cdc1ddda1d031ad9f995dd76ca3821e7",
+    "bytes": 216,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/CURRENT",
+    "sha256": "3adf61ef8472baf8b01b3f5d2af69bbcc27d7f0777446366929b3a75e1a33e9d",
+    "bytes": 16,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/LOCK",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/index/MANIFEST-000163",
+    "sha256": "f14a3ae696bf187b78946c28fd3513c5a70afca68477e1a8ab4e84eb36d54580",
+    "bytes": 208,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/blocks/rev00000.dat",
+    "sha256": "42b4d5712c779d40bb123744a7569c49acdb4b51e7c9659f1aacd570fc5868d2",
+    "bytes": 2097152,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/000005.ldb",
+    "sha256": "05bb0f80eb9373e5750cd03c92d90ea30483354897b5e247344f9bd3d3b7c0db",
+    "bytes": 198,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/000268.ldb",
+    "sha256": "8d2d2dd031f7e18a1ad5b2bf390d581b2643728895195ea939efd81a147f790d",
+    "bytes": 896956,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/000270.ldb",
+    "sha256": "a85a6c085954804c8542b75236d4afe1f6b9b9f9c7ab6a4ab4d82ab104b17cae",
+    "bytes": 807,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/000273.log",
+    "sha256": "8e989d57e58515f63e75398d40ec32eeb8959ae4bbc48d0b0894bb4a269a8c20",
+    "bytes": 1076,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/CURRENT",
+    "sha256": "a01c24909b15a95d37f44e5fadeac9b698939abb21e37c009f8e78e3940197e4",
+    "bytes": 16,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/LOCK",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/chainstate/MANIFEST-000272",
+    "sha256": "7187bf62963059a8cf5238b276e27c8681bf02077564f4a767ec94e2faf329fd",
+    "bytes": 204,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/fee_estimates.dat",
+    "sha256": "458c4e5cb213e0a479c4c33a4f438830947fa6829e607f9018d5534f8bd16f90",
+    "bytes": 247985,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/mempool.dat",
+    "sha256": "aa25e1d595a77c375b40b4796ea4ff044890efeebd4bd15d16d54387a5a8fc37",
+    "bytes": 18,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/peers.dat",
+    "sha256": "24fad7ce7a6222f9fd1fb8dad811074f75b5764714ff5a81f012c89e74dd4d66",
+    "bytes": 4210,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/settings.json",
+    "sha256": "d914176fd50bd7f565700006a31aa97b79d3ad17cee20c8e5ff2061d5cb74817",
+    "bytes": 4,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/bitcoind/regtest/wallets/default/wallet.dat",
+    "sha256": "698f881577d1ad87c2378e7a974fabbce5473bf34bff33906eb920bac5ef3142",
+    "bytes": 1589248,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/state.json",
+    "sha256": "b858d38faf726dfeff3cca2f6680ea9c3fbec5b9c679727f4b9668ca1a4f60fa",
+    "bytes": 8446274,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_0.json",
+    "sha256": "4d37f894f2f7ca38d07050cb250784041a80195cf3c1b1e77b255afc86ff1536",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_1.json",
+    "sha256": "345a10099a59299f8e264434370fee3fd7e0eb1660b5a0b76afd6c78ecf8078c",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_10.json",
+    "sha256": "e8f010936fb33b277413ec78a54f3085c9138bb59a1eb21e761f1eb128d1eedf",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_11.json",
+    "sha256": "f9680cfe03bfd2278c5bd80ff93aefce785c8de737067548a05e07954c70b218",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_12.json",
+    "sha256": "0ba9355c4d898a5466e6daf93df9b7743648bcf5619297035abe53c4c7888069",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_13.json",
+    "sha256": "3d37b3d3c4f30b02af58ec8f7451754a6654cb32b1ab199a03517fc536986709",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_14.json",
+    "sha256": "c0d77edfa853e059da182ae6b362f672e25355d7f5a8df39d06d4bf83d357315",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_15.json",
+    "sha256": "4c75343fde2f61f3fa2596a7a6ab7e32376f27645f5913ae98f06266e1f6e4b4",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_16.json",
+    "sha256": "e2c6fe3d4fa0f84493342e8b7caf52be69e66b2f172c50cc432ade39c0ee2bfb",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_17.json",
+    "sha256": "1185619bfc857104b4efc7b4c53d2b6b7e0a70a6dd20549a5d2a2fe1f0444aa4",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_18.json",
+    "sha256": "289b6d89e61a7b4b057f684b5e7620cbe807faeef7dff754e0a1db70a3794485",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_19.json",
+    "sha256": "0465b158e87d828d325ceaa6b2ba47193f7ced5fbd98316448653da83839a906",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_2.json",
+    "sha256": "99d099159606d02783916014114aba1f8826bfde918efddb1e9761e1193cb5c9",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_20.json",
+    "sha256": "cd04c4e96084478d69a9d54e3c408ad65ed48974b5708974d23763eebb0bce30",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_21.json",
+    "sha256": "90c1edce1253e3ffd9f491e17b79f8c6cbf57dbe2414de85aec7fc83b3d9e0ff",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_22.json",
+    "sha256": "86323219d6d2e18b308ea9f4101a893edf05446ba77206ac0225ee8cdf29b709",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_23.json",
+    "sha256": "8f15e998945252bec8da67a499b18c73ddd49a930072ba65e3fc98e8f7a4a5c8",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_24.json",
+    "sha256": "087c3ef51ad69eec68b5b22e032621562adbce7dd0f236700f10b266ef12a7a2",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_25.json",
+    "sha256": "8436e74c97d3f3a24eebfa82a90ebf3dfa50c6f3e6cdbf925be1bd4f6d0c147b",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_26.json",
+    "sha256": "b2ade5afdd6040b2d000e21f61d81530ab81871ae675ff8cbefb3d0dfb087f5b",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_27.json",
+    "sha256": "a92ff9a03235c6ed1df540c4ae4964b67d55b491b339315e12512070014c0b2a",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_28.json",
+    "sha256": "c0618294c2401eca58ff71247bdc9cef54bf1ad733d9bb8d121f6cf6003c6cf3",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_29.json",
+    "sha256": "2bfbb40bbe955f1b6eca343f9d478de89e809b1111edf262f0ade54c504bae41",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_3.json",
+    "sha256": "622303f6c1ec326dc300445fe92644494617c427d3e191ae6e2c8ee69c249dec",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_30.json",
+    "sha256": "8c360ef72a767e17e5379fffecd8ecb424beeb38bc6085b22feca1e07fc11551",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_31.json",
+    "sha256": "6585a1c8573c79b2f984cf8839fd576317f9db2c9eb22571d1a75e27c2f5e5a0",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_32.json",
+    "sha256": "b876a96d26a2e22e20692385c201e601b8ead7a40c31e9d818d5df1f339acd01",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_33.json",
+    "sha256": "61ae3e4905d625b4443158bb572bf61d0600adcfcc72e5e26ee387ed3a5e57a2",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_34.json",
+    "sha256": "0d8e53e77b117c4d1c1c5ff3aa68047448415a0a4ea55b0539f8dc1a27309a43",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_35.json",
+    "sha256": "ea8c1d7a000044ae6a5f79abbf7570feb171ca033b9833f83c1e3379bcd155f0",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_36.json",
+    "sha256": "deb97c996bde4419cef24ab6cf5f5314fbaae3a27b8c843b838310dae684ebdb",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_37.json",
+    "sha256": "2190b0370ba9a96009daf535271c0e0e18419bf77de3e7fcbc4b74110f107451",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_38.json",
+    "sha256": "1a51a5e6ddd9038a4af2a53eae4879af86ed91a3ec9adaabd492b4e0d0924f5d",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_39.json",
+    "sha256": "7e7146adf13c3f81bc57c3ee342deda7cecc8f50a48ce50c0ba6cda3221614b9",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_4.json",
+    "sha256": "513b483afccdfcd6ad8b6333f66fb54c3af64080b50b1597e304fe383ca1d65c",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_40.json",
+    "sha256": "bec5d6d4acf66ae575bce1b0c2498a69b7a96f592a8fd4a7e56f0f018927f2b4",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_41.json",
+    "sha256": "aecf821f49f8d91749106ef39059656e28c3882c3d4e37002650cace8d9f36b5",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_42.json",
+    "sha256": "854f9166e8125c8544b4468224a1d4f7b1e550c2a0f4c6fed05bad8e3a2c2922",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_43.json",
+    "sha256": "224bd71c0cd5c2b17d7af643dc7f783e2f97e60461c2e24440ca2fac44f04bea",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_44.json",
+    "sha256": "b67a781e5bc136185a79bfbe7b9c2f673f45323e9e632622aaa0c573054940b0",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_45.json",
+    "sha256": "3586c067a96e34eb0b34ab31756c9370810f7a2b911cb967b3e3956426bd597e",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_46.json",
+    "sha256": "b0933433af63c7c9f6556054c49ebfd5b334d250410a0df1a1e6fd3f6ecfb2bb",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_47.json",
+    "sha256": "23095e5016b6ba1f7dd2cc159c49c8c3b7f3cf6179a2ed01233514f04719043e",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_48.json",
+    "sha256": "b39218e6c4cc08be8b1c3bf21bcb6175eba6dab906c4b8916ec3ebf42909dbbf",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_49.json",
+    "sha256": "549774f46bdd2d367e64e60443c8414a57849cf846df5d1ce3fef7c20c54682d",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_5.json",
+    "sha256": "62f7c2fca25f975538b741bc2ba85e9b0ccc3fbc9b50b9360137c26e0d877ae6",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_50.json",
+    "sha256": "b6d2f0a7513b2568865628ee5d6e711694c7194f608d89cf4f3732e56774bf8a",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_51.json",
+    "sha256": "344d214a42cce3d3776d44d6cb0283a1950f6a1273fefc77175a3aebba7fa4ad",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_52.json",
+    "sha256": "d88d087512666ec74ac5f24acb50114cadc286bc262bfa98eb2c328db777ad2a",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_53.json",
+    "sha256": "10ffbc29997cca6779f0fe1759e72017dfa63d488e47d4606885093c42b1d20b",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_54.json",
+    "sha256": "ff1de4da0b338bca4812d7d55879b2f153d6217cbe42f0b1fc7a6b99bf5c339d",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_55.json",
+    "sha256": "674e07d1d4c0594933564fd8051bea3976853d52fa45a5d505e2873bfdb079c3",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_56.json",
+    "sha256": "ad6603b6446b0c217054b638cc8159cc1f8df548101f7a8b5e076e5111feaef1",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_57.json",
+    "sha256": "b90c884b5f35615881a5a95d4ee0f79248dfc3ac6ee57c6bc7550b1ec1804af9",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_58.json",
+    "sha256": "457f3732694e8b25b981ff960f6ae9940d1003da9f9b0d403f9b403d0a66c3d7",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_59.json",
+    "sha256": "912162cfcdd0072fa1357fcea52c6b4455353c97f66b0f00ff920221c14ffa29",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_6.json",
+    "sha256": "4d0d4968b8a2d51e9c61091e5cb5ad375caedab1d0bb034a97803139fca728d1",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_60.json",
+    "sha256": "48948df65eb093de07ea4e4383cd27046366f5ea6c5461945005cb6446464ff1",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_61.json",
+    "sha256": "07319f55d9d6d07577265c85d72ffbe836805fdf52778cbc963a5d6dc18c4013",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_62.json",
+    "sha256": "ccb611888d9b1cdf2431081d755bd6d3f6a2cddd714ee8b414b3125da5f4a0fa",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_63.json",
+    "sha256": "0458a9931c9daa93d733d9e70df2e58a256b369c87caf1ce632e57e03b1091bc",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_64.json",
+    "sha256": "8beb214ec3be08c4d58866c77bf97abc5e4b11d7fdb8538ed17a70e13f42d5c7",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_65.json",
+    "sha256": "f88843284fe03c9b8fc5d8217723c27432b7ee6472db6f69ba222647c58e788e",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_66.json",
+    "sha256": "0a88fee9a8d49cf6dd4516b51708f6c2d42ff1be5fa90ae20af470f773f9e48b",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_67.json",
+    "sha256": "da0532f40323ff8bd5ea2bcb913332afc8a76ddb0f3c365bcd1397ab6d99a4fb",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_68.json",
+    "sha256": "b235e80c1d0c13b05fc9754daeb5904aad170aaee81dc074815cd11817eeed12",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_69.json",
+    "sha256": "ec481591a74b8df2e98c82e57ac6a153f61a8461d8cd23f99353adf3fcb2ef57",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_7.json",
+    "sha256": "53e230e17b144a976473a97ec8b01994825d3efec7856ab91dba638d00fc3795",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_70.json",
+    "sha256": "a00592b5e249ce6cfac8e1e07763b92688b22f8b2c889556809e25e69d1a7c06",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_71.json",
+    "sha256": "64016ab3ce2a4079b8aa4b85ea1c5aff3ed5d44ae40ddc1e593395d92ea7707d",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_72.json",
+    "sha256": "f4346c396b7c8f4bb763ee893163211d3b6856854927c48ef7cefc7276b9f8f8",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_73.json",
+    "sha256": "96e4216b6e860dc5ec510663d89dcfd2ed586cbdb9a81d385250e3d9cd651486",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_74.json",
+    "sha256": "aff9bc41da61afaee2cfe8b0fe0b624e2b490d830c091f1bd475a385f6e135c0",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_75.json",
+    "sha256": "e27742206abc6108a06fb422e5f593cb0ce0c7fe84b248a9453170c2a125c2f8",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_76.json",
+    "sha256": "b292a9c5cc70b7a9cf0ae75753053580886f42e4abff28d033e41e2cbc1b7eeb",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_77.json",
+    "sha256": "5cc81874f35b8970bb5626472f413879d3d51943ce514e76ab1f9bbfcbf9b802",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_78.json",
+    "sha256": "d3fb21220cdf3e6e91934e6d39b9c7b34db6b3535b62c53e26f6ebd1f1c6f489",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_79.json",
+    "sha256": "00b5be6eb3967b32c58e509c74a2721e5950bd9d9a3d35e5c151c4d83a21728f",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_8.json",
+    "sha256": "54682443c39a483014f8fd383275030a2892bf68795ab0d3b8414df00bb8ef81",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_80.json",
+    "sha256": "dac6987779bac02e2b5462c6a30b78dbf27436fac6903ba9e07d6693457edcc2",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_81.json",
+    "sha256": "323af9de265f7caab257e1bac38817fd196ebd11bb811ae85c8a084cb21e5d65",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_82.json",
+    "sha256": "3acce619a6e05e57a449d9756b1a4f9792d9b6de645b778f3936c5ce20a3a645",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_83.json",
+    "sha256": "2afc58b59232dade0b1ebbdc407f4d0f41237c413e2cd716f82b2abfe97d72b1",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_84.json",
+    "sha256": "305c2d41c6fa3e26d41926f54296da474dfe5f27c652495effe3e6db870fbfcd",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_85.json",
+    "sha256": "d32ad74618066a6d0fdddff96f04c03d1f540755c1b0113b34aeb3aba8ecc27b",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_86.json",
+    "sha256": "4262c2b5df961764ad4f8b2adaa1213fb58a59fe16261825af092cbc5ca1160e",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_87.json",
+    "sha256": "cbdc112fed37fcb1da5fb066f52557fd8371d583a6f13d18ef210e9cde84a350",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_88.json",
+    "sha256": "b5f16499f544771c2a3ce5fbc7af2d2671e18393f446e824b014e44d4ddd10b3",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_89.json",
+    "sha256": "68f51430d0ad041a4406f9ddc73a40d5ec4501e19fcb5bc154b4300a351dfd02",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_9.json",
+    "sha256": "1887d5c289f4a0c7f084ba8b02daf3c1cf5467c3a9e7283f091daea104e2eb07",
+    "bytes": 195,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_90.json",
+    "sha256": "7081ef52c2b384e7686f68442c8bb816a2971c6ddc38ddbf10383895dbcad068",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_91.json",
+    "sha256": "bce8330b20171759be0a5cda70a405fb5808b4e06777fd6bccd9b5eb357ab24b",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_92.json",
+    "sha256": "fb98c5f5720ecdada9e947b1616b5127f965566681f57a8b6ee8489a2f55cd99",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_93.json",
+    "sha256": "e764429c6a5b8d8cdebb1154eb931b7771f4d70699b2395637a917c64e23c25a",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_94.json",
+    "sha256": "7f2d30b231dab733b046138a00b16934b31ead7ac78e461b8998babec45700eb",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_95.json",
+    "sha256": "e2158d342f882bcb122fcc9f8b5f59d8f98a026017b7316d7c1ddcf1f665649c",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_96.json",
+    "sha256": "9a2d9fc05f6a1facd0e6accff8f6a4f3b02e3363804708be4f86e075e130a285",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_97.json",
+    "sha256": "f484bbd5972a4be15cf74769a35ee61b99c8ff3d4309c5e104fcfdd250fc9f48",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_98.json",
+    "sha256": "878f76779a1089d842500c9a32bf274d613cf7e02c5d87a4732ae8c1f61c8a6c",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_99.json",
+    "sha256": "69b03442e1f497da1f61184574f8ff711b73978bf84150d1eda8bccc7cd11918",
+    "bytes": 196,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/preset/bitcoin_core_regtest_data/wallets/wallet_stats.json",
+    "sha256": "8a569a3b5d9379bc7caef939ad2b45ed7e12231d38f27920827a703d3c7eb8b9",
+    "bytes": 196134,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/spaced-preset-partial/regtest/.cookie",
+    "sha256": "a2531d1a219966fc5ba2e1c98688c37041d5307c4e1e45eb447c3b3fad082bfa",
+    "bytes": 75,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/spaced-preset-partial/regtest/index.sqlite",
+    "sha256": "031b3f6562e9bc7aeaa5e7c9dfeaba03c876cbfc33a334f564816a226c092996",
+    "bytes": 18620416,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.cache/spaced-preset-partial/regtest/nums_v2.sdb",
+    "sha256": "a932e309542c1862f8d0286f455169f25db5a371642cf8fa4c93f4a08e20fa08",
+    "bytes": 471040,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.cache/spaced-preset-partial/regtest/root.sdb",
+    "sha256": "a596ed5776734deb5a42b287c16123f02c2b2d7f9c8b24e7f1cebc3db675d447",
+    "bytes": 7401472,
+    "mode": "0o664"
+   }
+  ]
+ },
+ "artifacts": {
+  "copied_public_evidence": [
+   {
+    "path": "regtest/evidence/typescript-milestone-011/001-b1/anchors.json",
+    "sha256": "f8d0f6b8beebe830d594937e12d96fa290cd19b5824356ce0a122bfbe3aee98e",
+    "bytes": 25972,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/001-b1/one@test10000.libveritas.json",
+    "sha256": "468e4ea35191f101af17d93e93b94f639f3629b4d001183dddb2779c876ede12",
+    "bytes": 852,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/001-b1/one@test10000.message.bin",
+    "sha256": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+    "bytes": 2079,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/001-b1-relay/anchors.json",
+    "sha256": "f8d0f6b8beebe830d594937e12d96fa290cd19b5824356ce0a122bfbe3aee98e",
+    "bytes": 25972,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/001-b1-relay/one@test10000.libveritas.json",
+    "sha256": "468e4ea35191f101af17d93e93b94f639f3629b4d001183dddb2779c876ede12",
+    "bytes": 852,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/001-b1-relay/one@test10000.message.bin",
+    "sha256": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+    "bytes": 2079,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/002-b2/anchors.json",
+    "sha256": "5015a73ee661dd461b32f235e62050ecefa74f7464ab80a1d11a6f0f0e020b1c",
+    "bytes": 27272,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/002-b2/two@test10000.libveritas.json",
+    "sha256": "eb83103cd7baab482489e65a2a4c6c57166c5b07b0db9a31e4099c4a180aa8d8",
+    "bytes": 852,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/002-b2/two@test10000.message.bin",
+    "sha256": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+    "bytes": 226328,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/002-b2-relay/anchors.json",
+    "sha256": "5015a73ee661dd461b32f235e62050ecefa74f7464ab80a1d11a6f0f0e020b1c",
+    "bytes": 27272,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/002-b2-relay/two@test10000.libveritas.json",
+    "sha256": "eb83103cd7baab482489e65a2a4c6c57166c5b07b0db9a31e4099c4a180aa8d8",
+    "bytes": 852,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/002-b2-relay/two@test10000.message.bin",
+    "sha256": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+    "bytes": 226328,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/REPORT.md",
+    "sha256": "b8eae754e60e44d390a04978cea52b71a0444b021205db900166c255dfcbc316",
+    "bytes": 10160,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/evidence/typescript-milestone-011/typescript-milestone-report.sanitized.json",
+    "sha256": "e48e23456e23077f547a04083caab1ae44c6d00043b62056c078d71b0095c541",
+    "bytes": 17588,
+    "mode": "0o644"
+   }
+  ],
+  "hashed_only_run_artifacts": [
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/controller/controller.jsonl",
+    "sha256": "0942d7c18355fb3e4d759b9ef758bffbda2f50fdecd6f7d3846007751af7a340",
+    "bytes": 48393,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000001.json",
+    "sha256": "202fbb07e031a7f989517e00151845a2ae12b6c4725e41eb1270a6bca84e7561",
+    "bytes": 1287,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000002.json",
+    "sha256": "162bf5e118060b53342aca957f5759e4206010a0fd6166c8003d4b80c1f36d1e",
+    "bytes": 394,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000003.json",
+    "sha256": "b6a82f85b62db0d480ebe32c22a93fb10a1eebfe029c503d179ba1787571da62",
+    "bytes": 611,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000004.json",
+    "sha256": "f5b5339fa62af81b91a03f8dcbfb807a414e9d402a31a511eef4c2747dcf40c4",
+    "bytes": 559,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000005.json",
+    "sha256": "31a495b7d2c4830e3e45790c04ba41797d222e0316366b784b233b4e58681a93",
+    "bytes": 1291,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000006.json",
+    "sha256": "5710216d7793ede832028132d79883625571a9a2ea6486234f474c50d0941ba2",
+    "bytes": 396,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000007.json",
+    "sha256": "76533320e4e8d051b8eb668c7735f6aa8b4b1b4ea985efb767f37ed384ea2a66",
+    "bytes": 1055,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000008.json",
+    "sha256": "36a42ac02842c1a6a0111c9cf6a48b05868703ff93d5ab78cea54ec7c775cde5",
+    "bytes": 1442,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000009.json",
+    "sha256": "92a2a35289f8bcd09fc568d678967ddaab1f82e384e21ff09385211ed08e6d28",
+    "bytes": 399,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000010.json",
+    "sha256": "3f5a6cb91507de7c4f98c7497721549657a69bcbd0864391964f16d1f84c64fc",
+    "bytes": 315,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000011.json",
+    "sha256": "b203f808815c79cdd4ed30c52333eddebf07b8f32007ada387dc6199fea5ac34",
+    "bytes": 311,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000012.json",
+    "sha256": "2ccd98e1a9b348937d2f627a13c2bd8002aa6bde8a8bec07808502a1218523ce",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000013.json",
+    "sha256": "d92993cd0668a108102c24c1c95cf358eedc39585b6986a590e1dce787f47695",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000014.json",
+    "sha256": "fe334456ce1dd6c5074881b8d8cc210fb5926fadadc1ca59b25a4ba6bc32cdb3",
+    "bytes": 1302,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000015.json",
+    "sha256": "3d751832551e6aa033cdfa3f6d12c3ccf1fc7627c8c2f2655d4756008c2b1e54",
+    "bytes": 526,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000016.json",
+    "sha256": "7f9bfb20ec6c54768972aca4f4434ebda31971eee02a3d64d04c5cfff4bf288e",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000017.json",
+    "sha256": "f919fdf7b0fd1363c253e2d555c070d9788390a69a2d1dbf500d8ea48e991207",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000018.json",
+    "sha256": "3a8f8d49bc48856ff655555d8a0d0067d0da6fd226114d92360497b5ec7219bd",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000019.json",
+    "sha256": "227d8d7383a633714bf0743f31ba08214c013c2f4a629c149497fc5f2305bbb6",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000020.json",
+    "sha256": "5981ecb09d1d60e5b9c8e48e671445b2542d1cdb0a151db74847d9c8ccc807c5",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000021.json",
+    "sha256": "9cd2eb35065b925ed53f03825c5e761f03dccd1950af81c0e4e04e92c1a694bd",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000022.json",
+    "sha256": "d97923334740102cf627cd6800f3e4d1aa8b5127524f0ef304ac8fb1aa5a08ae",
+    "bytes": 711,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000023.json",
+    "sha256": "1a5cbdd1dacefbdc59c5b1d537f073e416aad46d344088fce8f316399ec67173",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000024.json",
+    "sha256": "30ca5125da7cd7e0c7c46b0d60a42141adf3833207f3705879405856db7904d6",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000025.json",
+    "sha256": "e1f5926fdff0d937e32f7505cbaea02736cd4e08a7385cac6d6818edfba3e3d2",
+    "bytes": 1389,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000026.json",
+    "sha256": "f63e4edc57ab5d3ec8adc89b40664a412b9e2d23936abf64c5627d6b52d04a35",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000027.json",
+    "sha256": "189ef5697379e06e55b6a9cc06636965ecaddd0c8ab9166f0884c4372f4e074b",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000028.json",
+    "sha256": "25df8ccb049a9e130302e8444c84a300e9c300cf2a799548cb415c64b87ecff3",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000029.json",
+    "sha256": "1640aed18bde7ca81863b9c0fa69ec39420c736d275364be9a4ed908f58b1716",
+    "bytes": 400,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000030.json",
+    "sha256": "d14ff7767ab9da00c3cdb581a670c5f343e8681b33edf317d1808c2365defc4c",
+    "bytes": 1486,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000031.json",
+    "sha256": "4d48f03e6b237c014b4e87207c9890ca11166a74d38d95bafab8a40a0b06d886",
+    "bytes": 569,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000032.json",
+    "sha256": "79844544016891fdc6c06d1b80dfb34e675638279c321aeb640752dc32aa48a7",
+    "bytes": 1178,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000033.json",
+    "sha256": "e780ebf52f4d3cdadcefb967710ea0b99aafbf1d4568319e478fe10c97c31209",
+    "bytes": 397,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000034.json",
+    "sha256": "c4cf234dcd2ec6bedfd502911bd27fb4b2acd22120ab0d6d7f3f6c1eb38ef90f",
+    "bytes": 1056,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000035.json",
+    "sha256": "b4d60bab167b8156b0c5b5a17798b6794784533554a4b63952c980fcecf4f862",
+    "bytes": 1759,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000036.json",
+    "sha256": "4df674cd40706420433851ca176d2e70b1a1645e4258857a3b27a63ecb58b20a",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000037.json",
+    "sha256": "426bdc38bcba3ce89755a1611fdf194abfab9173837f9e1c4d65cd7ed1638614",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000038.json",
+    "sha256": "51c0456788f5df5aa03afb0d3016bf575130432f242adf69b4f47d6c50bf7b2e",
+    "bytes": 315,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000039.json",
+    "sha256": "6dab149042ba27f7a8787f83b5a0f5d0a9f825f27c6ddad33bcbf1d1da9ba7e6",
+    "bytes": 311,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000040.json",
+    "sha256": "676c7658e9dcc9c00f87accf9c907b3b4f88eb0fda1f9640c8d3398414f429b5",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000041.json",
+    "sha256": "7092f5ed7b48ed35dbfe95351614893e3cfc91ed801d6c9d52492638b3dc2a96",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000042.json",
+    "sha256": "4e34ebef1ab4508a3a0bae1eb89d0e7b6190389b12022e7dee19c0c5efe98d48",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000043.json",
+    "sha256": "609d0acd298684f619ef5c724256007b2b989fa98630007305a4adfee208b5c1",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000044.json",
+    "sha256": "d170db103ad700e695bed1be49de8b3ec6720467ba473950703f9c4e6f479944",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000045.json",
+    "sha256": "a909ef29fdfce76b9786ab81e8d4f49323b0fa8702d753cbf9e2891233e86040",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000046.json",
+    "sha256": "b8991712b79f2e7d583a9c6d6862d88ee769235caa4690fa4759f7bc982d3e7b",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000047.json",
+    "sha256": "cb511b83c92a92531b2cb4aa7c88a22f47e2bd887a9b4e6482fd6abb8d764053",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000048.json",
+    "sha256": "f566fbd4eca7ff1b8210c9f193fdf965817109c2513b08e08cb12c2acaef29a3",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000049.json",
+    "sha256": "44cfa58045a1509f47418442f8ee49f88bbcc6d1964d9c8825180d120b89bee8",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000050.json",
+    "sha256": "50585394053c892a9752de205d594a796e81a6e49f70763b295524fd03e73318",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000051.json",
+    "sha256": "c3a3d521cb4da6ba66dea5b27df1c538c58ebe04b79b146fdd2ce1d183560207",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000052.json",
+    "sha256": "7541ee1b47da8af26755905d1d03193ea33e1f4ea9fc756d6ee620bf7a618069",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000053.json",
+    "sha256": "7b0cf749afc66447f265d1ac3e76dae570555499fafc7dc3088b9f4018c78da8",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000054.json",
+    "sha256": "7d6f65cdd5e886460fb853b7054d8f226eb8962f73cad1f9636788641bcb8f07",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000055.json",
+    "sha256": "78b61c7ff37ed1c1fca6b9f1512f9399f682196e1cf36067e565ab2734633f97",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000056.json",
+    "sha256": "0745805f6afbfd6a413d41b53befc6dd17f0d6e974d32261b0e48b999894382f",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000057.json",
+    "sha256": "0f4c30a1d54db31eb966faa4a73eff7cc0e05ee21ed2959d72711550d8ec1f13",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000058.json",
+    "sha256": "0506aca69928953cdb063fbcb3be18a648b10518387c4d42304ba7d10f1b15af",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000059.json",
+    "sha256": "c1e1854280beff2af6830a3da48a1506d42bd542fff38d5e6d6059a6e8e65b49",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000060.json",
+    "sha256": "86aca39725e343aba43b6d93cc4cb57065b07686fc62f7ee29336e8e3202c23e",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000061.json",
+    "sha256": "d02bab996c2ad09fe94d831cdd8572f5df433a428962d14b0b097efbcedcb3c6",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000062.json",
+    "sha256": "7783d61662bbec38ff85229f866e53be30b870ead07ef15bd086095682158bc5",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000063.json",
+    "sha256": "03c6a34f3f5abac83f551398c10993ea13a2253f6aa6e763f9aedfd68640254b",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000064.json",
+    "sha256": "b2a9a5c3b96a47901c7d09cecfd03c42472bd904be011ed4f2a888ab7b24aa70",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000065.json",
+    "sha256": "26ce1c15e10ec9e3b610d892ffe890962d73bf56c14e5c9ffd228dd39a4e9056",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000066.json",
+    "sha256": "92506098f9460fb511ff1639f06fcd0b5eaa932ebdfc316b95723201f4b5b3b7",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000067.json",
+    "sha256": "49704a09100aec5ab81f720aecf81dba238d40eb664016dbdd282a317efb1748",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000068.json",
+    "sha256": "80ea0c66861f65b5140d38a67915e66768980cf5b48469d3529c717c404c1893",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000069.json",
+    "sha256": "2e418a1ca488afabf16484ad2906a28a1ccb392f6ea8fb7ede2ef38cf5bc0336",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000070.json",
+    "sha256": "739f9dedf407fa67516eb53fd61a742a7c5a922f10d4943432a119dc9d8b4b7d",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000071.json",
+    "sha256": "0f6c735167c7e99a16a13cafda5dbafd9b5baf38bb9b59be85809b26bbfd576e",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000072.json",
+    "sha256": "ba7ed97ff941d5df77270c25c0bbf37225b1f3732238a2657b2cb2f5bb710ce7",
+    "bytes": 1302,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000073.json",
+    "sha256": "46b3762e752401f6f876cc21ee9f1bf6b7ac3dfbc7d54c8f87fd184810fd520d",
+    "bytes": 526,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000074.json",
+    "sha256": "2b4d78a1642df44f13eb5a6a22e1f83d1dde6f4c6ee7f7a83f44eca09c2b27ea",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000075.json",
+    "sha256": "56c49c81aafda167235871857f751ca921624a6d8bb61ae11c456f37ccf16552",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000076.json",
+    "sha256": "32b805727c67cdc7553735fa7343e83ef03383222f834e71b199046e6da68dee",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000077.json",
+    "sha256": "9a2fcee8252551dec81522702880369de3d483e5e837a2a08029e04d687b1534",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000078.json",
+    "sha256": "d7e7561f2a8493e0b3ff026f1eb2bc2ce9dd0318677822d49cee7a6a3908b75b",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000079.json",
+    "sha256": "817b9c310f2ce9e296f71194558b83f3af21596438cde8012b2d156f717f1794",
+    "bytes": 1027,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000080.json",
+    "sha256": "3c2d5c09059a80bca7afb981a3d4195b5bbe619dc7079c0b55d6600840a33ab8",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000081.json",
+    "sha256": "df9ab373ae459c81c6de95667d6eff6857abdd37926d28ca90966cd592c1999e",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000082.json",
+    "sha256": "1e5be9828725b95252fd3c5d99e8a18d8a42bb2846cc54e71dd2895a4fdc0289",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000083.json",
+    "sha256": "ad8d738fb2e40d3aa8ad3474c09098115492ab83f1150c8ad321e06e56a8fa10",
+    "bytes": 1027,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000084.json",
+    "sha256": "6d40267084e1f01ad205ed74804379cbd90ea08947e7b28e63621c308a26510b",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000085.json",
+    "sha256": "76b6b9eb6b01d27022e21f41b5bddee790d5a47e164e65e129fd6b0361c893aa",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000086.json",
+    "sha256": "354601bebf7cb996e18cb74d15fd2be0127ebd2761a32a83f6b50e57552fdc9e",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000087.json",
+    "sha256": "8bd297530bee5e5056ea696cfbe7911b5d0441994308efe5b439f9a9fdf6b8c0",
+    "bytes": 1027,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000088.json",
+    "sha256": "fb1fbeac12d650c1b9e0258a70799100024308d57731f12baafbd32dc66c2959",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000089.json",
+    "sha256": "34732977cc58ed8d4097e8fb786f681fc5141a8eb810ccd8f9a658732869b941",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000090.json",
+    "sha256": "591704bb0114747d204aa5ebad667b13468b32df369d1fb6aca896610aa5e38c",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000091.json",
+    "sha256": "4be8d39fe53d577e0b7d0cb4dc0448fd57f454fcc0636918e4001cd3ced9b3ef",
+    "bytes": 1391,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000092.json",
+    "sha256": "918045d40091c565d43d483ef57fe61574991abe491ddc4d0f193391708c1c1d",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000093.json",
+    "sha256": "1dd7e749f7cffe47e58d3422b26a7eef9c289092dd202d3b3b613adff5bc3c7a",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000094.json",
+    "sha256": "f6037986d935c79e6d7f3308f5af152c331ec6f9ef9aafb950ed4c4c8d205704",
+    "bytes": 616,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000095.json",
+    "sha256": "b14ee979c289f3eafb2f9c3ff465c5f397c2d3a6ae1107adfb7d7e1c763a9c55",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000096.json",
+    "sha256": "418f6fe312317bb8508a79ac7969d3b47262d0430f7ccf37948083b1dd4a282a",
+    "bytes": 1486,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000097.json",
+    "sha256": "e20c7ef71d86f2ffa6ba15b74a0592531d9c500f8afdb6c33e2a8500902b41d2",
+    "bytes": 405,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000098.json",
+    "sha256": "9041492f5edc87fb276148120cc335878570727cddb22f6ec89c27a85912c2f1",
+    "bytes": 573,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000099.json",
+    "sha256": "e8a9f3716405af6da9880f31a4ea99d4ad82dc4196441dc7a2e444f59e17cc2c",
+    "bytes": 1185,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000100.json",
+    "sha256": "ada0b510f253b2486f7255831b84e3aec67d4fefd3a6050ac68481b911623c52",
+    "bytes": 398,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000101.json",
+    "sha256": "0b7dd398c3a7ddbf032cf52b55375c198b53dc7f3fa1b7c90dc13a60db4fd9c7",
+    "bytes": 1230,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000102.json",
+    "sha256": "47d1bf42d7905f1c5e55c1a6a98c5ead719913677b4752ad88e33ae4a0067562",
+    "bytes": 2078,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000103.json",
+    "sha256": "4b4b44187404bd2903f7b82bd3a738785da6aafb2fd9551bd9c01100ddb6b587",
+    "bytes": 411,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000104.json",
+    "sha256": "6b4aed503202b80181d16df50194d5567f71c624f3c6f517b6f9a6fc0e1b22cc",
+    "bytes": 482,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000105.json",
+    "sha256": "38ae20fac79d818c7f8e04a30913a4bd120ec7aa3aad24dcd621a42d04307a90",
+    "bytes": 970,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000106.json",
+    "sha256": "39eace1a34b697ffe8056504a377e6867886ac64221d03e86517fb70d2eec050",
+    "bytes": 1604,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000107.json",
+    "sha256": "dd969f89c03cc4ccdb82d764bd8a39b07ff953ff84e02f0b0267407828668e06",
+    "bytes": 411,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000108.json",
+    "sha256": "2b1bd0ab33440deeed26227b655cdd33ceadc9e59c21f523e5c1e87b6e216b4c",
+    "bytes": 660,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000109.json",
+    "sha256": "54227480bc5b163dd9843a5ea9b6d9fd20d11bf1d8d4270e3b5369147fdb9b8d",
+    "bytes": 1530,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000110.json",
+    "sha256": "472eddd1f433a0f77be1235acc302c2129cd2069ff4e82779802a2e89141101f",
+    "bytes": 671,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000111.json",
+    "sha256": "77ed9eeabafd6c746d50c7af7979e0ac4ec60ad2c03fc75361ed1fc000362176",
+    "bytes": 411,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000112.json",
+    "sha256": "8189cde6618ae1d66f52bf54f0bd02effb3fb2afa672034aff5728a483da64a6",
+    "bytes": 411,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000113.json",
+    "sha256": "b0c47cc02cea88658ad349a632d36cd04aa06119746fcd37372a864942a1880b",
+    "bytes": 522,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000114.json",
+    "sha256": "f37684db790b2b5fa23693b25f6f7e3234e3d2eaeb623d7004914cb512908dd9",
+    "bytes": 1099,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000115.json",
+    "sha256": "ec058c7e0920df5fa7118cd8c80484f73afee0e18722b47eafec030108bfd37b",
+    "bytes": 673,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000116.json",
+    "sha256": "09cb7448f65032d13b459f6f89a32daee6700f767a14e4495818984ffa8bedb7",
+    "bytes": 411,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/offhost/store/0000000000000117.json",
+    "sha256": "7e846fa438fad47388e0ffb9e8a5a80dd963de55e48f9bb91a571a076b49e9c4",
+    "bytes": 411,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/controller.db",
+    "sha256": "6aabb26c1a626bb2c4bcfa327a69fbe3f70433a3b8b0cb7ec6165980eb8d685f",
+    "bytes": 20480,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/manifest.json",
+    "sha256": "8c71f07180e509ee2f6ffb08a515b40eb9db888859fa7c7bc0485a47e4a594a6",
+    "bytes": 1052,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/registry.db",
+    "sha256": "1f44d41311aa11a7daca99359939685d259327681310a4a31f73a77b2c8dc07c",
+    "bytes": 36864,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/subs/@test10000/@test10000.8192.hidx.sqlite",
+    "sha256": "4f4dc0e72a500179a630508345e05b9e232f668824fce742d4222176394f9ca7",
+    "bytes": 12288,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/subs/@test10000/@test10000.sdb",
+    "sha256": "4423394b8bec8ae966bfddc90c9fbf693ce8a3516cb6f71c24e7c0b978090d44",
+    "bytes": 12288,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/subs/@test10000/subs.db",
+    "sha256": "501cd9b585d25de0ce2ab6e1531320b0a19900026b4fdd81aadc9cb95167a2d8",
+    "bytes": 32768,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/subs/@test9999/@test9999.sdb",
+    "sha256": "8ce6c113d03761f750b8b8b43614b44e6ce11b7eced475232e0906d9d35abef6",
+    "bytes": 8192,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/subs/@test9999/subs.db",
+    "sha256": "f900b2d24b7683ad4dfdb215b02a3b3a87fece5609139046d664e24d09b5f1bc",
+    "bytes": 32768,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/001-b1/subs/config.db",
+    "sha256": "c39acea2cf80184ffc8fdbade901cd8b590b7f690ba67fccd364157a8d8d366b",
+    "bytes": 12288,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/controller.db",
+    "sha256": "2251527d10e97ac7a5b4d21eeef9e826030ef942716c91fd3a3c19ad2f7eb3a4",
+    "bytes": 20480,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/manifest.json",
+    "sha256": "04a7969f0ea8ac72f83343117d49762f30afc314b716897cfb3cb963f5c4162d",
+    "bytes": 1170,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/registry.db",
+    "sha256": "576b214317176020286e6d09400dd5a8eaf0b98146b796f2eea94b39f2d86ccc",
+    "bytes": 81920,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/@test10000/@test10000.12440.hidx.sqlite",
+    "sha256": "23df4af03ce7f91adbedf6fcfd07e2050b03cfa2362ee6214195576f96a4343a",
+    "bytes": 12288,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/@test10000/@test10000.8192.hidx.sqlite",
+    "sha256": "4f4dc0e72a500179a630508345e05b9e232f668824fce742d4222176394f9ca7",
+    "bytes": 12288,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/@test10000/@test10000.sdb",
+    "sha256": "641b70363bfb9e99f80af8fae00e6bf35b71636ce6293d1652434e1635186731",
+    "bytes": 16384,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/@test10000/subs.db",
+    "sha256": "725481af255cc216b5a27fa9d56abe213734500e97d00027895913a809db6e7a",
+    "bytes": 253952,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/@test9999/@test9999.sdb",
+    "sha256": "8ce6c113d03761f750b8b8b43614b44e6ce11b7eced475232e0906d9d35abef6",
+    "bytes": 8192,
+    "mode": "0o664"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/@test9999/subs.db",
+    "sha256": "f900b2d24b7683ad4dfdb215b02a3b3a87fece5609139046d664e24d09b5f1bc",
+    "bytes": 32768,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/snapshots/002-b2/subs/config.db",
+    "sha256": "9a3629a52b293b48e08f836dfe926eb9f338c6ce215c8c62d0f3f0947387f6e8",
+    "bytes": 12288,
+    "mode": "0o644"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788298408-357ea4b8-43af-43cf-ad60-d83ff3cb61c4-9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880/anchors.json",
+    "sha256": "f8d0f6b8beebe830d594937e12d96fa290cd19b5824356ce0a122bfbe3aee98e",
+    "bytes": 25972,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788298408-357ea4b8-43af-43cf-ad60-d83ff3cb61c4-9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880/libveritas.stdout.json",
+    "sha256": "468e4ea35191f101af17d93e93b94f639f3629b4d001183dddb2779c876ede12",
+    "bytes": 852,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788298408-357ea4b8-43af-43cf-ad60-d83ff3cb61c4-9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880/message.bin",
+    "sha256": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+    "bytes": 2079,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788299977-0e31b284-8d4d-4326-bfec-1305edb77135-relay-one@test10000/anchors.json",
+    "sha256": "f8d0f6b8beebe830d594937e12d96fa290cd19b5824356ce0a122bfbe3aee98e",
+    "bytes": 25972,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788299977-0e31b284-8d4d-4326-bfec-1305edb77135-relay-one@test10000/libveritas.stdout.json",
+    "sha256": "468e4ea35191f101af17d93e93b94f639f3629b4d001183dddb2779c876ede12",
+    "bytes": 852,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788299977-0e31b284-8d4d-4326-bfec-1305edb77135-relay-one@test10000/message.bin",
+    "sha256": "9e83ffb0f89d8c8cf75d3728e37d51d4934c5b1d87dd125e1712704a4ae6a880",
+    "bytes": 2079,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788345291-6c9313ea-b83a-4137-9bb5-e8e9a397765e-45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030/anchors.json",
+    "sha256": "5015a73ee661dd461b32f235e62050ecefa74f7464ab80a1d11a6f0f0e020b1c",
+    "bytes": 27272,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788345291-6c9313ea-b83a-4137-9bb5-e8e9a397765e-45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030/libveritas.stdout.json",
+    "sha256": "eb83103cd7baab482489e65a2a4c6c57166c5b07b0db9a31e4099c4a180aa8d8",
+    "bytes": 852,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788345291-6c9313ea-b83a-4137-9bb5-e8e9a397765e-45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030/message.bin",
+    "sha256": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+    "bytes": 226328,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788346992-d3d01113-e651-40e1-8f2d-d3e9514bbd53-relay-two@test10000/anchors.json",
+    "sha256": "5015a73ee661dd461b32f235e62050ecefa74f7464ab80a1d11a6f0f0e020b1c",
+    "bytes": 27272,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788346992-d3d01113-e651-40e1-8f2d-d3e9514bbd53-relay-two@test10000/libveritas.stdout.json",
+    "sha256": "eb83103cd7baab482489e65a2a4c6c57166c5b07b0db9a31e4099c4a180aa8d8",
+    "bytes": 852,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/1795788346992-d3d01113-e651-40e1-8f2d-d3e9514bbd53-relay-two@test10000/message.bin",
+    "sha256": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+    "bytes": 226328,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/adapter-artifacts/adapter-events.jsonl",
+    "sha256": "58eb5577fa27eecd44816de69e705f522d84f1e7cbcdff58094324ae354918a5",
+    "bytes": 27883,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/typescript-milestone-report.json",
+    "sha256": "66b6c07b2cbd347fa47129523024b0ce41c9ce56ce2b419d89dea7e791b8d861",
+    "bytes": 17700,
+    "mode": "0o600"
+   },
+   {
+    "path": "regtest/.run/typescript-milestone-011/REPORT.md",
+    "sha256": "b8eae754e60e44d390a04978cea52b71a0444b021205db900166c255dfcbc316",
+    "bytes": 10160,
+    "mode": "0o664"
+   }
+  ]
+ },
+ "headline_results": {
+  "checks": 22,
+  "second_sale_root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+  "second_sale_prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+  "second_sale_certificate_sha256": "45dadbfe5eb4aac62eb5d7aacbb055f36498fdad2cafd0ef905f1eab9564a030",
+  "restart_retry": {
+   "publication_calls_before": 2,
+   "publication_calls_after": 2,
+   "fulfillment_callbacks_before": 2,
+   "fulfillment_callbacks_after": 2,
+   "publish_result": {
+    "operation": "publish",
+    "bid": "b2",
+    "space": "@test10000",
+    "state": "final",
+    "members": [
+     "o2"
+    ],
+    "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+    "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+    "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+    "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+    "mined_height": 3608,
+    "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+    "enrolled": [],
+    "outstanding": [],
+    "results": []
+   },
+   "fulfill_result": {
+    "operation": "fulfill",
+    "bid": "b2",
+    "space": "@test10000",
+    "state": "final",
+    "members": [
+     "o2"
+    ],
+    "root": "8c0aedddd0d08491c96ff318f1750e5c39ae8aa7b407e69cff610f2e9d925f43",
+    "prior_root": "dc34f4490e0e264fcb1922570dd1f293cdb9de8cfb963201895e51d7765eb3e2",
+    "digest": "757d5a2037a2203be10834d6b8dd890721ec1b0528f746e7f8e82c3cdc7254a5",
+    "txid": "ae3faed1dbe139f1833b9f6db38a1edc1112c2693d92c463ac175d0545f74371",
+    "mined_height": 3608,
+    "entry_key": "d6c726bb5d9548be9e2f5a8d348088b3",
+    "oid": "o2",
+    "delivery": {
+     "confirmed": true,
+     "fulfillment": {
+      "oid": "o2",
+      "entry": "d6c726bb5d9548be9e2f5a8d348088b3",
+      "fulfilled": true,
+      "acknowledged": true
+     }
+    }
+   }
+  },
+  "refund_matching_sendrawtransaction_calls": 1
+ }
+}

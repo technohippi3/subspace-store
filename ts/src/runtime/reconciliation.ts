@@ -1,14 +1,15 @@
 import {backendReference,sameBackend,RecoveryCommand,type RecoveryBackendReference} from "../storage/ssh-journal.ts";
+import { SINGLE_USE } from "../http-client.ts";
 import {confirmControllerReceipt} from "./remote-controller-proof.ts";
-import { spawn } from "node:child_process";
 import { readFileSync, openSync, closeSync, fsyncSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { runControllerRecovery } from "./controller-recovery.ts";
 import { Effect } from "effect";
 import { ApplicationError, checked } from "../application/records.ts";
 import { fields, proofHash, type ControllerReceipt, type RecoveryInventory } from "../application/reconciliation-records.ts";
 import type { RecoveryController } from "../application/reconciliation.ts";
 import { BitcoinRpc } from "../bitcoin/rpc.ts";
+import { carriesCommitmentRoot } from "../bitcoin/commitment.ts";
 import { object, integer, hex } from "../bitcoin/validation.ts";
 import type { RuntimeConfig } from "./config.ts";
 import {decodeRecord} from "../controller/journal-protocol.ts";
@@ -26,17 +27,11 @@ function host(file:string,network:RuntimeConfig["network"],backend:RecoveryBacke
   if(!sameBackend(backend,remote))throw unavailable();
   return v as unknown as Host;
 }
-/** Spawn with cancellation and a bounded response; inventory contains neither
- * wallet credentials nor transaction bytes. Parent retains store ownership. */
+/** Run the TypeScript controller recovery implementation in this process.
+ * Inventory contains neither wallet credentials nor transaction bytes. Parent
+ * retains store ownership. */
 function runController(file:string,config:RuntimeConfig,input:RecoveryInventory){
-  return Effect.tryPromise({try:signal=>new Promise<unknown>((resolvePromise,reject)=>{
-    const child=spawn("python3",["-m","runner.recover_store",file],{cwd:fileURLToPath(new URL("../../../",import.meta.url)),stdio:["pipe","pipe","pipe"],signal});
-    let output="",size=0;const timer=setTimeout(()=>child.kill("SIGKILL"),300000);
-    child.stdout.on("data",data=>{size+=data.length;if(size>4194304)child.kill("SIGKILL");else output+=String(data);});
-    child.stderr.on("data",()=>{});child.once("error",reject);
-    child.once("close",code=>{clearTimeout(timer);try{if(code!==0||size>4194304)throw unavailable();resolvePromise(JSON.parse(output));}catch{reject(unavailable());}});
-    child.stdin.on("error",reject);child.stdin.end(JSON.stringify({inventory:input,network:config.network,...(config.recoveryBackend?{recoveryBackend:config.recoveryBackend}:{}),database:config.database,journalDirectory:config.journalDirectory,core:config.core}));
-  }),catch:unavailable});
+  return Effect.tryPromise({try:()=>runControllerRecovery(file,config,input),catch:error=>{if(process.env.SUBSPACE_RECOVERY_DEBUG==="1")process.stderr.write(`controller recovery: ${error instanceof Error?error.stack??error.message:String(error)}\n`);return unavailable();}});
 }
 function confirmController(h:Host,receipt:ControllerReceipt){
   return checked(()=>{
@@ -72,13 +67,13 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
         const header=object(await rpc(node,"getblockheader",block));if(tx.blockhash!==block||header.hash!==block||integer(header.height)!==o.minedHeight||integer(header.confirmations)!==s.tipHeight-o.minedHeight+1)throw unavailable();
       }else{await rpc(node,"getmempoolentry",o.txid);tx=object(await rpc(node,"getrawtransaction",o.txid,true));if(tx.blockhash!==undefined)throw unavailable();}
       if(tx.txid!==o.txid||!Array.isArray(tx.vin)||!tx.vin.map(object).some(i=>`${hex(i.txid)}:${integer(i.vout)}`===row.delegate)||
-        !Array.isArray(tx.vout)||!tx.vout.map(object).some(v=>{const script=object(v.scriptPubKey).hex;return typeof script==="string"&&script.startsWith("6a")&&script.includes(row.root);}))throw unavailable();
+        !carriesCommitmentRoot(tx,row.root))throw unavailable();
       const root=await rpc(spaced,"getcommitment",row.space,row.root);
       if(o.rootHeight===null?root!==null:root===null||object(root).state_root!==row.root||object(root).block_height!==o.rootHeight)throw unavailable();
     }
     for(const row of s.spaces){
       const chain=await rpc(spaced,"getcommitment",row.space);if((chain===null?null:object(chain).state_root)!==row.chainRoot)throw unavailable();
-      const response=await fetch(h.subs.url.replace(/\/$/,"")+`/spaces/${row.space}/pipeline`,{redirect:"error",signal:AbortSignal.timeout(30000)});
+      const response=await fetch(h.subs.url.replace(/\/$/,"")+`/spaces/${row.space}/pipeline`,{redirect:"error",headers:SINGLE_USE,signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw unavailable();const pipeline=object(await response.json());
       if((pipeline.root??null)!==row.subsRoot||(pipeline.txid??null)!==row.subsTxid)throw unavailable();
     }
