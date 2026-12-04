@@ -38,7 +38,7 @@ python3 deploy/native/assemble.py --repository "$store_source" \
 python3 deploy/native/release.py --source "$candidate_workspace/payload" \
   --output "$candidate_workspace/release" --release "$release_id" \
   --source-commit "$source_commit" --signing-key "$offline_signing_key"
-python3 deploy/native/profile.py --input "$profile_input" --output "$generated_config"
+"$candidate_workspace/payload/bin/node" "$candidate_workspace/payload/native/profile.ts" --input "$profile_input" --output "$generated_config"
 ```
 
 Use `native/profile-input.example.json` as the input shape, replacing every
@@ -65,10 +65,10 @@ manual and Alchemy installation:
 sudo python3 "$bootstrap_installer" --config "$installation_config" apply \
   --manifest "$release_manifest" --signature "$release_signature" --artifact "$release_archive"
 sudo python3 "$bootstrap_installer" --config "$installation_config" status
-sudo python3 "$current_release/native/seller.py" --config "$installation_config" diagnose
-sudo python3 "$current_release/native/seller.py" --config "$installation_config" space add "$space"
-sudo python3 "$current_release/native/seller.py" --config "$installation_config" name list "$handle" "$price_sats"
-sudo python3 "$current_release/native/seller.py" --config "$installation_config" admission set "$window_seconds" "$maximum_requests" "$maximum_orders"
+sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" diagnose
+sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" space add "$space"
+sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" name list "$handle" "$price_sats"
+sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" admission set "$window_seconds" "$maximum_requests" "$maximum_orders"
 ```
 
 A fresh install stays paused with waitingSellerSetup=true and productionReady=false.
