@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { Effect } from "effect";
 import { checked, ControllerError, refuse } from "./errors.ts";
 import { entryPayload, hash, outpoint, type Batch } from "./records.ts";
@@ -72,6 +73,24 @@ function certificateReceipt(value: unknown, b: Batch, revision: number, oid: str
   return structuredClone(value) as unknown as CertificateAcceptanceReceipt;
 }
 
+/** One record per registry failure reported only as "controller registry response
+ * unavailable". Publishing is inert without a subscriber. A record carries no
+ * credential, origin, order identifier, query or response bytes. */
+export interface RegistryUnavailable {
+  readonly route: string; readonly phase: "request" | "body" | "decode"; readonly elapsedMs: number;
+  readonly status: number | null; readonly error: string; readonly cause: string | null; readonly code: string | null;
+}
+export const registryUnavailable = channel("subspace.controller.registry-unavailable");
+export function registryRoute(path: string): string {
+  return path.split("?")[0]!.replace(/^\/operator\/orders\/[^/]+/, "/operator/orders/:order");
+}
+function failureCode(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : null;
+}
+function errorName(value: unknown): string | null {
+  return value instanceof Error && /^[A-Za-z]{1,64}$/.test(value.name) ? value.name : null;
+}
+
 export class HttpRegistry implements RegistryPort {
   readonly boundEntries = true;
   private readonly origin: string;
@@ -88,11 +107,14 @@ export class HttpRegistry implements RegistryPort {
     const self = this;
     return Effect.gen(function* () {
       const credential = yield* self.credential;
+      let phase: RegistryUnavailable["phase"] = "request", status: number | null = null, started = 0;
       return yield* Effect.tryPromise({ try: async () => {
         if (credential.length < 32 || credential.length > 4096 || /\s/.test(credential)) refuse("invalid controller operator credential", "invalid");
+        started = performance.now();
         const response = await fetch(self.origin + path, { method: payload === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(self.timeout),
           headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
           ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
+        status = response.status; phase = "body";
         const chunks: Uint8Array[] = []; let size = 0;
         if (response.body) {
           const reader = response.body.getReader();
@@ -103,9 +125,19 @@ export class HttpRegistry implements RegistryPort {
             }
           } finally { reader.releaseLock(); }
         }
+        phase = "decode";
         if (response.status !== 200) refuse("controller registry operation refused", response.status >= 500 ? "unavailable" : "refused");
         return strictJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-      }, catch: error => error instanceof ControllerError ? error : new ControllerError({ code: "unavailable", message: "controller registry response unavailable" }) });
+      }, catch: error => {
+        if (error instanceof ControllerError) return error;
+        if (registryUnavailable.hasSubscribers) {
+          const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+          registryUnavailable.publish({ route: registryRoute(path), phase, elapsedMs: Math.round(performance.now() - started), status,
+            error: errorName(error) ?? "unknown", cause: errorName(cause),
+            code: failureCode((cause as { code?: unknown } | undefined)?.code) ?? failureCode((error as { code?: unknown }).code) } satisfies RegistryUnavailable);
+        }
+        return new ControllerError({ code: "unavailable", message: "controller registry response unavailable" });
+      } });
     });
   }
   lookup(b: Batch): Result<Lookup> {

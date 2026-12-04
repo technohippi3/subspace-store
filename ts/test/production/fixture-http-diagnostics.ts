@@ -1,5 +1,8 @@
 import { channel } from "node:diagnostics_channel";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { TestContext } from "node:test";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { registryUnavailable, type RegistryUnavailable } from "../../src/controller/registry-client.ts";
 
 interface HttpEvent {
   request: { method: string; path: string };
@@ -33,5 +36,34 @@ export function traceFixtureHttp(t: TestContext) {
   }
   listen("trailers", finish);
   listen("error", finish);
+  subscriptions.push(recordRegistryFailures("parent", row => t.diagnostic(JSON.stringify(row))));
   t.after(() => { for (const unsubscribe of subscriptions) unsubscribe(); });
+}
+
+/** Records each collapsed registry failure in this process with its role. */
+export type RegistryFailureRow = RegistryUnavailable & { registryUnavailable: string; loopStallMs: number };
+/** loopStallMs is this process's longest event-loop stall since its previous
+ * HTTP response completed. A stall past a server's keep-alive timeout lets the
+ * client reuse a connection the server is closing. */
+export function recordRegistryFailures(role: string, write: (row: RegistryFailureRow) => void) {
+  const delay = monitorEventLoopDelay({ resolution: 10 }); delay.enable();
+  const completed = channel("undici:request:trailers"), reset = () => delay.reset();
+  completed.subscribe(reset);
+  const listener = (message: unknown) => {
+    const loopStallMs = Number.isFinite(delay.max) ? Math.round(delay.max / 1e6) : 0;
+    write({ registryUnavailable: role, ...(message as RegistryUnavailable), loopStallMs });
+  };
+  registryUnavailable.subscribe(listener);
+  return () => { registryUnavailable.unsubscribe(listener); completed.unsubscribe(reset); delay.disable(); };
+}
+/** A child controller process appends its records to this file, keeping stdout machine-readable. */
+export const REGISTRY_TRACE_FILE = "SUBSPACE_REGISTRY_TRACE_FILE";
+export function recordChildRegistryFailures(role: string) {
+  const file = process.env[REGISTRY_TRACE_FILE];
+  if (file) recordRegistryFailures(role, row => appendFileSync(file, JSON.stringify(row) + "\n", { mode: 0o600 }));
+}
+/** Reports the records a child wrote, if any, as diagnostics of the parent test. */
+export function reportChildRegistryFailures(t: TestContext, file: string) {
+  if (!existsSync(file)) return;
+  for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) t.diagnostic(line);
 }

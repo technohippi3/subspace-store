@@ -11,9 +11,11 @@ import { nativeClient, readNative } from "./controller-preparation-native.ts";
 import { batches } from "./controller-rebuild-fixture.ts";
 import { credential } from "./entry-http-fixture.ts";
 import { delegate } from "./controller-port-fixture.ts";
+import { recordChildRegistryFailures } from "./fixture-http-diagnostics.ts";
 
 const [root, operator, native, operation, mode = "continue", bid = "b1"] = process.argv.slice(2);
 if (!root || !operator || !native || !operation) throw Error("invalid preparation crash arguments");
+recordChildRegistryFailures(`child:${operation}:${mode}`);
 class Journal extends FileControllerJournal {
   override append(value: Batch): void {
     if (mode === "before-committed-ack" && value.state === "committed_local") process.exit(9);
