@@ -10,16 +10,20 @@ auctions, proof eligibility, open catalog, bulk import and space archiving are
 deferred. The operator chooses prices, admission limits, fees and the risk
 budget. The specification in [docs/spec/](docs/spec/) is authoritative.
 
-## Current release candidate
+## Current migration state
 
 The pilot store is TypeScript with Effect and explicit state machines. The
-Python controller and attended runner ship with it during the transition;
-the older Python store remains the owner-only behavioral baseline. The
-[port plan](docs/spec/PORT-PLAN.md) records that boundary and the later removal
-of Python.
+corrected release requirement is an all-TypeScript first-party implementation
+with Python unavailable during pilot qualification. The Python controller,
+attended runner, installer tooling and project-owned Rust exporter/verifier are
+behavioral references and migration inputs, not release dependencies. The
+[port plan](docs/spec/PORT-PLAN.md) records that requirement, and the
+[migration inventory and readiness review](docs/TYPESCRIPT-MIGRATION-INVENTORY.md#pilot-readiness-review-2026-12-02)
+records the remaining work and test evidence. There is currently no qualified
+pilot release candidate.
 
-The pilot production gate requires executable coverage for every applicable
-case. Source tests cover the shipped store/controller combination, recovery,
+The final pilot production gate requires executable TypeScript coverage for every applicable
+case. The corrected discovery gate currently blocks release because the Python-covered controller and runner cases do not yet have TypeScript replacements. Source tests cover the shipped store/controller combination, recovery,
 seller operations, browser transport and native packaging. Isolated regtest
 runs also exercise real Core, Spaces, subs, libveritas and a local relay; their
 scope and limitations are in [regtest/REPORT.md](regtest/REPORT.md). Source
@@ -60,12 +64,12 @@ explicit network and wallet identity and starts paused. Installed operators
 use the generated configuration and native wrapper commands, rather than the
 legacy example files.
 
-[controller/](controller/) owns issuance intents, bound batches, broadcasts,
-commitment/certificate verification and coordinated snapshots.
-[runner/](runner/) is the attended command boundary over the TypeScript store
-and native services. The runner selects `store.implementation: "typescript"`
-explicitly; it does not fall back to the Python store. Runtime polling and
-status reads never authorize an unattended refund send.
+[controller/](controller/) is the Python behavioral reference for issuance
+intents, bound batches, broadcasts, commitment/certificate verification and
+coordinated snapshots. [runner/](runner/) is the Python attended-runner
+reference. Their TypeScript replacements must preserve the same uncertainty
+and recovery guarantees before a release freeze can be proposed. Runtime
+polling and status reads never authorize an unattended refund send.
 
 [deploy/](deploy/) owns signed assembly, installation/update/recovery, systemd
 ownership, scoped secret retrieval, HTTPS, the encrypted recovery client and
@@ -83,9 +87,11 @@ pinned native harness, upstream patches and run reports.
 
 ## Development checks
 
-Run tooling from this checkout. Use Node 24.14.0, Python 3.12 and Rust 1.94.1.
+Run tooling from this checkout. During migration use Node 24.14.0, Python 3.12
+and Rust 1.94.1; the release target must not depend on Python or project-owned
+Rust tooling.
 The default TypeScript suite also executes native-package fixtures: it needs
-Linux `flock`, a working Docker daemon, QEMU, `genisoimage`, OpenSSH, `gpgv` and
+Linux `flock` and bubblewrap, a working Docker daemon, QEMU, `genisoimage`, OpenSSH, `gpgv` and
 the Ubuntu cloud image keyring. CI's exact prerequisites and pinned native
 build preparation are in [.github/workflows/model.yml](.github/workflows/model.yml).
 The guest and build inputs are fetched and verified during preparation.
