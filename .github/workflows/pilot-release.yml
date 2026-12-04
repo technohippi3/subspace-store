@@ -27,6 +27,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client gpgv ubuntu-cloudimage-keyring bubblewrap
           docker info > /dev/null
+      - name: Allow the Python-free sandbox to start the fixtures' own sandboxes
+        # GitHub's Ubuntu image lets bubblewrap create a user namespace but
+        # refuses another one from inside it. The Python-free run starts the
+        # runner and seller fixtures' sandboxes inside its own. Production
+        # code does not use bubblewrap.
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install pinned native compiler
         run: rustup toolchain install 1.94.1 --profile minimal
       - name: Install pinned TypeScript dependencies
