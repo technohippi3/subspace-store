@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { BatchDatabase } from "./database.ts";
 import { checked, refuse } from "./errors.ts";
-import { latest, type ControllerJournal } from "./journal.ts";
+import { journalEvidence, latest, type ControllerJournal } from "./journal.ts";
 import { batch, possibleSend, sameIdentity, type Batch } from "./records.ts";
 import type { OrderBinding, Result } from "./ports.ts";
 import type { PreparationPorts } from "./preparation-ports.ts";
@@ -16,7 +16,7 @@ export function abortPreparation(db: BatchDatabase, journal: ControllerJournal, 
     const barrier = new PreparationBarrier(journal), reader = new PreparationReadback(ports);
     const b = yield* checked("check abort history", () => {
       upgradeAbortHistory(journal);
-      const entries = journal.entries(); db.requireRestored(new Set(latest(entries).keys()));
+      const entries = journal.entries(); db.requireRestored(new Set(latest(entries).keys()), journalEvidence(entries));
       const b = db.get(bid), state = barrier.state(), prior = state.aborted.get(bid);
       const same = (r: { bid: string; space: string; members: string[]; digest: string }) =>
         r.bid === bid && r.space === b.space && r.digest === b.digest && r.members.join() === b.members.join();

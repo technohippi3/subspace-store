@@ -45,7 +45,7 @@ class Rpc:
     return dict(txid=params[0],blockhash='e'*64,vin=[dict(txid=parent,vout=int(vout))],vout=[])
    if params[0]!=txid or not x.get('known'):raise LookupError('recorded transaction absent')
    if len(params)==1:return '00'
-   return dict(txid=txid,hex='00',vin=[dict(txid=parent,vout=int(vout))],vout=[dict(scriptPubKey=dict(hex='6a20'+x['root']))],
+   return dict(txid=txid,hex='00',vin=[dict(txid=parent,vout=int(vout))],vout=[dict(scriptPubKey=dict(hex='6a5220'+x['root']))],
      **(dict(blockhash='b'*64,confirmations=tip-height+1) if height is not None else {}))
   if method=='getblockheader':
    if params[0]=='e'*64:return dict(height=x.get('conflictHeight',290),confirmations=tip-x.get('conflictHeight',290)+1 if x.get('conflictActive') else -1)
@@ -56,7 +56,7 @@ class Rpc:
    return {}
   if method=='walletlisttransactions':return [dict(txid=txid,block_height=height)] if x.get('known') else []
   if method=='walletgetinfo':return dict(tip=tip)
-  if method=='decoderawtransaction':return dict(txid=txid,vin=[dict(txid=parent,vout=int(vout))],vout=[dict(scriptPubKey=dict(hex='6a20'+x['root']))])
+  if method=='decoderawtransaction':return dict(txid=txid,vin=[dict(txid=parent,vout=int(vout))],vout=[dict(scriptPubKey=dict(hex='6a5220'+x['root']))])
   if method=='sendrawtransaction':
    s=state();s.setdefault('raw_sends',[]).append(params[0]);save(s);x['known']=True;x['mempool']=True;cfg_file.write_text(json.dumps(x));return txid
   raise AssertionError((method,params))

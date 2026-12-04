@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import type { BatchDatabase } from "./database.ts";
 import { checked, ControllerError, refuse } from "./errors.ts";
-import { latest, type ControllerJournal } from "./journal.ts";
+import { journalEvidence, latest, type ControllerJournal } from "./journal.ts";
 import type { ControllerPorts, Lookup, OrderBinding, Result } from "./ports.ts";
 import { batch, failedMembers, possibleSend, sameIdentity, type Batch } from "./records.ts";
 import { failedSet, nativeHandle, orderBinding, successorDigest } from "./rebuild-records.ts";
@@ -29,7 +29,7 @@ export class KnownUnsentRelease {
       requirePreparationIdle(this.journal);
       if (preparationHistory(this.journal.entries()).aborted.has(bid)) refuse("preparation was aborted; only abort completion may resume", "restore_required");
       // An outage refuses before any local progress or stale journal append.
-      const entries = this.journal.entries(); this.db.requireRestored(new Set(latest(entries).keys()));
+      const entries = this.journal.entries(); this.db.requireRestored(new Set(latest(entries).keys()), journalEvidence(entries));
       settleRestart(this.db, this.journal);
       const b = this.db.get(bid), acknowledged = latest(entries).get(bid);
       if (possibleSend(b) || acknowledged && possibleSend(acknowledged) || entries.some(event => event.kind === "batch" &&
@@ -204,7 +204,12 @@ export class KnownUnsentRelease {
           refuse("successor journal differs; reconciliation required before completion");
         self.journal.append(child);
       });
-      yield* self.acknowledge(b.bid); return children[0]?.bid ?? null;
+      const acknowledged = yield* checked("inspect retired parent acknowledgment", () => {
+        const current = self.db.get(b.bid), acked = latest(self.journal.entries()).get(b.bid);
+        return !!acked && Object.entries(current).every(([key, value]) => JSON.stringify(value) === JSON.stringify(acked[key as keyof Batch]));
+      });
+      if (!acknowledged) yield* self.acknowledge(b.bid);
+      return children[0]?.bid ?? null;
     });
   }
 }

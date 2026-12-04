@@ -67,7 +67,7 @@ HTTP 200; an unacknowledged local change returns 503 and can be retried.
 Neither allocates an address. Malformed, duplicate, escaped and unknown
 members refuse before mutation. Listing updates affect the existing price
 rules and do not rewrite quoted or converted prices. These narrow routes
-support the regtest harness and future seller CLI. Reservations, withdrawal,
+support the regtest harness and the shipped seller CLI. Reservations, withdrawal,
 per-space pause and catalog modes remain separate planned work.
 
 ## Qualification
@@ -78,7 +78,7 @@ They qualify wiring, role isolation, credential rotation, polling, failure
 cleanup and restart, not real Spaces proofs. `run-typescript-sale.sh`
 separately drives fresh fixture wallets in a loopback-only namespace with
 real Core 31.2, spaced, subs, libveritas and a local relay. That scenario
-uses the buyer JSON API and shipped attended runner, and records exact
+uses the buyer JSON API and shipped seller refund commands, and records exact
 source hashes and crash/restart checks. `ATTENDED-REFUNDS.md` now extends
 it through cancellation and a real attended refund received by the buyer.
 `RECONCILIATION.md` extends it through application/controller/subs restore

@@ -64,7 +64,9 @@ incident history is invalid stored state, not a silent recovery outcome.
 
 Authenticated `POST /operator/deliveries/lookup` accepts exactly entry, root,
 oids, delegate and oid. Its exact reply is oid, entry, revision, nullable
-certificateHash, boolean fulfilled and acknowledged. The acknowledgment
+certificateHash, boolean fulfilled and acknowledged. The certificate evidence
+concerns the requested entry and order; a rebatched order's replacement
+certificate is not evidence for its superseded entry. The acknowledgment
 concerns the current certificate's bound records, not cache presence or
 mere historical fulfillment.
 
@@ -82,10 +84,20 @@ never falls back to anonymous fulfillment.
 
 ## Evidence and remaining work
 
-The independent model imports no production code. Shipped publisher/client
-and real store tests use recording subs/relay/spaced RPCs and a recording
-verifier: these prove ordering/recovery, not real relay or cryptographic
-verification. Core regtest separately checks sticky fulfillment and
+The independent model imports no production code. Shipped publisher/client,
+TypeScript controller and real store tests use recording subs/relay/spaced RPCs
+and recording verifier results: these prove ordering/recovery, not real relay
+or cryptographic verification. The TypeScript controller checks the original root at its mined height.
+For a later root it verifies inclusion at the claimed height and waits
+for 150 blocks of depth, 144 blocks of anchor coverage and a sovereign
+recipient before the store callback. Its recovery tests use real SQLite and journals with a
+recording relay to prove exact journal ordering, unacknowledged fulfillment
+recovery and immutable first receipts. A normalized recording publication port
+now proves invalid-input suppression, chain continuity, journal-before-call
+ordering and final-status interpretation; it is not a real Spaces `/publish`
+adapter, so publish-reply loss, safe re-publication and external
+no-republication evidence still belong to the later publication port. Core
+regtest separately checks sticky fulfillment and
 checkpoint loss with actual chain ancestry and mock Spaces/relay metadata.
 A full TypeScript sale through the real Spaces stack, relay and libveritas
 remains a gate, alongside supersession and whole-application recovery.

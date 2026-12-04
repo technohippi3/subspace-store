@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
 
 export interface Call { id: string; method: string; params: unknown[]; path: string }
-export interface Reply { result?: unknown; code?: number; status?: number; raw?: string; id?: string; location?: string }
+export interface Reply { result?: unknown; code?: number; message?: string; status?: number; raw?: string; id?: string; location?: string }
 export async function rpcFixture(t: TestContext, handler: (call: Call) => Reply | Promise<Reply>) {
   const root = mkdtempSync(join(tmpdir(), "core-rpc-")), cookiePath = join(root, "cookie");
   writeFileSync(cookiePath, `__cookie__:${randomUUID()}`, { mode: 0o600 });
@@ -26,7 +26,7 @@ export async function rpcFixture(t: TestContext, handler: (call: Call) => Reply 
         response.writeHead(result.status ?? 200, result.location ? { Location: result.location } : {});
         response.end(result.raw ?? JSON.stringify({ jsonrpc: "2.0", id: result.id ?? input.id,
           ...(result.code === undefined ? { result: result.result ?? null } :
-            { error: { code: result.code, message: "simulated Core failure" } }) }));
+            { error: { code: result.code, message: result.message ?? "simulated Core failure" } }) }));
       } catch { end(response); }
     })();
   });
@@ -49,9 +49,9 @@ export function nodeFixture(t: TestContext) {
     txids: [txid], conf: 2, mempool: true, mempoolCode: -5,
     outputs: [{ n: 0, value: 0.000006, scriptPubKey: { hex: script } },
       { n: 1, value: 0.000004, scriptPubKey: { hex: script } }],
-    mutate: null as ((call: Call) => Reply | undefined) | null };
-  return rpcFixture(t, call => {
-    const changed = state.mutate?.(call); if (changed) return changed;
+    mutate: null as ((call: Call) => Reply | Promise<Reply | undefined> | undefined) | null };
+  return rpcFixture(t, async call => {
+    const changed = await state.mutate?.(call); if (changed) return changed;
     switch (call.method) {
       case "getblockhash": return { result: call.params[0] === 0 ? (state.chain === "main" ? "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f" : "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206") : block };
       case "listdescriptors": return { result: { descriptors: [{desc:"tr(mock-public-expression/*)#fixture",active:true,internal:false}] } };

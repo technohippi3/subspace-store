@@ -28,9 +28,17 @@ export class RecoveryCommand {
     const input = JSON.stringify(request);
     if (Buffer.byteLength(input) > 24 * 1024 * 1024) throw Error('recovery request exceeds bounds');
     const result = spawnSync(this.node, [this.client, '--config', this.config], {
-      input, timeout: 30_000, maxBuffer: 24 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'],
+      input, timeout: (request as { op?: unknown }).op === 'snapshot-get' || (request as { op?: unknown }).op === 'snapshot-put' ? 300_000 : 30_000, maxBuffer: 24 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'],
     });
-    if (result.error || result.status !== 0) throw Error('off-host recovery unavailable');
+    if (result.error || result.status !== 0) {
+      const operation = typeof (request as { op?: unknown }).op === 'string' && /^[a-z-]{1,64}$/.test((request as { op: string }).op) ? (request as { op: string }).op : 'unknown';
+      let code = 'unavailable';
+      try {
+        const row = JSON.parse(result.stdout.toString()) as { ok?: unknown; code?: unknown };
+        if (row.ok === false && typeof row.code === 'string' && /^[a-z-]{1,64}$/.test(row.code)) code = row.code;
+      } catch { /* keep the sanitized fallback */ }
+      throw Error(`off-host recovery unavailable operation=${operation} code=${code}`);
+    }
     try {
       const value = JSON.parse(result.stdout.toString()) as { ok?: unknown };
       if (value.ok !== true) throw Error();

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { checked, refuse } from "./errors.ts";
 import type { OrderBinding, Result } from "./ports.ts";
 import type { PreparationPorts } from "./preparation-ports.ts";
-import { commitFact, handleFact, pageFact, pipelineFact, type StagedHandle } from "./preparation-facts.ts";
+import { commitFact, handleFact, pageFact, pipelineFact, type PipelineFact, type StagedHandle } from "./preparation-facts.ts";
 import { hash, type Batch } from "./records.ts";
 
 /** Complete, bounded public native readback. No head/root absence on transport failure. */
@@ -71,17 +71,30 @@ export class PreparationReadback {
       yield* self.members(b, bindings, null);
     });
   }
-  committed(b: Batch, bindings: readonly OrderBinding[], root: string): Result<void> {
+  /** Exact member, complete root membership, current-head and post-member reread checks. */
+  committed(b: Batch, bindings: readonly OrderBinding[], root: string): Result<PipelineFact> {
     const self = this; return Effect.gen(function* () {
       yield* self.members(b, bindings, root);
-      const staged = yield* self.staged(b.space), raw = yield* self.ports.native.pipeline(b.space);
+      const staged = yield* self.staged(b.space);
       const committed = (yield* self.list(b.space, "committed")).filter(h => h.commitment_root === root);
-      const pipeline = yield* checked("decode committed pipeline", () => pipelineFact(raw));
+      const raw = yield* self.ports.native.pipeline(b.space), pipeline = yield* checked("decode committed pipeline", () => pipelineFact(raw));
       yield* checked("confirm local commitment readback", () => {
         const expected = new Map(bindings.map(o => [o.name.split("@")[0]!, o.recipient_spk]));
         if (pipeline.root !== root || pipeline.txid !== null || !pipeline.pending || staged.some(h => expected.has(h.name)) ||
-            committed.length !== expected.size || committed.some(h => h.parked || expected.get(h.name) !== h.script_pubkey))
+            committed.length !== expected.size || committed.some(h => h.parked || h.commitment_idx !== pipeline.commitmentIdx || expected.get(h.name) !== h.script_pubkey))
           refuse("local commitment root or staged readback differs; reconciliation required", "restore_required");
+      });
+      return pipeline;
+    });
+  }
+  proving(b: Batch, bindings: readonly OrderBinding[], root: string): Result<PipelineFact & { pendingProofs: number; proofIndex: number | null; provingJobActive: boolean; proofTotal?: number | null }> {
+    const self = this; return Effect.gen(function* () {
+      const pipeline = yield* self.committed(b, bindings, root);
+      return yield* checked("require complete native proving evidence", () => {
+        if (typeof pipeline.pendingProofs !== "number" || typeof pipeline.provingJobActive !== "boolean" ||
+            !Object.hasOwn(pipeline, "proofIndex") || pipeline.pendingProofs === 0 && pipeline.provingJobActive)
+          refuse("invalid native proving pipeline", "invalid");
+        return pipeline as PipelineFact & { pendingProofs: number; proofIndex: number | null; provingJobActive: boolean; proofTotal?: number | null };
       });
     });
   }

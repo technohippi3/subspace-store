@@ -1,7 +1,8 @@
 # Attended TypeScript refunds over HTTP
 
 This connects the existing refund policy, reservation, signing and sender
-components to the TypeScript operator API and shipped attended runner.
+components to the TypeScript operator API and the refund operations of the
+shipped TypeScript seller command.
 It changes no fee, credit, settlement or cancellation rule. The independent
 pilot model and refund-family model remain the governing economic checks.
 The Python store keeps its frozen baseline protocol. Runtime polling never
@@ -74,11 +75,11 @@ fee/charge conservation, including rejection of booleans as money. It never
 falls back to the Python protocol. The attended commands are:
 
 ```text
-python3 -m runner <config> refund <oid> --cause buyer
-python3 -m runner <config> refund <oid> --kind excess --cause buyer
-python3 -m runner <config> refund <oid> --cause merchant
-python3 -m runner <config> refund-status <gid>
-python3 -m runner <config> broadcast-refund <gid> --txid <reviewed-txid> --confirm <gid>
+node ts/src/seller.ts <config> refund <oid> --cause buyer
+node ts/src/seller.ts <config> refund <oid> --kind excess --cause buyer
+node ts/src/seller.ts <config> refund <oid> --cause merchant
+node ts/src/seller.ts <config> refund-status <gid>
+node ts/src/seller.ts <config> broadcast-refund <gid> --txid <reviewed-txid> --confirm <gid>
 ```
 
 Preparation defaults to cancellation but TypeScript always requires cause.
@@ -91,17 +92,24 @@ its reviewed receipt; a response mismatch is an uncertain outcome to inspect,
 not a reason to build another refund. Python's earlier command behavior stays
 unchanged; the new options/inspection require TypeScript. Operator
 cancellation, fee-bump/rebuild CLI commands and whole-host recovery remain
-separate work. Buyer cancellation already uses the opaque checkout link.
+separate work. The seller command wires the TypeScript refund runner seam into
+the operator-facing CLI. It proves explicit argument gating, bound endpoint
+selection, strict receipt shape/accounting validation and current-receipt
+rechecking. It does not yet implement operator cancellation, fee-bump or
+rebuild commands. Buyer cancellation already uses the opaque checkout link.
 
 ## Qualification
 
 Production HTTP/runner tests use real SQLite, journals and listeners with
 recording wallet adapters. They cover lost replies, restart, journal loss,
-stale confirmations and strict client receipts. These are not real Bitcoin
-transactions. Isolated Core qualification separately drives the standalone
+stale confirmations and strict client receipts. The operator-flow test enters
+through the actual seller child process, cancels through the private buyer
+link, inspects the prepared refund, recovers it across store restart, and
+retries a dropped broadcast reply without another send. These are not real
+Bitcoin transactions. Isolated Core qualification separately drives the standalone
 process through real signing, capped buyer fees plus merchant remainder,
 explicit send, retry, settlement and restart. The full Spaces-stack harness
-also includes a buyer cancellation and attended runner refund into its
+also includes a buyer cancellation and seller-command refund into its
 fresh buyer wallet. Full-stack comparisons are fixed spec assertions, not
 independent model execution. Their metadata and report fields say so.
 `regtest/REPORT.md` records actual run results. Neither

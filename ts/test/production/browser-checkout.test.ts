@@ -12,12 +12,12 @@ import { restoreApplication } from "../../src/application/recovery.ts";
 import { ApplicationError } from "../../src/application/records.ts";
 import { DurableStore } from "../../src/storage/store.ts";
 import type { Json } from "../../src/storage/codec.ts";
-import { CERTIFICATE_LIMIT } from "../../src/application/certificate-cache.ts";
+import { CERTIFICATE_LIMIT, certificateHash } from "../../src/application/certificate-cache.ts";
 import { fixture, invoice, payment, script, setup, use } from "./application-fixture.ts";
 import { certificateFixture } from "./certificate-fixture.ts";
 import { sendingFixture, tipHash } from "./refund-sending-fixture.ts";
 import { armed } from "./commitment-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 import { controllerFixture } from "./reconciliation-fixture.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
@@ -189,8 +189,9 @@ test("C9: every browser response is private, scriptless, unframeable and escapes
   }));
 });
 test("C10: kept large certificate bytes retain exact download while authenticated delivery alone gets the larger body bound", async (t) => {
-  const bytes = readFileSync(new URL("../../../regtest/evidence/combined-20261107T113909Z-345992/017-b7/five@test10000.message.bin", import.meta.url));
+  const bytes = readFileSync(new URL("../fixtures/certificate-export/017-b7/five@test10000.message.bin", import.meta.url));
   assert.equal(bytes.length, 226_511);
+  assert.equal(certificateHash(bytes), "4a5594d12688904c57ff21cf8e16c8ce593c96f8a4f04a3ac8541dd64c5cf10d");
   const f = certificateFixture(t);
   await use(f, store => Effect.gen(function* () {
     const tokens = yield* f.prepare(store), listener = yield* serve(store), operator = yield* serveOperator(store, Effect.succeed(credential));

@@ -6,7 +6,7 @@ import { entryOk, members, orderById, orderIds } from "./entry.ts";
 import { reconcile } from "./monitor.ts";
 import { BoundEntries } from "./bound-entries.ts";
 import { Commitments } from "./commitments.ts";
-import { Certificates, type CertificateChain } from "./certificates.ts";
+import { acknowledgedCertificate, Certificates, type CertificateChain } from "./certificates.ts";
 import type { CertificateCache } from "./certificate-cache.ts";
 import { Deliveries } from "./deliveries.ts";
 import { Supersessions, type SupersessionChain } from "./supersessions.ts";
@@ -74,8 +74,13 @@ export class IssuanceRegistry {
       const { state } = yield* c.load(), order = yield* checked(() => orderById(state, id));
       yield* c.storage.flush();
       const saved = yield* c.storage.acknowledged("sales_order", id);
+      const certificate = state.certificates.find(v => v.oid === id), commitment = certificate ?
+        state.commitments.find(v => v.entry === certificate.entry) : undefined;
       return { acknowledged: !!saved && JSON.stringify(saved.value) === JSON.stringify(order) &&
-        (yield* c.storage.confirm(saved.seq)) };
+        (yield* c.storage.confirm(saved.seq)), status: order.status,
+        certificateValid: certificate?.valid ?? false, certificateRevision: certificate?.revision ?? null,
+        commitmentRevision: commitment?.revision ?? null,
+        certificateAcknowledged: yield* acknowledgedCertificate(c, state, id) };
     }));
   }
   setPending(value: unknown) {

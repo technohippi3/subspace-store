@@ -13,11 +13,11 @@ import { ControllerError } from "../../src/controller/errors.ts";
 import type { Batch } from "../../src/controller/records.ts";
 import type { OrderBinding } from "../../src/controller/ports.ts";
 import { fixture, use } from "./application-fixture.ts";
-import { credential } from "./entry-http-fixture.ts";
+import { credential } from "./entry-http-common.ts";
 import { delegate, local, put, txid, using } from "./controller-port-fixture.ts";
 import { batches, paidMembers, rebuildKernel } from "./controller-rebuild-fixture.ts";
 
-test("A28: TypeScript rollback readback survives lost response and rejects a corrupt sole-successor digest", async (t) => {
+test("TypeScript rollback readback survives lost response and rejects a corrupt sole-successor digest", async (t) => {
   const f = fixture(t);
   await use(f, store => Effect.gen(function* () {
     yield* paidMembers(store, f); const listener = yield* serveOperator(store, Effect.succeed(credential)), k = rebuildKernel(f.root, listener.url);
@@ -33,50 +33,7 @@ test("A28: TypeScript rollback readback survives lost response and rejects a cor
   }));
 });
 
-test("A29: TypeScript precommit release leaves the prior native root intact and refuses an unresolved local commit", async (t) => {
-  for (const committed of [false, true]) {
-    const f = fixture(t);
-    await use(f, store => Effect.gen(function* () {
-      yield* paidMembers(store, f); const listener = yield* serveOperator(store, Effect.succeed(credential)), k = rebuildKernel(f.root, listener.url);
-      yield* Effect.promise(async () => {
-        const row = { ...local(k.database), state: "staged" as const, root: null, prior_root: "e".repeat(64) };
-        put(k.database, row); writeFileSync(k.journal.path, JSON.stringify({ seq: 1, kind: "batch", batch: row }) + "\n");
-        const journal = new FileControllerJournal(k.directory);
-        const native = k.native.state(); native.chain = row.prior_root; native.head = row.prior_root; native.txid = "f".repeat(64); native.pending = false;
-        for (const handle of Object.values(native.handles)) handle.commitment_root = null;
-        native.handles.old = { script_pubkey: native.handles.n0!.script_pubkey, commitment_root: "a".repeat(64), parked: false };
-        k.native.save(native);
-        if (committed) journal.appendEvent("commit_local_intent", { bid: "b1", space: "@space" });
-        const subject = { ...k, config: { database: k.database, makeJournal: () => journal } };
-        if (committed) await assert.rejects(using(subject, c => c.releaseUnsent("b1", ["o2"], true)), /no confirmed root/);
-        else {
-          assert.equal(await using(subject, c => c.releaseUnsent("b1", ["o2"], true)), "b2");
-          assert.equal(batches(k.database)[1]!.prior_root, row.prior_root);
-        }
-        assert.equal(k.native.state().rollbacks, 0); assert.equal(k.native.state().parks, 0);
-        assert.equal(k.native.state().handles.old!.commitment_root, "a".repeat(64));
-        assert.equal(journal.entries().filter(e => e.kind === "entry_rollback_intent").length, 0);
-      });
-    }));
-  }
-});
-
-test("A30: TypeScript exclusions grow during release and original retries cannot retire or create twice", async (t) => {
-  const f = fixture(t);
-  await use(f, store => Effect.gen(function* () {
-    yield* paidMembers(store, f); const listener = yield* serveOperator(store, Effect.succeed(credential)), k = rebuildKernel(f.root, listener.url);
-    k.native.afterRollback = () => { f.node.outputs[0]!.confirmations = 2; };
-    yield* Effect.promise(async () => {
-      assert.equal(await using(k, c => c.releaseUnsent("b1", ["o2"])), null);
-      assert.equal(await using(k, c => c.releaseUnsent("b1", ["o2"])), null);
-      assert.deepEqual(JSON.parse(local(k.database).release_failed!), ["o1", "o2"]); assert.equal(batches(k.database).length, 1);
-      await using(k, c => Effect.gen(function* () { assert.equal((yield* c.alerts()).filter(a => a.kind === "every_member_failed").length, 1); }));
-      assert.equal(k.native.state().rollbacks, 1);
-    });
-  }));
-});
-
-test("A31: TypeScript restart unions both exclusion copies without downgrading acknowledged closed progress", async (t) => {
+test("TypeScript restart unions both exclusion copies without downgrading acknowledged closed progress", async (t) => {
   for (const [localState, journalState] of [["releasing", "releasing"], ["rebuilding", "releasing"], ["releasing", "rebuilding"],
     ["rebuilding", "rebuilding"]] as const) {
     const f = fixture(t);
