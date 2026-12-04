@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -10,7 +10,7 @@ import { Cause, Effect, Exit } from "effect";
 import { ControllerError } from "../../src/controller/errors.ts";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { credential } from "./entry-http-fixture.ts";
-import { recordRegistryFailures, REGISTRY_TRACE_FILE, type RegistryFailureRow } from "./fixture-http-diagnostics.ts";
+import { recordRegistryFailures, REGISTRY_TRACE_FILE, traceFixtureHttp, type RegistryFailureRow } from "./fixture-http-diagnostics.ts";
 
 type Row = RegistryFailureRow;
 const listen = (server: Server) => new Promise<number>(done => server.listen(0, "127.0.0.1", () => {
@@ -71,10 +71,41 @@ test("registry diagnostics report an event-loop stall since the previous complet
   await failure(new HttpRegistry(`http://127.0.0.1:${port}`, Effect.succeed(credential)).converted());
   assert.equal(rows.length, 1); assert.equal(rows[0]!.route, "/operator/orders");
   assert(rows[0]!.loopStallMs < 400, `unexpected stall ${rows[0]!.loopStallMs}`);
-  // A synchronous stall, as a slow fsync would cause, before a request that completes nothing.
+  // A synchronous stall, as a slow fsync would cause, right after a completed response and
+  // with no loop turn before the next request fails.
   const end = Date.now() + 450; while (Date.now() < end) { /* stall */ }
   await failure(new HttpRegistry(`http://127.0.0.1:${refused}`, Effect.succeed(credential)).converted());
   assert.equal(rows.length, 2); assert(rows[1]!.loopStallMs >= 400, `stall not recorded: ${rows[1]!.loopStallMs}`);
+});
+
+test("fixture HTTP traces show whether a failed request reused a pooled connection and how long it was idle", async (t) => {
+  const lines: string[] = [], cleanups: (() => void)[] = [];
+  traceFixtureHttp({ name: "probe", diagnostic: (line: string) => lines.push(line), after: (f: () => void) => cleanups.push(f) } as unknown as TestContext);
+  t.after(() => { for (const f of cleanups) f(); });
+  let served = 0;
+  const server = createServer((request, response) => {
+    request.resume(); served += 1;
+    // The first request on each connection is answered and kept alive; the second is cut off.
+    if ((request.socket as { served?: number }).served) { request.socket.destroy(); return; }
+    (request.socket as { served?: number }).served = 1;
+    request.on("end", () => { response.writeHead(200, { "Content-Type": "application/json" }); response.end('{"acknowledged":true}'); });
+  });
+  const port = await listen(server), refused = await refusedPort(); t.after(() => close(server));
+  const registry = new HttpRegistry(`http://127.0.0.1:${port}`, Effect.succeed(credential));
+  // The first request is answered; after a pause the pooled connection is reused and cut off.
+  assert.equal(await Effect.runPromise(registry.pending(["o1"])), true);
+  await new Promise(done => setTimeout(done, 50));
+  await failure(registry.pending(["o1"]));
+  await failure(new HttpRegistry(`http://127.0.0.1:${refused}`, Effect.succeed(credential)).batchable("o9182736455"));
+  const rows = lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(row => "fixtureHttp" in row);
+  assert.equal(served, 2); assert.equal(rows.length, 2);
+  const [reused, unconnected] = rows as [Record<string, unknown>, Record<string, unknown>];
+  assert.equal(reused.path, "/operator/pending"); assert.equal(reused.socketRequest, 2);
+  assert(typeof reused.socketIdleMs === "number" && reused.socketIdleMs >= 40); assert(typeof reused.socketAgeMs === "number");
+  assert.equal(unconnected.path, "/operator/orders/:order/batch-entry"); assert.equal(unconnected.code, "ECONNREFUSED");
+  assert.equal(unconnected.socketRequest, null); assert.equal(unconnected.socketIdleMs, null);
+  const text = lines.join("\n");
+  for (const value of [credential, "127.0.0.1", `:${port}`, "o9182736455", "acknowledged"]) assert(!text.includes(value), `trace exposes ${value}`);
 });
 
 test("registry diagnostics mask order identifiers and drop queries", async (t) => {

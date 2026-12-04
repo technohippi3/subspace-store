@@ -1,8 +1,7 @@
 import { channel } from "node:diagnostics_channel";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type { TestContext } from "node:test";
-import { monitorEventLoopDelay } from "node:perf_hooks";
-import { registryUnavailable, type RegistryUnavailable } from "../../src/controller/registry-client.ts";
+import { registryRoute, registryUnavailable, type RegistryUnavailable } from "../../src/controller/registry-client.ts";
 
 interface HttpEvent {
   request: { method: string; path: string };
@@ -11,9 +10,25 @@ interface HttpEvent {
 }
 
 /** Observe the fixture's actual fetch transport without changing its requests or deadlines. */
+/** Per-connection history, so a failure shows whether it reused a pooled
+ * connection and how long that connection had been idle. */
+interface Connection { readonly opened: number; requests: number; settled: number | null }
+interface Timing { start: number; status?: number; connection?: Connection; socketRequest?: number; socketIdleMs?: number | null; socketAgeMs?: number }
 export function traceFixtureHttp(t: TestContext) {
-  const pending = new WeakMap<HttpEvent["request"], { start: number; status?: number }>();
+  const pending = new WeakMap<HttpEvent["request"], Timing>(), connections = new WeakMap<object, Connection>();
   const subscriptions: (() => void)[] = [];
+  const sending = channel("undici:client:sendHeaders");
+  const onSend = (message: unknown) => {
+    const { request, socket } = message as { request: HttpEvent["request"]; socket: object };
+    const timing = pending.get(request); if (!timing || !socket) return;
+    const now = performance.now();
+    let connection = connections.get(socket);
+    if (!connection) { connection = { opened: now, requests: 0, settled: null }; connections.set(socket, connection); }
+    connection.requests += 1;
+    Object.assign(timing, { connection, socketRequest: connection.requests, socketAgeMs: Math.round(now - connection.opened),
+      socketIdleMs: connection.settled === null ? null : Math.round(now - connection.settled) });
+  };
+  sending.subscribe(onSend); subscriptions.push(() => sending.unsubscribe(onSend));
   function listen(name: string, handler: (event: HttpEvent) => void) {
     const events = channel("undici:request:" + name);
     const listener = (event: unknown) => handler(event as HttpEvent);
@@ -29,10 +44,12 @@ export function traceFixtureHttp(t: TestContext) {
     const timing = pending.get(request);
     if (!timing) return;
     pending.delete(request);
+    if (timing.connection) timing.connection.settled = performance.now();
     if (!error && (timing.status ?? 0) < 500 && process.env.SUBSPACE_TEST_HTTP_TRACE !== "1") return;
-    t.diagnostic(JSON.stringify({ fixtureHttp: t.name, method: request.method, path: request.path.split("?")[0],
+    t.diagnostic(JSON.stringify({ fixtureHttp: t.name, method: request.method, path: registryRoute(request.path),
       elapsedMs: Math.round(performance.now() - timing.start), status: timing.status ?? null,
-      error: error?.name ?? null, code: error?.cause?.code ?? error?.code ?? null }));
+      error: error?.name ?? null, code: error?.cause?.code ?? error?.code ?? null,
+      socketRequest: timing.socketRequest ?? null, socketAgeMs: timing.socketAgeMs ?? null, socketIdleMs: timing.socketIdleMs ?? null }));
   }
   listen("trailers", finish);
   listen("error", finish);
@@ -42,19 +59,23 @@ export function traceFixtureHttp(t: TestContext) {
 
 /** Records each collapsed registry failure in this process with its role. */
 export type RegistryFailureRow = RegistryUnavailable & { registryUnavailable: string; loopStallMs: number };
-/** loopStallMs is this process's longest event-loop stall since its previous
- * HTTP response completed. A stall past a server's keep-alive timeout lets the
+/** loopStallMs is the longest event-loop stall this process had since its
+ * previous HTTP response completed, including a stall still in progress when
+ * the failure is reported. A stall past a server's keep-alive timeout lets the
  * client reuse a connection the server is closing. */
 export function recordRegistryFailures(role: string, write: (row: RegistryFailureRow) => void) {
-  const delay = monitorEventLoopDelay({ resolution: 10 }); delay.enable();
-  const completed = channel("undici:request:trailers"), reset = () => delay.reset();
+  const tick = 10;
+  let last = performance.now(), longest = 0;
+  const timer = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last - tick); last = now; }, tick);
+  timer.unref();
+  const completed = channel("undici:request:trailers"), reset = () => { longest = 0; };
   completed.subscribe(reset);
   const listener = (message: unknown) => {
-    const loopStallMs = Number.isFinite(delay.max) ? Math.round(delay.max / 1e6) : 0;
+    const loopStallMs = Math.max(0, Math.round(Math.max(longest, performance.now() - last - tick)));
     write({ registryUnavailable: role, ...(message as RegistryUnavailable), loopStallMs });
   };
   registryUnavailable.subscribe(listener);
-  return () => { registryUnavailable.unsubscribe(listener); completed.unsubscribe(reset); delay.disable(); };
+  return () => { registryUnavailable.unsubscribe(listener); completed.unsubscribe(reset); clearInterval(timer); };
 }
 /** A child controller process appends its records to this file, keeping stdout machine-readable. */
 export const REGISTRY_TRACE_FILE = "SUBSPACE_REGISTRY_TRACE_FILE";
