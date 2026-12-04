@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "suite": "ts npm test",
+  "node": "v24.14.0",
+  "tree": "uncommitted",
+  "tests": 825,
+  "pass": 824,
+  "fail": 1,
+  "failures": [
+    "O93: shipped offline reconciliation completes one controller proof and starts only a paused normal runtime"
+  ],
+  "o93Isolated": "pass",
+  "o149": {
+    "pass": true,
+    "wallMilliseconds": 54068,
+    "withinRestoreRequirement": true
+  },
+  "note": "O93 failed only in the fully concurrent suite with an empty runtime readiness log; the isolated rerun passed. Full-suite load was nonzero and package tests executed on the same host.",
+  "followup": {
+    "reconciliationRuntimeIsolated": "10/11 pass; interrupted host recovery resumes completed replay failed once after process kill with the strict capture-write journal/database divergence",
+    "interpretation": "O93 failure was concurrency-sensitive readiness timing and passed in isolation. The later replay interruption failure is a test synchronization race candidate: the test kills after replayed/reconciled markers, which do not guarantee the process is still before adoption/capture. No production source change was made after the full suite."
+  }
+}

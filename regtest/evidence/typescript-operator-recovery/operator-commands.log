@@ -1,0 +1,99 @@
+typescript-operator prepare @test10000: exit 0
+{"operation":"prepare","bid":"b1","space":"@test10000","state":"checkpointed","members":["o1"],"root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","prior_root":null,"digest":"4cc68c01ae5ece0f5b937e4f5a127b7e668f161c57a64afc7ac3cc4be3517ea5","txid":null,"mined_height":null,"entry_key":null,"snapshot":{"directory":"<run>/offhost/runner/snapshots/001-b1","objects":12,"storeJournal":{"sequence":39,"hash":"63f29fba66905647e82c06e90f4787601df111fb64597c7eb83e7e8c648672a4"},"controllerJournal":{"sequence":15,"hash":"23a1ba45d49e3aeb4b1dc654d60b2ca1ba7eb570fee0b8ee9aef7e59913d39ba"}}}
+(node:1732945) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator issue b1: exit 1
+(node:1734015) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"error":"invalid: not confirmed: the batch id must be given exactly as --confirm; nothing was issued"}
+
+typescript-operator issue b1 --confirm b1: exit 0
+{"operation":"issue","bid":"b1","space":"@test10000","state":"broadcast","members":["o1"],"root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","prior_root":null,"digest":"4cc68c01ae5ece0f5b937e4f5a127b7e668f161c57a64afc7ac3cc4be3517ea5","txid":"0d1d1c09133a2f51ffaf82fd31acf3e52de9bd7ca28c67b9b88eb4748ec0edf5","mined_height":null,"entry_key":"68224f7f8df64f9281f6c3c751ab7145","attempted":1}
+(node:1734053) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator certify b1 --confirm b1: exit 0
+{"operation":"certify","bid":"b1","space":"@test10000","state":"final","members":["o1"],"root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","prior_root":null,"digest":"4cc68c01ae5ece0f5b937e4f5a127b7e668f161c57a64afc7ac3cc4be3517ea5","txid":"0d1d1c09133a2f51ffaf82fd31acf3e52de9bd7ca28c67b9b88eb4748ec0edf5","mined_height":3466,"entry_key":"68224f7f8df64f9281f6c3c751ab7145","certificates":{"o1":{"handle":"one@test10000","ok":true,"stored":true}}}
+(node:1735148) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator publish b1 --confirm b1: exit 0
+{"operation":"publish","bid":"b1","space":"@test10000","state":"final","members":["o1"],"root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","prior_root":null,"digest":"4cc68c01ae5ece0f5b937e4f5a127b7e668f161c57a64afc7ac3cc4be3517ea5","txid":"0d1d1c09133a2f51ffaf82fd31acf3e52de9bd7ca28c67b9b88eb4748ec0edf5","mined_height":3466,"entry_key":"68224f7f8df64f9281f6c3c751ab7145","enrolled":["o1"],"outstanding":["o1"],"results":[{"called":true,"publish_status":{"o1":"final"},"final":["o1"]}]}
+(node:1735595) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator fulfill b1 o1 --confirm o1: exit 0
+{"operation":"fulfill","bid":"b1","space":"@test10000","state":"final","members":["o1"],"root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","prior_root":null,"digest":"4cc68c01ae5ece0f5b937e4f5a127b7e668f161c57a64afc7ac3cc4be3517ea5","txid":"0d1d1c09133a2f51ffaf82fd31acf3e52de9bd7ca28c67b9b88eb4748ec0edf5","mined_height":3466,"entry_key":"68224f7f8df64f9281f6c3c751ab7145","oid":"o1","delivery":{"confirmed":true,"fulfillment":{"oid":"o1","entry":"68224f7f8df64f9281f6c3c751ab7145","fulfilled":true,"acknowledged":true}}}
+(node:1735746) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator refund o2 --cause buyer: exit 1
+seller command failed; inspect arguments, runtime readiness and operator receipts
+
+typescript-operator refund o2: exit 1
+seller command failed; inspect arguments, runtime readiness and operator receipts
+
+typescript-operator refund o2 --cause buyer: exit 0
+{"gid":"g-10cd46d3-5b22-4be8-b479-ac58718eb666","oid":"o2","kind":"cancellation","cause":"buyer","phase":"built","acknowledged":true,"txid":"cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1","refund_address":"bcrt1psmt5wjp3afvy0um248dm03laqwqlfxt9k53sutd7eja5xtfazpys9h38lj","charged_sats":10000,"maximum_charge_sats":10000,"to_buyer_sats":9778,"fee_sats":222,"buyer_fee_sats":222,"merchant_fee_sats":0,"status":"built","confirmations":0,"intent_acknowledged":null,"broadcast_intents":0,"broadcast_result":null}
+
+typescript-operator refund o2 --cause buyer: exit 0
+{"gid":"g-10cd46d3-5b22-4be8-b479-ac58718eb666","oid":"o2","kind":"cancellation","cause":"buyer","phase":"built","acknowledged":true,"txid":"cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1","refund_address":"bcrt1psmt5wjp3afvy0um248dm03laqwqlfxt9k53sutd7eja5xtfazpys9h38lj","charged_sats":10000,"maximum_charge_sats":10000,"to_buyer_sats":9778,"fee_sats":222,"buyer_fee_sats":222,"merchant_fee_sats":0,"status":"built","confirmations":0,"intent_acknowledged":null,"broadcast_intents":0,"broadcast_result":null}
+
+typescript-operator refund-status g-10cd46d3-5b22-4be8-b479-ac58718eb666: exit 0
+{"gid":"g-10cd46d3-5b22-4be8-b479-ac58718eb666","oid":"o2","kind":"cancellation","cause":"buyer","phase":"built","acknowledged":true,"txid":"cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1","refund_address":"bcrt1psmt5wjp3afvy0um248dm03laqwqlfxt9k53sutd7eja5xtfazpys9h38lj","charged_sats":10000,"maximum_charge_sats":10000,"to_buyer_sats":9778,"fee_sats":222,"buyer_fee_sats":222,"merchant_fee_sats":0,"status":"built","confirmations":0,"intent_acknowledged":null,"broadcast_intents":0,"broadcast_result":null}
+
+typescript-operator prepare @test10000: exit 0
+{"operation":"prepare","bid":"b2","space":"@test10000","state":"checkpointed","members":["o3"],"root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","prior_root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","digest":"174ad80fd695e3786ea1e6112ae0e0efa6d47f43e3b445c7d3ce3e24f695230b","txid":null,"mined_height":null,"entry_key":null,"snapshot":{"directory":"<run>/offhost/runner/snapshots/002-b2","objects":13,"storeJournal":{"sequence":175,"hash":"e0bc7e826d51d36a83e18c0c460ab4fb50b10eaf030d543c04c3b157582922e2"},"controllerJournal":{"sequence":53,"hash":"abe642836a174981f7802fbc93cb11f2159f2d9cef45716cc86092e4a34072c1"}}}
+(node:1738474) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator status: exit 0
+{"orders":[{"order":"o1","losses":{"issuance":0,"post_issuance_deficit":0,"refunds":0},"reasons":[],"deadlines":[],"serviced":[]},{"order":"o2","losses":{"issuance":0,"post_issuance_deficit":0,"refunds":0},"reasons":[],"deadlines":[{"id":1,"principal":10000,"remaining":10000,"dueAt":1795863256,"completedAt":null,"incident":false}],"serviced":[]},{"order":"o3","losses":{"issuance":0,"post_issuance_deficit":0,"refunds":0},"reasons":[],"deadlines":[],"serviced":[]},{"order":"o4","losses":{"issuance":0,"post_issuance_deficit":0,"refunds":0},"reasons":[],"deadlines":[],"serviced":[]},{"order":"o5","losses":{"issuance":0,"post_issuance_deficit":0,"refunds":0},"reasons":[],"deadlines":[],"serviced":[]}],"alerts":[{"id":1,"order":"o1","kind":"recovery_incident","amount":0,"at":1795863546,"deadline":null}],"assessments":[],"unknown_payment_history":1,"recovery_incidents":[{"version":1,"id":1,"oid":"o1","entry":"68224f7f8df64f9281f6c3c751ab7145","revision":3,"reasons":["application_restored"],"resolution":null}],"acknowledged":true,"chain":{"network":"regtest","best_block_hash":"162bf95d043140363fab98e17e581bbcb74529f92a2e6e8488d6aad25c1e796b","blocks":3667},"installation_identity":{"version":1,"network":"regtest","genesis":"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","wallet":"store","descriptorHash":"52b69ab8d9315f4efc8e5427d57f945d8a136122f3577fd64aa8d2d8e91b9fb2"},"production_ready":true,"paused":true,"application_recovery":{"version":2,"required":false,"sourceSequence":208,"proofHash":"e800de45f12ddcc69369c7c213c9bab57bb351df4d447b1ddf3cad7ee898a402","controllerSequence":64,"tipHeight":3667,"tipHash":"162bf95d043140363fab98e17e581bbcb74529f92a2e6e8488d6aad25c1e796b"},"seller":{"revision":6,"explicit_limits":false,"admission_limits":{"windowSeconds":3600,"maximumRequests":120,"maximumOrders":10000},"request_window":{"startedAt":1795863077,"created":5},"retained_orders":5,"spaces":[{"version":1,"space":"test10000","paused":false,"catalog":"listed"}],"names":[{"handle":"five@test10000","space":"test10000","price":10000,"reserved":false,"withdrawn":false},{"handle":"four@test10000","space":"test10000","price":10000,"reserved":false,"withdrawn":false},{"handle":"lost@test10000","space":"test10000","price":10000,"reserved":false,"withdrawn":false},{"handle":"one@test10000","space":"test10000","price":10000,"reserved":false,"withdrawn":false},{"handle":"two@test10000","space":"test10000","price":10000,"reserved":false,"withdrawn":false}],"converted_count":4,"active_holds":1,"exposure_sats":50000,"exposure_limit_sats":100000,"uncertain_refund_sends":[]},"pending_refund_rebroadcast":[]}
+
+typescript-operator certify b2 --confirm b2: exit 0
+{"operation":"certify","bid":"b2","space":"@test10000","state":"final","members":["o3"],"root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","prior_root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","digest":"174ad80fd695e3786ea1e6112ae0e0efa6d47f43e3b445c7d3ce3e24f695230b","txid":"de94a1f64c7b94bf3544ee94ab79a91324c039756b7e72f2e405c5499e6735aa","mined_height":3662,"entry_key":"7f67440efe704d20816d523e53878751","certificates":{"o3":{"handle":"lost@test10000","ok":true,"stored":true}}}
+(node:1748899) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator certify b1 --confirm b1: exit 0
+{"operation":"certify","bid":"b1","space":"@test10000","state":"final","members":["o1"],"root":"c237d31c676b882a1b4dae27d42147d89366e01cefff976cf0cb13d7c47fd886","prior_root":null,"digest":"4cc68c01ae5ece0f5b937e4f5a127b7e668f161c57a64afc7ac3cc4be3517ea5","txid":"0d1d1c09133a2f51ffaf82fd31acf3e52de9bd7ca28c67b9b88eb4748ec0edf5","mined_height":3466,"entry_key":"68224f7f8df64f9281f6c3c751ab7145","certificates":{"o1":{"handle":"one@test10000","ok":true,"stored":true}}}
+(node:1750064) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator broadcast-refund g-10cd46d3-5b22-4be8-b479-ac58718eb666 --confirm g-10cd46d3-5b22-4be8-b479-ac58718eb666 --txid cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1: exit 0
+{"gid":"g-10cd46d3-5b22-4be8-b479-ac58718eb666","oid":"o2","kind":"cancellation","cause":"buyer","phase":"built","acknowledged":true,"txid":"cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1","refund_address":"bcrt1psmt5wjp3afvy0um248dm03laqwqlfxt9k53sutd7eja5xtfazpys9h38lj","charged_sats":10000,"maximum_charge_sats":10000,"to_buyer_sats":9778,"fee_sats":222,"buyer_fee_sats":222,"merchant_fee_sats":0,"status":"mempool","confirmations":0,"intent_acknowledged":true,"broadcast_intents":1,"broadcast_result":"accepted"}
+
+typescript-operator broadcast-refund g-10cd46d3-5b22-4be8-b479-ac58718eb666 --confirm g-10cd46d3-5b22-4be8-b479-ac58718eb666 --txid cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1: exit 0
+{"gid":"g-10cd46d3-5b22-4be8-b479-ac58718eb666","oid":"o2","kind":"cancellation","cause":"buyer","phase":"built","acknowledged":true,"txid":"cab4f163d15a05a5d547eb105ccc5bfb8bca0d7e129214186d1bc37646a36bd1","refund_address":"bcrt1psmt5wjp3afvy0um248dm03laqwqlfxt9k53sutd7eja5xtfazpys9h38lj","charged_sats":10000,"maximum_charge_sats":10000,"to_buyer_sats":9778,"fee_sats":222,"buyer_fee_sats":222,"merchant_fee_sats":0,"status":"mempool","confirmations":0,"intent_acknowledged":true,"broadcast_intents":1,"broadcast_result":"accepted"}
+
+typescript-operator prepare @test10000: exit 0
+{"operation":"prepare","bid":"b3","space":"@test10000","state":"checkpointed","members":["o4","o6"],"root":"e413d8b20b25c2444353c10541b204c552b9077ed6b4aa2c3e3391e3c06c9dc8","prior_root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","digest":"52c5544a28936f7b40a7a117a1c675eb054e1357ba2f4545407e248434f88db5","txid":null,"mined_height":null,"entry_key":null,"snapshot":{"directory":"<run>/offhost/runner/snapshots/003-b3","objects":14,"storeJournal":{"sequence":328,"hash":"89b06005e4f2bb6e2356d56f1c2e5a4011e829429295cd452f137e155719d927"},"controllerJournal":{"sequence":91,"hash":"eb618c4a44c5614ca87d48237ee91c579c4369bdbb2c327b4475c70ccacf2a27"}}}
+(node:1751998) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator issue b3 --confirm b3: exit 0
+{"operation":"issue","bid":"b3","space":"@test10000","state":"broadcast","members":["o4","o6"],"root":"e413d8b20b25c2444353c10541b204c552b9077ed6b4aa2c3e3391e3c06c9dc8","prior_root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","digest":"52c5544a28936f7b40a7a117a1c675eb054e1357ba2f4545407e248434f88db5","txid":"b9ee55352e392adc484f8c515401a963f0b91d9bcfb223751f47d9b48f4a69b3","mined_height":null,"entry_key":"3befe415ae2648f3955426a641151642","attempted":1}
+(node:1755490) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator certify b3 --confirm b3: exit 0
+{"operation":"certify","bid":"b3","space":"@test10000","state":"final","members":["o4","o6"],"root":"e413d8b20b25c2444353c10541b204c552b9077ed6b4aa2c3e3391e3c06c9dc8","prior_root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","digest":"52c5544a28936f7b40a7a117a1c675eb054e1357ba2f4545407e248434f88db5","txid":"b9ee55352e392adc484f8c515401a963f0b91d9bcfb223751f47d9b48f4a69b3","mined_height":3858,"entry_key":"3befe415ae2648f3955426a641151642","certificates":{"o4":{"handle":"four@test10000","ok":true,"stored":true},"o6":{"handle":"three@test10000","ok":true,"stored":true}}}
+(node:1760323) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator publish b3 --confirm b3: exit 0
+{"operation":"publish","bid":"b3","space":"@test10000","state":"final","members":["o4","o6"],"root":"e413d8b20b25c2444353c10541b204c552b9077ed6b4aa2c3e3391e3c06c9dc8","prior_root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","digest":"52c5544a28936f7b40a7a117a1c675eb054e1357ba2f4545407e248434f88db5","txid":"b9ee55352e392adc484f8c515401a963f0b91d9bcfb223751f47d9b48f4a69b3","mined_height":3858,"entry_key":"3befe415ae2648f3955426a641151642","enrolled":["o4","o6"],"outstanding":["o4","o6"],"results":[{"called":true,"publish_status":{"o4":"final","o6":"final"},"final":["o4","o6"]}]}
+(node:1760667) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator fulfill b3 o4 --confirm o4: exit 0
+{"operation":"fulfill","bid":"b3","space":"@test10000","state":"final","members":["o4","o6"],"root":"e413d8b20b25c2444353c10541b204c552b9077ed6b4aa2c3e3391e3c06c9dc8","prior_root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","digest":"52c5544a28936f7b40a7a117a1c675eb054e1357ba2f4545407e248434f88db5","txid":"b9ee55352e392adc484f8c515401a963f0b91d9bcfb223751f47d9b48f4a69b3","mined_height":3858,"entry_key":"3befe415ae2648f3955426a641151642","oid":"o4","delivery":{"confirmed":true,"fulfillment":{"oid":"o4","entry":"3befe415ae2648f3955426a641151642","fulfilled":true,"acknowledged":true}}}
+(node:1760951) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+typescript-operator fulfill b3 o6 --confirm o6: exit 0
+{"operation":"fulfill","bid":"b3","space":"@test10000","state":"final","members":["o4","o6"],"root":"e413d8b20b25c2444353c10541b204c552b9077ed6b4aa2c3e3391e3c06c9dc8","prior_root":"2c778dd59bdc7a904d3cfd12b96213e00cef8c018ecd1ebd43e1dc0595d5b864","digest":"52c5544a28936f7b40a7a117a1c675eb054e1357ba2f4545407e248434f88db5","txid":"b9ee55352e392adc484f8c515401a963f0b91d9bcfb223751f47d9b48f4a69b3","mined_height":3858,"entry_key":"3befe415ae2648f3955426a641151642","oid":"o6","delivery":{"confirmed":true,"fulfillment":{"oid":"o6","entry":"3befe415ae2648f3955426a641151642","fulfilled":true,"acknowledged":true}}}
+(node:1761220) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+

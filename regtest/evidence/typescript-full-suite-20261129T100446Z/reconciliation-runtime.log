@@ -1,0 +1,22 @@
+(node:3048587) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ O93: shipped offline reconciliation completes one controller proof and starts only a paused normal runtime (1800.073859ms)
+✔ O95: recovery independently verifies exact Core transactions, operator-wallet history and fresh Spaces/subs roots (87.315391ms)
+✔ O96: controller completion requires the exact latest live journal record and matching canonical digest (27.752213ms)
+✔ O98: a lost commitment broadcast reply is adopted from positive mempool evidence without another broadcast (1209.717609ms)
+✔ interrupted host recovery resumes a journaled adoption after replay uncertainty and completes its archive without another broadcast (5029.100678ms)
+✔ interrupted host recovery resumes a journaled adoption and completes its archive without another broadcast (4077.943231ms)
+✔ interrupted host recovery completes signed-byte capture after local adoption without another broadcast (3086.396334ms)
+✔ interrupted host recovery resumes completed replay and reaches readiness without another broadcast (1383.12045ms)
+✔ completed host recovery refuses batch state newer than its replay (477.110386ms)
+✔ host recovery withholds then completes readiness for every validated pending recovery row (926.079867ms)
+✔ completed host recovery refuses before stale broadcast state can overwrite journaled transaction bytes (490.77382ms)
+✔ closed controller backup without a pending recovery row refuses before stale broadcast state can overwrite journaled transaction bytes (405.700523ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19386.755828

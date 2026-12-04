@@ -1,0 +1,1359 @@
+{
+  "findings": [],
+  "meta": {
+    "comparison_source": "fixed_spec",
+    "core": "Bitcoin Core daemon version v31.2.0 bitcoind",
+    "journal_replay_seconds": 1.97,
+    "known_history_host_recovery_seconds": 955.1,
+    "label": "regtest",
+    "lost_broadcast_evidence": {
+      "bid": "b2",
+      "broadcasts_before_loss": 1,
+      "held": {
+        "method": "POST",
+        "path": "/spaces/@test10000/broadcast",
+        "request": "{\"fee_rate\": 1}",
+        "upstream_response": "{\"txid\":\"41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56\"}",
+        "upstream_status": 200
+      },
+      "independent_chain_observation": {
+        "in_mempool": true,
+        "txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "journal_before_loss": {
+        "answer": null,
+        "attempted": 0,
+        "intent": 1,
+        "state": "issuing",
+        "txid": null
+      },
+      "runner_waiting": true,
+      "txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+    },
+    "pending_refund_evidence": {
+      "address": "bcrt1p7swy3u90wggpnpdgy3rtskkq8dlsg9h928v4m6u09nuws5pxenlskc6m4r",
+      "gid": "g-82aeca2d-7136-43c3-9ac0-959efc0f8bb4",
+      "groups": [
+        {
+          "acknowledged": true,
+          "attempts": [
+            {
+              "broadcast_intents": 0,
+              "charged_sats": 10000,
+              "confirmations": 0,
+              "fee_sats": 222,
+              "id": "g-82aeca2d-7136-43c3-9ac0-959efc0f8bb4",
+              "ordinal": 0,
+              "phase": "built",
+              "seen": "absent",
+              "to_buyer_sats": 9778,
+              "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+            }
+          ],
+          "broadcast_intents": 0,
+          "broadcast_result": null,
+          "buyer_fee_sats": 222,
+          "cause": "buyer",
+          "charged_sats": 10000,
+          "confirmations": 0,
+          "fee_sats": 222,
+          "id": "g-82aeca2d-7136-43c3-9ac0-959efc0f8bb4",
+          "intent_acknowledged": null,
+          "kind": "cancellation",
+          "maximum_charge_sats": 10000,
+          "merchant_fee_sats": 0,
+          "operator_notices": [],
+          "order": "o2",
+          "original_txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7",
+          "pending_attempt": null,
+          "phase": "built",
+          "rebuild_paused": false,
+          "refund_address": "bcrt1p7swy3u90wggpnpdgy3rtskkq8dlsg9h928v4m6u09nuws5pxenlskc6m4r",
+          "selected_charge_sats": 10000,
+          "settled_charge_sats": null,
+          "settled_txid": null,
+          "status": "built",
+          "to_buyer_sats": 9778,
+          "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+        }
+      ],
+      "reserved": 10000,
+      "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+    },
+    "python_free_recovery_environment": {
+      "PATH": "<run>/no-python-bin",
+      "python": null,
+      "python3": null
+    },
+    "recovery_project_path": "<run>/no-python-bin",
+    "replacement_subs": {
+      "executable": "<repository>/regtest/.cache/bin/subs-combined",
+      "executable_sha256": "656b22c0d5ef08bd058bf174221950553c7a703a91c9cf967db38df56bf9cb41",
+      "pid": 1117856,
+      "relay": "http://127.0.0.1:18950"
+    },
+    "sanitized_from": "typescript-recovery-port-013-20261128T070718Z-2c8e86",
+    "scope": "known-history whole-host TypeScript recovery from onboarding wallet backups, journals and coordinated subs snapshot; independent network and buyer wallets survive",
+    "source_files": {
+      "controller/__init__.py": "903ce9cbb60880e76ffbf88beb8052a5c48df89c66faba14aeb48a3034e5db46",
+      "controller/bound_recovery.py": "286191bf8f0be616c0a5e5631bfce9f451d3cf96e4a074663886f41e6228d562",
+      "controller/certificates.py": "3250bbdf8b37ed4b045324f8778f9c99b1c17dfa2584c9a936d7800ddb0b4710",
+      "controller/commitments.py": "d74eeec3736e99cddf676851e8480f1a767c4e223a70094882b1e3423b1f5fc8",
+      "controller/core.py": "882a184e100bb5d388d0db63dd3aa03f645a7f918685b4197e11c33c4983a758",
+      "controller/errors.py": "7f3defa9ecffb718f6894098c903130485a0cd8a0566659223e0e70f854816aa",
+      "controller/host.py": "65425ce27b7669a33e7613989b67e2cc9fb3215ff51a9f442cb08006b844f295",
+      "controller/installation_fence.py": "2e2f8c7a5aac7851ce6b77963107490ec1fa062e98c1239faa5659abd28bbad1",
+      "controller/issuance.py": "9af738f3581b4ab486aeb3460ebc830bcb5bafc16cf03de08634c02ecf04725d",
+      "controller/journal.py": "92c3f2dd41f4864b42562880d8994bd933eef9b939647bc1975ce045b611c60e",
+      "controller/journal_protocol.py": "2cd30fdbf7c42c520869b5ae3f5cd7d90ad472c7a0d49c548119286f78e52129",
+      "controller/locking.py": "b848b13ba275360884cbf09908ae9bcbb46a1e8e12d8870dad351dcec13525eb",
+      "controller/native_binding.py": "4e1464cf08db901ff2aed1e311d8a65724f50159aa60f350488d40ed9b784dde",
+      "controller/postsend.py": "ef75ad8446c20f17c0e7676ca1ec46d98b033ad1f7d8c89738bb2106c0351f35",
+      "controller/preparation.py": "bce3bdb68fc2abc174427e3eed071a582f2443e8d5c47c3f9fff65a45f4791d9",
+      "controller/preparation_abort.py": "3b30fd7e745d6593d32d5db1ff2fe028e45fafe565b44f97ac1bc5bb7e68c49a",
+      "controller/preparation_history.py": "a30ca2ff1e07cbbf0bbfa733080cec435d8815b9572490508e8202a82ea3ad60",
+      "controller/preparation_readback.py": "7dac23fd785bfceb58acbaa24d100972318850fa4e969ce1eb82c354015795d7",
+      "controller/publication.py": "a5c2ba63a6fcdc867c7f86c0f31069c0ff93eea630ed8126fe435d49b8d94438",
+      "controller/publication_bound.py": "2c55b2ad4f62e41a1f2f2da11c4f7704ed7b3f78cb730f36020cc93bbb3ae09b",
+      "controller/rebuild.py": "1347ee5df43755ec5edab1cc05e3a97f97eb7a5cbb18ee7d374f92c917e05790",
+      "controller/rebuild_guard.py": "5ee21dc81d7908ab036d239b79fc770a15e179b670f48a8570690235a968a6e5",
+      "controller/recovery_backend.py": "6fe53b0eea1af0c65e2a11e2b13f34fc67c6ead69a269460d4ef80e5d5f7e590",
+      "controller/rpc.py": "59fd568876cc68bc9468619e89d95c6abeed488231572fbe17ff6f7ac374b21e",
+      "controller/supersessions.py": "9b730da9377e988ca6f91331403543353e0c54389082caa78385c2c56c8db1c1",
+      "regtest/harness/procs.py": "2af608b2245b167d015c42804185c635ddc6205c01f6a49237a12f21a71c96dc",
+      "regtest/harness/recovery.py": "b68a1f02e468fdbca29cabe03babd0821888ee4ecd2b6f61448a532f345071f1",
+      "regtest/harness/report.py": "f6aed64c97f38b49a78a2b207c2508ba5701c3d30ede5ead24b3ee91942da605",
+      "regtest/harness/service.py": "334ca0f7f3a69a96f22e19eaf49a409db754ebc64fb7461092498a4f419dc3a4",
+      "regtest/harness/typescript_host_recovery.py": "6dc3b2f383cfa10ea3ef40257975c6455fea44cf03a83688403a5d6df6f7d9b6",
+      "regtest/harness/typescript_preparation_availability.py": "28d86bdf83fd5aa873372f1f0192fc04c0e8779e96aba6b2f7ae489827a359c4",
+      "regtest/harness/typescript_reconciliation.py": "01d6756bcb59bf8c5bd53917959fcfa0089fac490356c0ddc6e99fb17760ee7f",
+      "regtest/harness/typescript_refund.py": "5da111ff50cf4d3ac099849b3713536242b45309fdcca60657ef56bdfdbf3b46",
+      "regtest/harness/typescript_sale.py": "ca57c77218f715705a7f1e01919497b58330808c13e0ca21e9f755b00d251eb0",
+      "regtest/run-typescript-recovery.sh": "159f60b91642e06111d9a71c382b7c1bfb8644bf8cd8a7fa21a50e2b220a53da",
+      "regtest/run-typescript-sale.sh": "f9116a21a985050fd63adde181954aeb3debf54fb3ca908632f68379cfca0193",
+      "runner/__init__.py": "10644b8d62c0009bfc3e6987260f24a2596d2bc8f58aa3a054ef7e0f839105e5",
+      "runner/__main__.py": "13a1a5b340cdcfc1902b62be90e508c7c71886000d5bf087e7854aadf09fb35e",
+      "runner/certificates.py": "cb1e97b154bd793d272682d2705bfee135f5c913362da379b460e201b422675d",
+      "runner/cli.py": "49059af4123c956d3c64b823b37b5f51fe598f5dc7143300304b573beb4ad57e",
+      "runner/commitments.py": "4a48c85406ddd3caff956a557ba0845cde31dd07fdb2536ba28a71f42203624d",
+      "runner/deliveries.py": "9e72361f9bd9142f4bf5dcf306c97dbd01c7e43099aff13aa7ed5d271f3d7fba",
+      "runner/public_pilot.py": "17c0df01eace90ae43e3401bbf136e83d7bd0074e6f9ba6133199b2b2427cd26",
+      "runner/recover_store.py": "5739a9b48e57e8e215bb022f01eaa54c1cd4d9a1ec9bd08a13107f5e6bd0d985",
+      "runner/recovery_bridge.py": "4fe6180fa2b49586c88e8e4a66ecee1f2b69827a704e25f60697cc8de6f99148",
+      "runner/recovery_snapshot.py": "3a298a1c7b61e4d330acd0c5d0d4ceb0beb83d3cd50fbf344d86e466f137826c",
+      "runner/recovery_status.py": "d1dc3767459b4638e1d62102d3cf7d2d3793c1dd1ec977f4cd31e8bed9ceafd8",
+      "runner/refunds.py": "9bc09b78fd83885ae8189f5c3017f6edb9e7f0d9b3edfa8a5a9f47e1a1477ffc",
+      "runner/store.py": "342074d50aaa2b7b09d80265cd1d084b3d05570e5bae40ae32ff7d64c903e851",
+      "runner/supersessions.py": "779d8012ee998f066fbc3f46927e404551f8bbe96c0b3a58841db65eb9b8dde1",
+      "ts/src/admission.ts": "65d274cb2ee64641fc458f29a0502c2ce44cac78c479bef459f2d18d86d9c7a8",
+      "ts/src/application/assessments.ts": "09b370f90a1a01df03398faf05bd9a879fe129f31aa2c383e3b2ba68604b55e0",
+      "ts/src/application/authenticated-http.ts": "205663367370e64521a8aad08d442ee1b9a5c3afa50837bf32660dd05b5996e1",
+      "ts/src/application/bound-entries.ts": "77769efa1acf62232eca4b163d0e871d0e95fea8460bb4a5c2101ff0b100cef9",
+      "ts/src/application/bound-records.ts": "e2e710e249db912ea5fd98554049b25406759a0371d120c4d04fb611009b35ab",
+      "ts/src/application/catalog-http.ts": "f6a5885bb410726878c8eae19fa6858e1090b6e1c40d3a4870387d9cffbf767a",
+      "ts/src/application/certificate-cache.ts": "cc420b4301f03a4a570d1f375359e58b56a32dc10909943456044bab0daf0a52",
+      "ts/src/application/certificate-export-http.ts": "aa1b7268d5b9460511fc0b421a3cfcc8ff685262625984560b1c784960bdbaf4",
+      "ts/src/application/certificate-export.ts": "a57e68541b53db8e7c2d051f5e03eb690035775b73d90a98ac9990041045217f",
+      "ts/src/application/certificate-http.ts": "d5ff3084d0a67647524d023123c7fcb478a06eb687c83a12542d0e3cfd028bd3",
+      "ts/src/application/certificate-records.ts": "12e89ab14770fc2333ec13d78733fa7332aa5a80a1410c567c070ccd54f1cc43",
+      "ts/src/application/certificates.ts": "2ef4c01e9f974164ddff358eba7e434e3fc97d8411fc413fda7529cfb9f0183d",
+      "ts/src/application/checkout.ts": "26452a8b80b1d107033430770b8bf698e022b3117829bfb8e06331e9f8e39ce0",
+      "ts/src/application/commitment-records.ts": "1650655adfafb57a05c1014e68a636d76ccae77a2aad4e44b0fef5c9cec2f00e",
+      "ts/src/application/commitments.ts": "34e30c96331ffec8013ee35e68582ee64fe6a59c631f7fddf30ea7aa1db46356",
+      "ts/src/application/deliveries.ts": "138d74a4f53a2fcf2c05c1c3ed7e9e180c5ec4e2f3fdbbfddbbc0b6aeb82ba40",
+      "ts/src/application/delivery-http.ts": "05edcbcd2d2deb6a59c767af4731469c4b57699d495f8eadea73c18c060c38f8",
+      "ts/src/application/delivery-records.ts": "0e6e32d696387b653c94ee95108092431817db66bdfb83898d94a240c57e8b03",
+      "ts/src/application/entry.ts": "26807d55be954a6cfe9b92effe804e177dd2ad2e353a4df4b590b81a4ba29ffb",
+      "ts/src/application/export-records.ts": "568fba0f22fa5de3c6d3debdd6d5f525cc1a8568ff9038a62077249159c6f01c",
+      "ts/src/application/http.ts": "f220e8496bc9e69204fc7a6111dfb900951e8b786b565057dc701423983c55ca",
+      "ts/src/application/maintenance.ts": "a994d701c8f8605566dc6669eda88c5a293b885a1d1bd902b4bbc3c2b7f75219",
+      "ts/src/application/monitor.ts": "94292eb02b0b2e5dc873050e7ad4683984596ba448d77f775ea41f24b70905f5",
+      "ts/src/application/operator-http.ts": "7cc4e155705c4d4f80c6ec11346a06d3bddd8201ba7dcbd94a60ff7a8bf90e04",
+      "ts/src/application/pending-http.ts": "8cd0b89fbf629272935bfff87fbfdb91701dd2cfe8caa63b02338387e475378c",
+      "ts/src/application/persistence.ts": "9ded347bbecee2057e362f885c5939bb9a7e50c188b61abfb6e7ac2c3a42f995",
+      "ts/src/application/reconciliation-records.ts": "0c5c6470e62720f72660957cfb5ea703c5a545903ff5b5ce51b0bc728bec2299",
+      "ts/src/application/reconciliation.ts": "398e793758a2db050ce38e2657288474e5b12bee198f74c9cb047d55efaf6c22",
+      "ts/src/application/records.ts": "daf7a8ff68aa8a6be47332fe19bcac040aaaf3abbe818bef0762993f5bf8b5cc",
+      "ts/src/application/recovery.ts": "c378f503d1dfaef12a7f88ccda40e01591d647276a3d2e8ec97d9210d0fc501c",
+      "ts/src/application/refund-http.ts": "eceb07730de094c4cff3139be1e90fbe30f0b9f220a1fbacdcc61f0d856daeb9",
+      "ts/src/application/refund-receipt.ts": "c9631a41dc072be68e099d73013f865b4eb5c712d6dabe2423026f9df525aafb",
+      "ts/src/application/registry.ts": "63383091655d4eea3bad68e6d781a2a4918975cf7ce1274df33fc4c7a04b0343",
+      "ts/src/application/sales.ts": "c10dcf759fd8df5df9c38b866477a4d67b1a10406ac03094ec1261b0467fca7b",
+      "ts/src/application/seller-http.ts": "2e48503c0be6b6c82bc496e7239de0a37636eb9d25f27156f16121935fa33de0",
+      "ts/src/application/seller-records.ts": "48dd4bfd67ce010fc1c313c46ed86672d84a2f19fb49fe4fe3a6ef7a4d64d564",
+      "ts/src/application/seller-service.ts": "65d76b9c6837dd74356f9d012ff96e5d54117b19215804b33de7e557336ee958",
+      "ts/src/application/startup-pause.ts": "682b109380dc36dad4c521d27ff0ccc32736fa80d8a7675c2eea8f08a12a89dd",
+      "ts/src/application/store.ts": "77b3818a6a03ac658b2ebf556dd1f708fe7772615c12cb98cc7513ccc6f951ed",
+      "ts/src/application/supersession-http.ts": "006313521de7bd5cbb4353e06d71e9656d00f2ee903f5b0d0636c5b95a0d72c1",
+      "ts/src/application/supersession-records.ts": "76348f1cf6f2fd88b347d5686e9e5ff541c028279764988d9dd4eec352253077",
+      "ts/src/application/supersessions.ts": "e98512760d3971e2ce884f933d284c64e5202064884829663da7400ae36627af",
+      "ts/src/attended-refund-runner.ts": "630ae680b413bd40e9737c81c3482db58ef77ed08e46c8328899e55b5dc76504",
+      "ts/src/bitcoin/core.ts": "22314e238ceab843a2b145eb8f0e299bc40a90fc248e7836bf0f99143f6d48d9",
+      "ts/src/bitcoin/excess-fee.ts": "d4a935465e22a97568e004e95e27f3b7565cb7f7b79886bc7277c3faf23dfc8e",
+      "ts/src/bitcoin/exclusivity.ts": "e92827192a6f71286999b9a3338001458c8be22e4946413afc39d46ba589ca89",
+      "ts/src/bitcoin/identity.ts": "0e124f50e78ecf93348d1b290a3fe0e23df4939c384328f91977830a0034f267",
+      "ts/src/bitcoin/observe-identity.ts": "f48085797521912428bbb0187b5409939f894e753ab4080bf4fcad8457f288e3",
+      "ts/src/bitcoin/rebuild-funding.ts": "3d25a61e14ce2346c1fcdb7d08ae81e387f4ba13381db707f527debf6e556715",
+      "ts/src/bitcoin/refund-estimate.ts": "0cfe2a66516d8c804a2169670cf58138801ef3bd3ad429472e6220e2378080ac",
+      "ts/src/bitcoin/refund-sender.ts": "c43c024487aea742813e8f74b48672ad1a5a8b1c00ce878675214f42e939db60",
+      "ts/src/bitcoin/refunds.ts": "9fb2512bba7c820ebcab8c11ab7745fe63979bde2cbeed1c8f07e381574e0646",
+      "ts/src/bitcoin/rpc.ts": "b9ad3f81e2e8f138593750e5f921738eb8899448f3d438338676942037a1ee0d",
+      "ts/src/bitcoin/supersession.ts": "0bd4fe035fb9461a8c71c47b478830b55b0ddea03cab30889fda45af8dcf6575",
+      "ts/src/bitcoin/validation.ts": "542694e560832fac7719621a8d690f9de1609ad82e635d586a84fb12fd623ae0",
+      "ts/src/controller-runner.ts": "b155ed71a19c6322545a1005d432b5e7fbc0b945c2e22d044c65f3f5d7ba3e8b",
+      "ts/src/controller.ts": "51d547a02dd73608f8d796811ba071d72c4f25a66f43eefd19cc723b38b664d6",
+      "ts/src/controller/checkpoint.ts": "6743126821883aefc1c4ac7e8b9136ffb858b7a2f69366b4db011a6387f92f78",
+      "ts/src/controller/database.ts": "7dfa262c79ff134a206fb468e8351494aeae736a56ec3e0acba5d24f2687f54b",
+      "ts/src/controller/errors.ts": "3021563249b66fb671fc2f663f715f24ea3a55326d6781bcf64faceb84f736eb",
+      "ts/src/controller/http.ts": "0bc6fabd98c356a76f7c3dcaddcf7c6b35aed7722be497b3747d309c3059496b",
+      "ts/src/controller/issuance.ts": "431178678f2265b7f34240ec3cfaf93d04ce587ed2d20fee192d6a436eacfbff",
+      "ts/src/controller/journal-protocol.ts": "ab9d635fad004c139c23ade0222201b5c54e4daec4b1b8121d20390805da7d94",
+      "ts/src/controller/journal.ts": "5a27c616066438b0765e31b472602559ab290d36d80163978fcf5c9b1d6871da",
+      "ts/src/controller/json.ts": "9bac8f99b2085d6cb0729e56b2bac0037215ce3fdce9011d0863be3feda67c09",
+      "ts/src/controller/kernel-adapters.ts": "63e24f29fd56b102ecf01cb8dd769e4d33ec076fc270caba86240fb9f3f913b5",
+      "ts/src/controller/ports.ts": "9da8971418bebcc60aa0b3b527ce05d1d1604c692277169ef21bc2cdfd02250b",
+      "ts/src/controller/preparation-abort.ts": "5a2abf845ff07814584381770977e14a66482b6cb317752a34af425aaf445246",
+      "ts/src/controller/preparation-adapters.ts": "bedf7a6502531aa46d28d6d60a81d60edbfa690e95c6fa3446d367f55312de1a",
+      "ts/src/controller/preparation-facts.ts": "2e901e8f0544dffdbdaa98168d968102d8dbe88af4ce14ff37613c953b722132",
+      "ts/src/controller/preparation-history.ts": "f6e8cdcdd1c1bf8c9aad66d3b3064c1e6c117a022047f3099a06c496e89ed9ef",
+      "ts/src/controller/preparation-ports.ts": "c29e2032030495cae93d1dcc3f1f8c00e15d0900ae62e178d2b01fcfa8d1316b",
+      "ts/src/controller/preparation-readback.ts": "9f3e66b4a2389de876a462776db6283507232726bfbdef349cf2cc39a4002d2d",
+      "ts/src/controller/preparation.ts": "f5391a92d4a700bd3e1ff7df7929cb5f359bc0a2e41fa9a4cd10e37a7c5de29f",
+      "ts/src/controller/prover.ts": "443e6f7a8ac1ceeca91c29e3b957bd79de1e45ce476b2a9b86d513e9bce49e47",
+      "ts/src/controller/rebuild-policy.ts": "f28c77f67b16f10ec7ab5e04fb25c419281f71188d6da3fd9dcf314830763837",
+      "ts/src/controller/rebuild-records.ts": "63a91c115d10feeff43bd1408b473c3354f329eb7ab9e1fc539b5b2188eaf790",
+      "ts/src/controller/records.ts": "55196db804260567861d7e7b736de9b709bac208b315413fdbac1926ccfa8e77",
+      "ts/src/controller/registry-client.ts": "5704f580fd978fef307adb84c88d75cb428594b0a73a187d5902b4d98b222459",
+      "ts/src/controller/release.ts": "e1e30cc017246644723b6899af1c97255e0a7cc9cb21dd866ea832ff5d1d688a",
+      "ts/src/controller/restart.ts": "337aa1ea28957ec74826ad32fba743e4adbb8d9776ef3d89b2daa2fbe6dbbf7a",
+      "ts/src/controller/restore.ts": "7e54234ea322f6be354ba716a187a40709989450f05bbfc3eb7b5cd5666fd218",
+      "ts/src/funds.ts": "c703d5d3d9f6d2cdf34de813f7c546f4550e9fa81c8465da1f41d7f046ea01ae",
+      "ts/src/incident.ts": "8df727627d7f043968d4dae0af18d6d9b9af3b75cb60061dacb8b10d63aeb051",
+      "ts/src/main.ts": "5f0d49c8d15d7687d0959b68ec60168d305a676d7c8622220f85762e1f12e065",
+      "ts/src/order.ts": "fdddb78c4046122c0eec587ced3c92534974e109d9d2c45f439759ae2af85f70",
+      "ts/src/recipient.ts": "0c6b0084e69f11d2c087beb2d88640c66ff17a75fe7bfefda91252b821193919",
+      "ts/src/refunds/attempts.ts": "d28319774819485136f16b9479f49adf2eee116b2281b3ab1e32d1df85398f44",
+      "ts/src/refunds/book.ts": "9023af566c4978d910bd776cb3a9038dc2002f4eeb17a82a751c6f8ff8556d2a",
+      "ts/src/refunds/families.ts": "93e8179d988cad4285257fbda538e3e5ca367735a86f0a78e0c353fe80a62d0c",
+      "ts/src/refunds/observations.ts": "995ba9cb1b389db1ec5f182b63f5bc4e65c0f85bdbaeca3eebb512c0f20d7394",
+      "ts/src/refunds/policy.ts": "06ae15356688f8eef52dc6a32153a3f2632080b75486346231aad2e7e90319bf",
+      "ts/src/refunds/records.ts": "1e7cc14102da6bec499cf2da8a45e1a49abd42cc360236066da89bb5261130cd",
+      "ts/src/refunds/types.ts": "ebeef8313e0b5cdabd431902543f9f4c0ac66dd849262eb0b2a61aca5774478a",
+      "ts/src/runtime/config.ts": "6165eec4d4da176b188b729655dffcf36a5ec4b5713222e6569fd70408d15339",
+      "ts/src/runtime/controller-recovery.ts": "ec9ce54d92069ad0709866f866b608136668bb01a97857ab0a74377d0ec7ef4a",
+      "ts/src/runtime/credentials.ts": "6bcd2bfe03993c779f9b9c2c3f24e43a8f912bfeedc79a1cc84db9286b463174",
+      "ts/src/runtime/export-anchors.ts": "d2ac1eef209cca3d0da10fa4c0615305b1e1d712efdf4cae734ecf8d3d821341",
+      "ts/src/runtime/installation-fence.ts": "1b4253ac351b13d120b049e941a2b7a8c5f30c7a999f0b5f9055ba88a6a9efa1",
+      "ts/src/runtime/reconciliation.ts": "cc04684cbfcd9840d3fbc7373f673e2b894a99eb5571f47f8dd57ae51bbb8eb3",
+      "ts/src/runtime/recovery.ts": "9542ec5a83187a05d9709999a83ee1f402f9d7c152aea6a78b41f3f9d2699f12",
+      "ts/src/runtime/remote-controller-proof.ts": "fc0f2083cedf5d73fdf97fd3652350e12ce8098a6508de1df7c6e244db5fe6b7",
+      "ts/src/runtime/server.ts": "1176023288d52fcedbee179b3388b25c029c2d1955072d32e2a281a53c079017",
+      "ts/src/runtime/systemd-credential.ts": "5a1123c05014c11f35d3432019b73792496e0f4240208c1a47919e378dc09351",
+      "ts/src/seller-cli.ts": "07f23f027885fe7b43b2cd2c5b3fa044e242d365eb74ab036363766bff33c1a0",
+      "ts/src/seller.ts": "45d8ca84367850c5f5d90593d589686a4e35018ee4f4f2d6190c7faa083eeb88",
+      "ts/src/storage/codec.ts": "9886388ad56cebc8f0c9cd1e807c5d2cbb9be1c082897550748b7a0b8f61ea45",
+      "ts/src/storage/envelope-file-journal.ts": "d21c027862dad63ec694872baf0f9ce973e7b0a25c482537b0f2dc8d64854a1f",
+      "ts/src/storage/envelope-outbox.ts": "bee6d0e99938f8640d8a9038c30d4fe2764a9cfc50ec6cb26b0fccbee1f52a40",
+      "ts/src/storage/envelope-ssh-journal.ts": "7bc9a47d3539bad2847ae377f57b15ab5f60ecd1101e78cbd7b4f7a01d1db8f6",
+      "ts/src/storage/journal-canonical.ts": "7c7ba2015c9c79f40a29e4ef93375ab1c1144d5df266b09cfbf5d277346c4ad3",
+      "ts/src/storage/journal-envelope.ts": "be7cd11e8a2b4deb919cf938240cf6ce5ce657ba8dc0b083b1acc5fb83243a71",
+      "ts/src/storage/journal.ts": "5293a7b6b0164d67097dbf68698e943469df8bbfa8cdfdd07ecbf5e08e787056",
+      "ts/src/storage/ownership.ts": "357873584f3e283a5aa5c51225f437088916f9146ab47108097f6e72349e2799",
+      "ts/src/storage/ssh-journal.ts": "7fd5f8aa6801f040300543a72d6306d4f4eec577832ba71a9664af722f44d197",
+      "ts/src/storage/store.ts": "e50d4fa64880a04cf4f6665d59fe295dc26dda2e7dde8d3f890137d92084c588",
+      "ts/src/view.ts": "204ccb816bdfd4b023603dd9a15ac452ef5edbfc05f8bb92ce36c1ec6257a769"
+    },
+    "subs_binary": {
+      "name": "subs-combined",
+      "sha256": "656b22c0d5ef08bd058bf174221950553c7a703a91c9cf967db38df56bf9cb41"
+    },
+    "total_recovery_seconds": 955.1
+  },
+  "steps": [
+    {
+      "case": null,
+      "expected": {
+        "network": "regtest",
+        "paused": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "network": "regtest",
+        "paused": true
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "new store starts paused with live Core network",
+      "t": 1795849815.2
+    },
+    {
+      "case": null,
+      "expected": {
+        "acknowledged": true,
+        "handle": "one@test10000",
+        "price_sats": 10000
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "acknowledged": true,
+        "handle": "one@test10000",
+        "price_sats": 10000
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "journaled listing",
+      "t": 1795849817.0
+    },
+    {
+      "case": null,
+      "expected": {
+        "acknowledged": true,
+        "paused": false
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "acknowledged": true,
+        "paused": false
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "explicit admission enable",
+      "t": 1795849817.1
+    },
+    {
+      "case": null,
+      "expected": {
+        "acknowledged": true,
+        "price": 10000,
+        "status": "quoted"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "acknowledged": true,
+        "price": 10000,
+        "status": "quoted"
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "buyer quote is acknowledged",
+      "t": 1795849820.3
+    },
+    {
+      "case": null,
+      "expected": "converted",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "converted",
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "background observation converts payment after crash/restart",
+      "t": 1795849830.2
+    },
+    {
+      "case": null,
+      "expected": {
+        "members": [
+          "o1"
+        ],
+        "state": "checkpointed"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "members": [
+          "o1"
+        ],
+        "state": "checkpointed"
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "real subs proof and coordinated snapshot",
+      "t": 1795849883.2
+    },
+    {
+      "case": null,
+      "expected": "converted",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "converted",
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "missing send confirmation retains converted sale",
+      "t": 1795849888.7
+    },
+    {
+      "case": null,
+      "expected": "broadcast",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "broadcast",
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "confirmed original commitment send",
+      "t": 1795849933.0
+    },
+    {
+      "case": null,
+      "expected": {
+        "delivered": true,
+        "verified": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "delivered": true,
+        "verified": true
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "real libveritas certificate accepted by TypeScript",
+      "t": 1795850047.7
+    },
+    {
+      "case": null,
+      "expected": {
+        "exit": 0,
+        "script": true,
+        "sovereignty": "sovereign",
+        "verified": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "exit": 0,
+        "script": true,
+        "sovereignty": "sovereign",
+        "verified": true
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "download independently verifies exact sovereign recipient",
+      "t": 1795850057.6
+    },
+    {
+      "case": null,
+      "expected": "http://127.0.0.1:18950",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "http://127.0.0.1:18950",
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "publication seed is the isolated local relay",
+      "t": 1795850057.6
+    },
+    {
+      "case": null,
+      "expected": {
+        "confirmed": true,
+        "outstanding": []
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "confirmed": true,
+        "outstanding": []
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "real relay query verifies delivery",
+      "t": 1795850090.4
+    },
+    {
+      "case": null,
+      "expected": {
+        "same_certificate": true,
+        "same_receipt": true,
+        "status": "fulfilled"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "same_certificate": true,
+        "same_receipt": true,
+        "status": "fulfilled"
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "fulfilled sale and first receipt survive process crash",
+      "t": 1795850110.3
+    },
+    {
+      "case": null,
+      "expected": "final",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "final",
+      "scenario": "TypeScript buyer cancellation and attended runner refund",
+      "step": "buyer cancellation before issuance is journaled",
+      "t": 1795850123.9
+    },
+    {
+      "case": null,
+      "expected": [],
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": [],
+      "scenario": "TypeScript buyer cancellation and attended runner refund",
+      "step": "refund refuses before six confirmations",
+      "t": 1795850143.5
+    },
+    {
+      "case": null,
+      "expected": "built",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "built",
+      "scenario": "TypeScript buyer cancellation and attended runner refund",
+      "step": "attended preparation does not send",
+      "t": 1795850162.0
+    },
+    {
+      "case": null,
+      "expected": {
+        "gid": "g-82aeca2d-7136-43c3-9ac0-959efc0f8bb4",
+        "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "gid": "g-82aeca2d-7136-43c3-9ac0-959efc0f8bb4",
+        "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+      },
+      "scenario": "TypeScript buyer cancellation and attended runner refund",
+      "step": "repeated preparation returns the same signed group",
+      "t": 1795850176.7
+    },
+    {
+      "case": null,
+      "expected": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7",
+      "scenario": "TypeScript buyer cancellation and attended runner refund",
+      "step": "refund-status recovers the prepared receipt",
+      "t": 1795850197.9
+    },
+    {
+      "case": null,
+      "expected": false,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": false,
+      "scenario": "TypeScript buyer cancellation and attended runner refund",
+      "step": "prepared refund remains unsent after process crash",
+      "t": 1795850197.9
+    },
+    {
+      "case": null,
+      "expected": "checkpointed",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "checkpointed",
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "lost-replay batch is checkpointed before its only send",
+      "t": 1795850360.1
+    },
+    {
+      "case": null,
+      "expected": {
+        "journaled": {
+          "answer": null,
+          "attempted": 0,
+          "intent": 1,
+          "state": "issuing",
+          "txid": null
+        },
+        "one_broadcast": true,
+        "runner_waiting": true,
+        "txid_observed": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "journaled": {
+          "answer": null,
+          "attempted": 0,
+          "intent": 1,
+          "state": "issuing",
+          "txid": null
+        },
+        "one_broadcast": true,
+        "runner_waiting": true,
+        "txid_observed": true
+      },
+      "scenario": "TypeScript process, shipped runner and real Spaces/relay sale",
+      "step": "real broadcast reached the network while its reply was withheld",
+      "t": 1795850445.8
+    },
+    {
+      "case": null,
+      "expected": false,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": false,
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "all seller data paths are absent before replacement",
+      "t": 1795850473.6
+    },
+    {
+      "case": null,
+      "expected": {
+        "certrelay": 1037941,
+        "network": 1019186,
+        "world_spaced": 1019635
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "certrelay": 1037941,
+        "network": 1019186,
+        "world_spaced": 1019635
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "network, buyer wallets and relay survive seller loss",
+      "t": 1795850473.6
+    },
+    {
+      "case": null,
+      "expected": {
+        "same_tip": true,
+        "space_owned": true,
+        "store_loaded": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "same_tip": true,
+        "space_owned": true,
+        "store_loaded": true
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "fresh Core and Spaces wallets rescan to the surviving chain",
+      "t": 1795850549.2
+    },
+    {
+      "case": null,
+      "expected": {
+        "PATH": "<run>/no-python-bin",
+        "python": null,
+        "python3": null
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "PATH": "<run>/no-python-bin",
+        "python": null,
+        "python3": null
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "project recovery commands run with Python unavailable",
+      "t": 1795850550.2
+    },
+    {
+      "case": null,
+      "expected": {
+        "armed": 2,
+        "paused": true,
+        "ready": false
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "armed": 2,
+        "paused": true,
+        "ready": false
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "journal-only application restore remains quarantined",
+      "t": 1795850552.2
+    },
+    {
+      "case": null,
+      "expected": {
+        "acknowledged": true,
+        "paused": true,
+        "ready": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "acknowledged": true,
+        "paused": true,
+        "ready": true
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "known original transaction and restored subs complete recovery",
+      "t": 1795850568.0
+    },
+    {
+      "case": null,
+      "expected": {
+        "executable": "<repository>/regtest/.cache/bin/subs-combined",
+        "executable_sha256": "656b22c0d5ef08bd058bf174221950553c7a703a91c9cf967db38df56bf9cb41",
+        "pid": 1117856,
+        "relay": "http://127.0.0.1:18950"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "executable": "<repository>/regtest/.cache/bin/subs-combined",
+        "executable_sha256": "656b22c0d5ef08bd058bf174221950553c7a703a91c9cf967db38df56bf9cb41",
+        "pid": 1117856,
+        "relay": "http://127.0.0.1:18950"
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "replacement subs uses the patched executable and isolated relay",
+      "t": 1795850568.1
+    },
+    {
+      "case": null,
+      "expected": {
+        "attachments": 1,
+        "txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "attachments": 1,
+        "txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "adopted lost commitment is attached to restored subs",
+      "t": 1795850568.1
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "replacement runtime credential reaches the paused store through subs",
+      "t": 1795850583.6
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "runner adopts the bound acknowledged store completion",
+      "t": 1795850597.9
+    },
+    {
+      "case": null,
+      "expected": {
+        "state": "mined",
+        "txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "state": "mined",
+        "txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "recovery adopted the independently observed commitment transaction",
+      "t": 1795850597.9
+    },
+    {
+      "case": null,
+      "expected": {
+        "ancestors": [],
+        "captured": true,
+        "decoded_txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "ancestors": [],
+        "captured": true,
+        "decoded_txid": "41db85577266c8b15f33771bda2a925920a0970ee779944e2b76bd365a204b56"
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "adopted commitment bytes and unconfirmed ancestors are archived",
+      "t": 1795850597.9
+    },
+    {
+      "case": null,
+      "expected": {
+        "same_receipt": true,
+        "status": "fulfilled"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "same_receipt": true,
+        "status": "fulfilled"
+      },
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "fulfilled sale retains its first receipt after restore",
+      "t": 1795850612.0
+    },
+    {
+      "case": null,
+      "expected": false,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": false,
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "certificate bytes require fresh verification",
+      "t": 1795850617.4
+    },
+    {
+      "case": null,
+      "expected": "final",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "final",
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "adopted commitment reaches finality through ordinary observation",
+      "t": 1795850716.9
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "real libveritas restores the original certificate",
+      "t": 1795850749.6
+    },
+    {
+      "case": null,
+      "expected": {
+        "after_recovery": 0,
+        "before_loss": 1
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "after_recovery": 0,
+        "before_loss": 1
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "recovery adds no commitment broadcast",
+      "t": 1795850749.6
+    },
+    {
+      "case": null,
+      "expected": {
+        "automatic_core_sends": 0,
+        "automatic_send": false,
+        "groups": 1,
+        "reserved": 10000,
+        "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "automatic_core_sends": 0,
+        "automatic_send": false,
+        "groups": 1,
+        "reserved": 10000,
+        "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "pending refund group transaction and reservation survive unsent",
+      "t": 1795850760.0
+    },
+    {
+      "case": null,
+      "expected": {
+        "first": {
+          "status": "mempool",
+          "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+        },
+        "matching_core_sends": 1,
+        "mempool": true,
+        "retry": {
+          "intents": 1,
+          "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+        }
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "first": {
+          "status": "mempool",
+          "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+        },
+        "matching_core_sends": 1,
+        "mempool": true,
+        "retry": {
+          "intents": 1,
+          "txid": "2dc74b3f32d3357c03b066686cd5e2b67c71db52228f9288f68ad5c8263658f7"
+        }
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "explicit refund confirmation sends once across retry",
+      "t": 1795850823.7
+    },
+    {
+      "case": null,
+      "expected": "checkpointed",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "checkpointed",
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "restored tree and wallet prepare another batch",
+      "t": 1795851119.2
+    },
+    {
+      "case": null,
+      "expected": "broadcast",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "broadcast",
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "continued issuance sends a new bound commitment",
+      "t": 1795851230.5
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "continued issuance verifies every new certificate",
+      "t": 1795851283.5
+    },
+    {
+      "case": null,
+      "expected": [],
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": [],
+      "scenario": "TypeScript application/controller/subs restore and continued issuance",
+      "step": "continued issuance reaches verified relay delivery",
+      "t": 1795851408.4
+    },
+    {
+      "case": null,
+      "expected": "11f94265-f2d8-410d-b7d4-40818d2f6e13",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "11f94265-f2d8-410d-b7d4-40818d2f6e13",
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "store identity survives journal-only host replacement",
+      "t": 1795851408.4
+    },
+    {
+      "case": null,
+      "expected": false,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": false,
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "first new quote skips every historical payment address",
+      "t": 1795851408.4
+    },
+    {
+      "case": null,
+      "expected": {
+        "payment_seen": true,
+        "status": "fulfilled"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "payment_seen": true,
+        "status": "fulfilled"
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "payment made during host absence is attributed and delivered",
+      "t": 1795851418.3
+    },
+    {
+      "case": null,
+      "expected": {
+        "acknowledged": true,
+        "address": null,
+        "history": "unknown"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "acknowledged": true,
+        "address": null,
+        "history": "unknown"
+      },
+      "scenario": "TypeScript known-history whole-host recovery from onboarding backups",
+      "step": "unpaid historical invoice remains unknown without a new payment request",
+      "t": 1795851428.1
+    },
+    {
+      "case": null,
+      "expected": {
+        "owner": true,
+        "status": "cancelled",
+        "unresolved": null
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "owner": true,
+        "status": "cancelled",
+        "unresolved": null
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "real acknowledged pending set retains owner after buyer cancellation",
+      "t": 1795851555.8
+    },
+    {
+      "case": null,
+      "expected": {
+        "aborted": true,
+        "bid": "b4",
+        "state": "rebuilt"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "aborted": true,
+        "bid": "b4",
+        "state": "rebuilt"
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "shipped abort command retires cancelled batch without a local commitment",
+      "t": 1795851579.4
+    },
+    {
+      "case": null,
+      "expected": {
+        "aborted": true,
+        "bid": "b4",
+        "state": "rebuilt"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "aborted": true,
+        "bid": "b4",
+        "state": "rebuilt"
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "repeated abort command recovers the same retirement",
+      "t": 1795851580.2
+    },
+    {
+      "case": null,
+      "expected": "converted",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "converted",
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "surviving paid member remains converted after abort",
+      "t": 1795851591.3
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "mandatory protocol is acknowledged before abort and pending clear",
+      "t": 1795851591.3
+    },
+    {
+      "case": null,
+      "expected": {
+        "fresh": true,
+        "members": [
+          "o8"
+        ],
+        "state": "checkpointed"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "fresh": true,
+        "members": [
+          "o8"
+        ],
+        "state": "checkpointed"
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "same paid member enters a fresh proved checkpointed batch",
+      "t": 1795851809.2
+    },
+    {
+      "case": null,
+      "expected": "broadcast",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "broadcast",
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "surviving paid member reaches one bound issuance",
+      "t": 1795851918.7
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "surviving recipient has a real verified certificate",
+      "t": 1795851974.1
+    },
+    {
+      "case": null,
+      "expected": {
+        "outstanding": [],
+        "status": "fulfilled"
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "outstanding": [],
+        "status": "fulfilled"
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "surviving member reaches verified relay fulfillment",
+      "t": 1795852074.6
+    },
+    {
+      "case": null,
+      "expected": {
+        "exit": 0,
+        "script": true,
+        "sovereignty": "sovereign",
+        "verified": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "exit": 0,
+        "script": true,
+        "sovereignty": "sovereign",
+        "verified": true
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "independent download verifies the survivor's original recipient",
+      "t": 1795852086.3
+    },
+    {
+      "case": null,
+      "expected": "cancelled",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "cancelled",
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "cancelled member stays cancelled after survivor fulfillment",
+      "t": 1795852097.9
+    },
+    {
+      "case": null,
+      "expected": {
+        "operation": "pending_set",
+        "owner": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "operation": "pending_set",
+        "owner": true
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "lost real pending reply retains the exact unresolved request",
+      "t": 1795852174.5
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "unknown request refuses the shipped abort command",
+      "t": 1795852181.2
+    },
+    {
+      "case": null,
+      "expected": "final",
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": "final",
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "known sent batch still observes finality with the unknown owner",
+      "t": 1795852219.3
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "real libveritas still verifies exact sent recipients",
+      "t": 1795852270.6
+    },
+    {
+      "case": null,
+      "expected": [],
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": [],
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "real relay delivery continues through the unrelated fence",
+      "t": 1795852283.5
+    },
+    {
+      "case": null,
+      "expected": true,
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": true,
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "original fulfillment receipts survive availability recovery",
+      "t": 1795852283.5
+    },
+    {
+      "case": null,
+      "expected": {
+        "new_root": null,
+        "operation": "pending_set",
+        "same_txid": true
+      },
+      "kind": "required",
+      "label": "regtest",
+      "match": true,
+      "note": "",
+      "regtest": {
+        "new_root": null,
+        "operation": "pending_set",
+        "same_txid": true
+      },
+      "scenario": "Preparation abort and sent-batch availability on the real native stack",
+      "step": "unknown owner remains fenced and original transaction remains bound",
+      "t": 1795852283.5
+    }
+  ],
+  "verdict": "pass"
+}
