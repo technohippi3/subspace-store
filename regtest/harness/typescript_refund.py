@@ -2,7 +2,7 @@
 from .scenarios import PRICE, SPACE_A
 
 
-def refund(run, buyer, operator, command, restart, wallet=None):
+def prepare(run, buyer, operator, command, restart, wallet=None):
     scenario = "TypeScript buyer cancellation and attended runner refund"
 
     def step(what, got, expected):
@@ -35,6 +35,22 @@ def refund(run, buyer, operator, command, restart, wallet=None):
     restart()
     step("refund-status recovers the prepared receipt", command("refund-status", gid)["txid"], txid)
     step("prepared refund remains unsent after process crash", txid in run.stack.btc().call("getrawmempool"), False)
+    view = buyer.get(link)
+    return {"gid": gid, "txid": txid, "link": link, "address": address, "prepared": prepared,
+            "reserved": view["reserved_refund_sats"], "groups": view["refund_groups"]}
+
+
+def refund(run, buyer, operator, command, restart, wallet=None):
+    scenario = "TypeScript buyer cancellation and attended runner refund"
+
+    def step(what, got, expected):
+        run.report.step(scenario, None, what, got, expected, match=got == expected)
+        if got != expected:
+            raise AssertionError(what)
+
+    wallet = wallet or run.stack.btc("buyer")
+    pending = prepare(run, buyer, operator, command, restart, wallet)
+    gid, txid, link, address, prepared = pending["gid"], pending["txid"], pending["link"], pending["address"], pending["prepared"]
     command("broadcast-refund", gid, "--txid", txid, expected=3)
     command("broadcast-refund", gid, "--confirm", gid, expected=3)
     step("missing group or transaction confirmation sends nothing", txid in run.stack.btc().call("getrawmempool"), False)
