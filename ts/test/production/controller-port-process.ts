@@ -1,5 +1,6 @@
 /** Disposable SQLite/HTTP crash fixture. No native service or wallet is used. */
 import { appendFileSync, closeSync, fsyncSync, openSync } from "node:fs";
+import { SINGLE_USE } from "../../src/http-client.ts";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { BoundController } from "../../src/controller/issuance.ts";
@@ -68,7 +69,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     height: () => Effect.succeed(10), preparation: staticPreparation(), delegate: () => Effect.succeed(delegate), broadcast: (space, feeRate) => Effect.promise(async () => {
       if (broadcastOrigin) {
         const reply = await fetch(new URL(`/spaces/${space}/broadcast`, broadcastOrigin), {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fee_rate: feeRate }),
+          method: "POST", headers: { ...SINGLE_USE, "Content-Type": "application/json" }, body: JSON.stringify({ fee_rate: feeRate }),
         });
         if (mode === "stop-after-send") process.exit(9);
         return { status: reply.status, body: await reply.text() };

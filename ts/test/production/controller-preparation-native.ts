@@ -1,5 +1,6 @@
 /** Pinned-shaped HTTP recording native; no wallet, prover or genuine commitment. */
 import { createServer } from "node:http";
+import { SINGLE_USE } from "../../src/http-client.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -36,7 +37,7 @@ export async function nativeServer(t: TestContext, root: string, pendingUrl: str
     if (parsed.pathname === "/registry/sync") {
       state.syncs++; let pulled = 0, staged = 0;
       for (const [name, target] of Object.entries(state.spaces)) {
-        const response = await fetch(pendingUrl + "/pending?space=" + encodeURIComponent(name), { headers: { Authorization: `Bearer ${credential}` } });
+        const response = await fetch(pendingUrl + "/pending?space=" + encodeURIComponent(name), { headers: { ...SINGLE_USE, Authorization: `Bearer ${credential}` } });
         const pending = await response.json() as { handles: { handle: string; script_pubkey: string }[] };
         for (const order of pending.handles) { pulled++; const label = order.handle.split("@")[0]!;
           if (!target.handles.some(h => h.name === label)) { target.handles.push(stagedHandle(label, order.script_pubkey)); staged++; }
@@ -206,7 +207,7 @@ export function nativeClient(origin: string): PreparationNative {
     let status: number | undefined;
     return Effect.tryPromise({ try: async () => {
       const response = await fetch(origin + path, { method, signal: AbortSignal.timeout(10_000),
-        ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }) });
+        headers: { ...SINGLE_USE, ...(body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       status = response.status;
       if (absent && status === 404) return null;
       if (!response.ok) throw Error("recording native response failed");

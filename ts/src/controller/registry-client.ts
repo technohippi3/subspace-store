@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { SINGLE_USE } from "../http-client.ts";
 import { channel } from "node:diagnostics_channel";
 import { Effect } from "effect";
 import { checked, ControllerError, refuse } from "./errors.ts";
@@ -112,7 +113,7 @@ export class HttpRegistry implements RegistryPort {
         if (credential.length < 32 || credential.length > 4096 || /\s/.test(credential)) refuse("invalid controller operator credential", "invalid");
         started = performance.now();
         const response = await fetch(self.origin + path, { method: payload === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(self.timeout),
-          headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
+          headers: { ...SINGLE_USE, Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
           ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
         status = response.status; phase = "body";
         const chunks: Uint8Array[] = []; let size = 0;

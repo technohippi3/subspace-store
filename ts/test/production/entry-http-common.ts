@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { SINGLE_USE } from "../../src/http-client.ts";
 import type { TestContext } from "node:test";
 
 export const credential = "mock-bound-entry-operator-token".padEnd(48, "x");
@@ -41,7 +42,7 @@ export async function faultProxy(t: TestContext, target: string) {
       if (create) control.upstreamCreates++;
       if (request.url?.endsWith("/close")) control.beforeClose?.();
       const upstream = await fetch(target + request.url, { method: request.method!,
-        headers: { Authorization: request.headers.authorization ?? "" },
+        headers: { ...SINGLE_USE, Authorization: request.headers.authorization ?? "" },
         ...(request.method === "POST" ? { body: Buffer.concat(parts).toString() } : {}) });
       const body = await upstream.text();
       if (request.url?.endsWith("/journal") && control.afterJournal) await control.afterJournal(request.url);

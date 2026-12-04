@@ -91,11 +91,12 @@ test("fixture HTTP traces show whether a failed request reused a pooled connecti
     request.on("end", () => { response.writeHead(200, { "Content-Type": "application/json" }); response.end('{"acknowledged":true}'); });
   });
   const port = await listen(server), refused = await refusedPort(); t.after(() => close(server));
-  const registry = new HttpRegistry(`http://127.0.0.1:${port}`, Effect.succeed(credential));
-  // The first request is answered; after a pause the pooled connection is reused and cut off.
-  assert.equal(await Effect.runPromise(registry.pending(["o1"])), true);
+  // A pooled client, unlike the registry client: the first request is answered;
+  // after a pause the pooled connection is reused and cut off.
+  const post = () => fetch(`http://127.0.0.1:${port}/operator/pending`, { method: "POST", body: "{}" });
+  assert.equal((await (await post()).text()), '{"acknowledged":true}');
   await new Promise(done => setTimeout(done, 50));
-  await failure(registry.pending(["o1"]));
+  await assert.rejects(post());
   await failure(new HttpRegistry(`http://127.0.0.1:${refused}`, Effect.succeed(credential)).batchable("o9182736455"));
   const rows = lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(row => "fixtureHttp" in row);
   assert.equal(served, 2); assert.equal(rows.length, 2);

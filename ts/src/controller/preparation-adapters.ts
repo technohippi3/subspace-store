@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { SINGLE_USE } from "../http-client.ts";
 import { readFileSync, statSync } from "node:fs";
 import { ControllerError, checked, refuse } from "./errors.ts";
 import { handleFact } from "./preparation-facts.ts";
@@ -21,7 +22,7 @@ export function operatorToken(path: string): string {
 }
 async function fetchJson(url: string, token: string | null, body?: unknown): Promise<unknown> {
   const response = await fetch(url, { method: body === undefined ? "GET" : "POST", signal: AbortSignal.timeout(10_000), redirect: "error",
-    headers: { ...(token === null ? {} : { Authorization: `Bearer ${token}` }), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    headers: { ...SINGLE_USE, ...(token === null ? {} : { Authorization: `Bearer ${token}` }), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   if (!response.ok) throw Error(`HTTP ${response.status}`);
   return await response.json() as unknown;
@@ -77,7 +78,7 @@ export function httpPreparationNative(url: string): PreparationNative & { releas
   } catch { refuse("invalid preparation native URL", "invalid"); }
   const base = origin.toString().replace(/\/$/, ""), escaped = encodeURIComponent;
   const get = (path: string, absent = false) => effect("native preparation response unavailable", async () => {
-    const response = await fetch(base + path, { signal: AbortSignal.timeout(10_000), redirect: "error" });
+    const response = await fetch(base + path, { signal: AbortSignal.timeout(10_000), redirect: "error", headers: SINGLE_USE });
     if (absent && response.status === 404) return null;
     if (!response.ok) throw Error(`HTTP ${response.status}`);
     return await response.json() as unknown;
@@ -111,7 +112,7 @@ export function httpChainRoot(url: string): (space: string) => Effect.Effect<str
   try { origin = new URL(url); } catch { refuse("invalid preparation chain URL", "invalid"); }
   const base = origin.toString().replace(/\/$/, "");
   return space => effect("chain commitment inspection unavailable", async () => {
-    const response = await fetch(`${base}/spaces/${encodeURIComponent(space)}/commitment`, { signal: AbortSignal.timeout(10_000), redirect: "error" });
+    const response = await fetch(`${base}/spaces/${encodeURIComponent(space)}/commitment`, { signal: AbortSignal.timeout(10_000), redirect: "error", headers: SINGLE_USE });
     if (!response.ok) throw Error(`HTTP ${response.status}`);
     const row = object(await response.json());
     if (row.root !== null && (typeof row.root !== "string" || !/^[0-9a-f]{64}$/.test(row.root))) refuse("invalid chain commitment response", "invalid");

@@ -1,4 +1,5 @@
 import {backendReference,sameBackend,RecoveryCommand,type RecoveryBackendReference} from "../storage/ssh-journal.ts";
+import { SINGLE_USE } from "../http-client.ts";
 import {confirmControllerReceipt} from "./remote-controller-proof.ts";
 import { readFileSync, openSync, closeSync, fsyncSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -72,7 +73,7 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
     }
     for(const row of s.spaces){
       const chain=await rpc(spaced,"getcommitment",row.space);if((chain===null?null:object(chain).state_root)!==row.chainRoot)throw unavailable();
-      const response=await fetch(h.subs.url.replace(/\/$/,"")+`/spaces/${row.space}/pipeline`,{redirect:"error",signal:AbortSignal.timeout(30000)});
+      const response=await fetch(h.subs.url.replace(/\/$/,"")+`/spaces/${row.space}/pipeline`,{redirect:"error",headers:SINGLE_USE,signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw unavailable();const pipeline=object(await response.json());
       if((pipeline.root??null)!==row.subsRoot||(pipeline.txid??null)!==row.subsTxid)throw unavailable();
     }

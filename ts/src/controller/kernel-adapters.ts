@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { SINGLE_USE } from "../http-client.ts";
 import { ControllerError } from "./errors.ts";
 import type { BroadcastAnswer, CapturedTransaction, CertificatePorts, CertificateVerifierResult, CommitmentChainPorts, ControllerPorts, FulfillmentPorts, PublicationPorts, Result } from "./ports.ts";
 import { hash, outpoint } from "./records.ts";
@@ -24,7 +25,8 @@ export class HttpKernelAdapter {
   private request(path: string, body?: unknown, absent = false): Result<unknown> {
     return Effect.tryPromise({ try: async () => {
       const response = await fetch(new URL(path, this.origin), { method: body === undefined ? "GET" : "POST", redirect: "error",
-        signal: AbortSignal.timeout(10_000), ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }) });
+        signal: AbortSignal.timeout(10_000), headers: { ...SINGLE_USE, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       if (absent && response.status === 404) return null;
       if (!response.ok) throw Error(`kernel adapter HTTP ${response.status}`);
       return strictJson(await responseText(response));
@@ -32,7 +34,7 @@ export class HttpKernelAdapter {
   }
   private bytes(path: string): Result<Uint8Array> {
     return Effect.tryPromise({ try: async () => {
-      const response = await fetch(new URL(path, this.origin), { signal: AbortSignal.timeout(10_000), redirect: "error" });
+      const response = await fetch(new URL(path, this.origin), { signal: AbortSignal.timeout(10_000), redirect: "error", headers: SINGLE_USE });
       if (!response.ok) throw Error(`kernel adapter HTTP ${response.status}`);
       return new Uint8Array(await boundedResponseBody(response, 1024 * 1024));
     }, catch: () => unavailable("kernel adapter byte response unavailable") });
@@ -45,7 +47,7 @@ export class HttpKernelAdapter {
   broadcast(space: string, feeRate: number): Result<BroadcastAnswer> {
     return Effect.tryPromise({ try: async () => {
       const response = await fetch(new URL(`/spaces/${encodeURIComponent(space)}/broadcast`, this.origin), { method: "POST", redirect: "error",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fee_rate: feeRate }), signal: AbortSignal.timeout(10_000) });
+        headers: { ...SINGLE_USE, "Content-Type": "application/json" }, body: JSON.stringify({ fee_rate: feeRate }), signal: AbortSignal.timeout(10_000) });
       return { status: response.status, body: await responseText(response) };
     }, catch: () => unavailable("native broadcast response unavailable") });
   }
