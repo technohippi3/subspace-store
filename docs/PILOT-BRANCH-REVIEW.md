@@ -86,6 +86,33 @@ The two accepted probes had no detected competing test workload.
 
 Scratch filesystem type was `ext4`, with mount options `rw,nosuid,nodev,relatime` and superblock options `rw,errors=remount-ro,stripe=<redacted>`. The raw receipts include per-page and directory sync timings. The probe scratch and the Docker data root have different filesystem device IDs on this machine. These figures cannot be substituted for the helper timings inside the restore container. On this ext4 mount ordinary first reads cost about 1.1 ms per file sync. Suppressing access-time updates brought first reads to about 0.32 ms in both orders. Warm reads also cost about 0.32 ms. Repeat this comparison on the journal host alongside the full restore before selecting a mount or durability change.
 
+### Helper reads without access-time updates
+
+The recovery helper now opens every object it owns with `O_NOATIME`. That
+covers journal entries and heads, blobs, snapshots and the readback after
+each write. It still syncs every object and, for journal pages, the
+directory before it returns their bytes. Only the access-time update is
+skipped, which was what made each first-read sync write metadata. An object
+owned by another user falls back to an ordinary open and is refused by the
+existing ownership check.
+
+These are development results from eight interleaved O149 runs in the
+restore container on Node 24.14.0, alternating the two helpers with no
+other test workload. Totals exclude the separate live guard, which took
+12.4–12.9 seconds in every run.
+
+| Helper | Restore totals (s) | Under one minute | First full read, mean (s) |
+| --- | --- | ---: | ---: |
+| Ordinary open | 60.755, 62.970, 58.347, 57.461 | 2 of 4 | 33.0 |
+| `O_NOATIME` | 40.427, 47.329, 53.667, 43.276 | 4 of 4 | 18.6 |
+
+The second full read, run by the restore receipt's acknowledgment guard,
+took 9.1–11.9 seconds in both groups. Local replay took about 11 seconds
+and other SSH requests about 4.7 seconds. In two `O_NOATIME` runs the first
+read still took 19.8 and 26.9 seconds, against about 9 seconds warm. That
+remaining first-read cost is not yet explained. The one-minute restore and
+the read-sync measurement still need the real journal host.
+
 ## Previous 373-case candidate
 
 The first complete candidate TypeScript run passed 803 of 803 tests

@@ -42,3 +42,7 @@ synthetic fixture and user-owned scratch on the journal's filesystem.
    printed by `printf '%s\n' "$work"` using `rm -r -- "$work"`. On an
    interruption retain partial evidence first. A complete installed O149
    restore and its separate live guard still govern acceptance.
+
+The recovery helper now opens its own objects with `O_NOATIME` and still
+syncs each one. The probe keeps comparing both modes, so the receipts show
+whether that change matters on the journal filesystem.

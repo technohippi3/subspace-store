@@ -307,6 +307,34 @@ class HelperTests(unittest.TestCase):
             self.assertEqual((self.root/'store'/storage.filename(1)).read_bytes(),b'linked but unacknowledged')
         finally:os.close(parent)
 
+    def test_journal_read_syncs_each_object_without_updating_its_access_time(self):
+        self.append(1)
+        self.append(2, b"second")
+        parent = storage.open_root(str(self.root))
+        try:
+            path = self.root / "store" / storage.filename(1)
+            before = os.stat(path)
+            # An access time older than the modification time is updated by
+            # an ordinary read on relatime, strictatime and default mounts.
+            os.utime(path, ns=(before.st_mtime_ns - 10**9, before.st_mtime_ns))
+            earlier = os.stat(path).st_atime_ns
+            original = storage.os.fsync
+            synced = []
+
+            def record(fd):
+                synced.append("directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "object")
+                return original(fd)
+
+            with patch.object(storage.os, "fsync", side_effect=record):
+                result = helper.journal(parent, {"version": 1, "op": "journal-read",
+                                                 "stream": "store", "after": 0, "limit": 2})
+            self.assertEqual([e["sequence"] for e in result["entries"]], [1, 2])
+            self.assertEqual(synced.count("object"), 2)
+            self.assertGreaterEqual(synced.count("directory"), 1)
+            self.assertEqual(os.stat(path).st_atime_ns, earlier)
+        finally:
+            os.close(parent)
+
     def test_8192_count_boundary_retains_bounded_pagination_and_refuses_8193_request(self):
         parent=storage.open_root(str(self.root));directory=storage.directory(parent,'store')
         try:
