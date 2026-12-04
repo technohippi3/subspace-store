@@ -50,11 +50,22 @@ jobs:
       - name: Allow the Python-free sandbox to start the fixtures' own sandboxes
         # GitHub's Ubuntu image lets bubblewrap create a user namespace but
         # refuses another one from inside it. The Python-free run starts the
-        # runner and seller fixtures' sandboxes inside its own. Production
-        # code does not use bubblewrap.
+        # runner and seller fixtures' sandboxes inside its own. Lifting the
+        # sysctl alone was not enough, so a bubblewrap AppArmor profile, if
+        # present, is unloaded on this disposable runner. The probe stops the
+        # job here if nesting still fails. Production code does not use
+        # bubblewrap.
         run: |
           sysctl kernel.apparmor_restrict_unprivileged_userns
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          ls /etc/apparmor.d | grep -i -E 'bwrap|userns' || echo "no bubblewrap or userns profile file"
+          sudo aa-status 2>/dev/null | grep -i -E 'bwrap|unpriv' || echo "no loaded bubblewrap or unprivileged-userns profile"
+          for profile in /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/bwrap; do
+            if [ -e "$profile" ]; then sudo apparmor_parser -R "$profile" && echo "unloaded $profile"; fi
+          done
+          bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc \
+            bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc true
+          echo "nested bubblewrap available"
       - name: Install pinned native compiler
         run: rustup toolchain install 1.94.1 --profile minimal
       - name: Install the compiler pinned in package-lock.json
