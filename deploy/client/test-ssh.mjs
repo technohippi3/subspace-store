@@ -160,6 +160,9 @@ test('actual OpenSSH pins the host, preserves encrypted recovery after seller lo
   }
   command('docker', ['cp', prepared + '/.', name + ':/recovery/store/']);
   command('docker', ['exec', name, 'chown', '-R', 'recovery:recovery', '/recovery/store']);
+  // Flush the synthetic bulk docker-cp/chown writes before timing 5-second paged reads,
+  // matching O149's pre-synced fixture boundary so setup writeback is not conflated with helper reads.
+  command('docker', ['exec', name, 'sync', '/recovery/store']);
   let lastReadProcess;
   const pagingClient = new RecoveryClient(config, (...args) => {
     const start = performance.now();

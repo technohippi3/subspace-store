@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { json, type Json } from "../storage/codec.ts";
 import { JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ENTRIES, type RecoveryCommand } from "../storage/ssh-journal.ts";
 import { batch, type Batch } from "./records.ts";
-import { refuse } from "./errors.ts";
+import { ControllerError, refuse } from "./errors.ts";
 import { guardRecord } from "./rebuild-policy.ts";
 import { preparationRecord } from "./preparation-history.ts";
 import { frameRecord, decodeRecord } from "./journal-protocol.ts";
@@ -144,10 +144,18 @@ export class RemoteControllerJournal implements ControllerJournal {
     if (this.pendingBatch) this.confirmPendingBatch(this.pendingBatch);
     return this.readEntries();
   }
+  private callRemote<T>(request: Record<string, unknown>): T {
+    try {
+      return this.command.request<T>(request);
+    } catch (error) {
+      if (error instanceof ControllerError) throw error;
+      return refuse(error instanceof Error ? error.message : "off-host recovery unavailable", "unavailable");
+    }
+  }
   private readEntries(): readonly ControllerEvent[] {
     const entries: ControllerEvent[] = [], prefix: string[] = []; let after = 0, bytes = 0, head: number | undefined;
     while (true) {
-      const page = this.command.request<{ head: number; entries: { sequence: number; sha256: string; data: string }[] }>({
+      const page = this.callRemote<{ head: number; entries: { sequence: number; sha256: string; data: string }[] }>({
         op: "journal-read", stream: "controller", after, limit: JOURNAL_PAGE_ENTRIES });
       if (!page || typeof page !== "object" || !Number.isSafeInteger(page.head) || page.head < after || page.head > this.entryLimit ||
           head !== undefined && head !== page.head || !Array.isArray(page.entries) || page.entries.length > JOURNAL_PAGE_ENTRIES)
@@ -214,7 +222,7 @@ export class RemoteControllerJournal implements ControllerJournal {
       refuse("controller journal exceeds replay bounds", "invalid");
     for (let index = confirmed; index < batch.raws.length; index++) {
       const sequence = batch.start + index, raw = batch.raws[index]!, sha256 = digest(raw);
-      const response = this.command.request<{ sequence: number; sha256: string }>({
+      const response = this.callRemote<{ sequence: number; sha256: string }>({
         op: "journal-append", stream: "controller", sequence, sha256, data: Buffer.from(raw).toString("base64") });
       if (!response || typeof response !== "object" || response.sequence !== sequence || response.sha256 !== sha256)
         refuse("controller journal acknowledgment differs", "unavailable");
