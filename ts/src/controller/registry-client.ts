@@ -4,7 +4,7 @@ import { channel } from "node:diagnostics_channel";
 import { Effect } from "effect";
 import { checked, ControllerError, refuse } from "./errors.ts";
 import { entryPayload, hash, outpoint, type Batch } from "./records.ts";
-import type { ArmReceipt, CertificateAcceptanceReceipt, CertificateEvidence, CommitmentObservationFacts, CommitmentReceipt, DeliveryStatusReceipt, EntryReceipt, FulfillmentReceipt, Lookup, OrderBinding, OrderJournalEvidence, RegistryPort, Result } from "./ports.ts";
+import type { ArmReceipt, CertificateAcceptanceReceipt, CertificateEvidence, CommitmentObservationFacts, CommitmentReceipt, DeliveryStatusReceipt, EntryReceipt, FulfillmentReceipt, Lookup, OrderBinding, OrderJournalEvidence, RegistryPort, Result, SupersessionProofInput, SupersessionReceipt } from "./ports.ts";
 import { orderBinding } from "./rebuild-records.ts";
 import { strictJson } from "./json.ts";
 import { canonicalHandle, validP2tr } from "../recipient.ts";
@@ -64,6 +64,27 @@ function commitmentBinding(b: Batch) {
   return { ...entryPayload(b), delegate: b.delegate_in };
 }
 
+function supersessionReceipt(value: unknown, b: Batch): SupersessionReceipt {
+  shape(value, "entry,proof,conflicted,acknowledged");
+  const row = value as Record<string, unknown>;
+  if (row.entry !== b.entry_key || typeof row.conflicted !== "boolean" || typeof row.acknowledged !== "boolean") {
+    refuse("invalid or mismatched supersession receipt", "invalid");
+  }
+  if (row.proof !== null) {
+    shape(row.proof, "version,entry,revision,txid,conflictTxid,blockHash,height,tipHeight,tipHash,active");
+    const p = row.proof as Record<string, unknown>;
+    if (p.version !== 1 || p.entry !== b.entry_key ||
+        typeof p.revision !== "number" || !Number.isSafeInteger(p.revision) || p.revision < 1 ||
+        p.txid !== b.txid || !hash(p.txid) || !hash(p.conflictTxid) || p.conflictTxid === p.txid ||
+        !hash(p.blockHash) || !hash(p.tipHash) ||
+        typeof p.height !== "number" || !Number.isSafeInteger(p.height) || p.height < 0 ||
+        typeof p.tipHeight !== "number" || !Number.isSafeInteger(p.tipHeight) || p.tipHeight < 0 ||
+        (p.tipHeight as number) - (p.height as number) + 1 < 6 || typeof p.active !== "boolean") {
+      refuse("invalid supersession proof receipt", "invalid");
+    }
+  }
+  return structuredClone(value) as unknown as SupersessionReceipt;
+}
 function certificateReceipt(value: unknown, b: Batch, revision: number, oid: string, certificateRoot: string,
     certificateHeight: number, message: Uint8Array): CertificateAcceptanceReceipt {
   shape(value, "oid,entry,revision,certificateRoot,certificateHeight,hash,length,acknowledged");
@@ -330,6 +351,48 @@ export class HttpRegistry implements RegistryPort {
       });
       const raw = yield* self.request("/operator/commitments", { ...binding, ...report });
       return yield* checked("validate commitment report receipt", () => commitmentReceipt(raw, binding, report));
+    });
+  }
+  supersessionStatus(b: Batch): Result<SupersessionReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = commitmentBinding(b), raw = yield* self.request("/operator/supersessions/lookup", binding);
+      return yield* checked("validate supersession status receipt", () => supersessionReceipt(raw, b));
+    });
+  }
+  acceptSupersession(b: Batch, proof: SupersessionProofInput): Result<SupersessionReceipt> {
+    const self = this; return Effect.gen(function* () {
+      const binding = commitmentBinding(b);
+      yield* checked("validate supersession submission", () => {
+        if (proof.txid !== b.txid || !hash(proof.conflictTxid) || proof.conflictTxid === b.txid ||
+            !hash(proof.blockHash) || !hash(proof.tipHash) ||
+            !Number.isSafeInteger(proof.revision) || proof.revision < 1 ||
+            !Number.isSafeInteger(proof.height) || proof.height < 0 ||
+            !Number.isSafeInteger(proof.tipHeight) || proof.tipHeight < 0 ||
+            proof.tipHeight - proof.height + 1 < 6 ||
+            typeof proof.originalRaw !== "string" || !/^(?:[0-9a-f]{2})+$/.test(proof.originalRaw)) {
+          refuse("invalid supersession submission", "invalid");
+        }
+      });
+      const raw = yield* self.request("/operator/supersessions", {
+        ...binding,
+        revision: proof.revision,
+        txid: proof.txid,
+        originalRaw: proof.originalRaw,
+        conflictTxid: proof.conflictTxid,
+        blockHash: proof.blockHash,
+        height: proof.height,
+        tipHeight: proof.tipHeight,
+        tipHash: proof.tipHash,
+        rootAbsent: true,
+        confirm: binding.entry,
+      });
+      return yield* checked("validate supersession acceptance receipt", () => {
+        const receipt = supersessionReceipt(raw, b);
+        if (!receipt.proof || receipt.proof.conflictTxid !== proof.conflictTxid || receipt.proof.revision !== proof.revision) {
+          refuse("mismatched supersession acceptance receipt", "invalid");
+        }
+        return receipt;
+      });
     });
   }
   failing(b: Batch, issuing: boolean): Result<readonly string[]> {

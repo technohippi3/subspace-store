@@ -47,7 +47,8 @@ function commands(root: string, operatorUrl: string, nativeUrl: string, f: Retur
     }
   }
   const cli = (args: string[], fault?: string) => invoke("../../src/controller.ts", args, fault);
-  const step = (op: string, bid = "b1", fault?: string) => invoke("./pilot-sale-controller.ts", [op, bid], fault);
+  const step = (op: string, bid = "b1", fault?: string, extra?: string) =>
+    invoke("./pilot-sale-controller.ts", extra !== undefined ? [op, bid, extra] : [op, bid], fault);
   const confirm = (op: string, bid = "b1", fault?: string) => cli([op, bid, ...(op === "issue" ? ["--fee-rate", "1"] : []), "--confirm", bid], fault);
   return { config, save, cli, step, confirm, prepare: () => cli(["prepare", "--confirm", "@space"]),
     batch: (bid = "b1") => { const b = batches(config.controller.database).find(b => b.bid === bid); assert(b); return b; },
@@ -55,12 +56,15 @@ function commands(root: string, operatorUrl: string, nativeUrl: string, f: Retur
 }
 type World = ReturnType<typeof commands> & { f: ReturnType<typeof sendingFixture>; store: SalesStore; tokens: string[];
   proxy: Awaited<ReturnType<typeof faultProxy>>; native: Awaited<ReturnType<typeof nativeServer>>; calls: string[];
+  supersessionValid: { value: boolean };
   facts: { height: number | null; rootHeight: number | null; anchor: number | null;
     transform?: (path: string, value: unknown) => unknown } };
 export async function sale(t: TestContext, run: (w: World) => Promise<void>) {
   const f = sendingFixture(t);
   f.node.tip = 210;
   f.adapters.certificateChain = () => Effect.succeed(true);
+  const supersessionValid = { value: true };
+  f.adapters.supersessionChain = () => Effect.sync(() => supersessionValid.value);
   await use(f, store => Effect.gen(function* () {
     yield* store.pause(false);
     const tokens: string[] = [];
@@ -86,7 +90,7 @@ export async function sale(t: TestContext, run: (w: World) => Promise<void>) {
         if (path.includes("/roots/") && value !== null) value = facts.rootHeight === null ? null : { root: path.split("/").at(-1), height: facts.rootHeight };
         return facts.transform ? facts.transform(path, value) : value;
       };
-      await run({ ...commands(f.root, proxy.url, native.url, f), f, store, tokens, proxy, native, facts, calls });
+      await run({ ...commands(f.root, proxy.url, native.url, f), f, store, tokens, proxy, native, facts, calls, supersessionValid });
     });
   }));
 }

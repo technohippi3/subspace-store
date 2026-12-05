@@ -195,6 +195,23 @@ export class BatchDatabase {
     });
     return this.get(bid);
   }
+  supersessionReversed(bid: string, conflictTxid: string): Batch {
+    this.transaction(() => {
+      this.patch(bid, { state: "broadcast", mined_height: null });
+      this.db.prepare("insert into alerts(kind,bid,detail) values('supersession_reversed',?,?)").run(bid, conflictTxid);
+    });
+    return this.get(bid);
+  }
+  pauseMissingCommitmentBytes(bid: string): Batch {
+    const current = this.get(bid);
+    if (!current.recovery_paused) {
+      this.transaction(() => {
+        this.patch(bid, { recovery_paused: 1 });
+        this.db.prepare("insert into alerts(kind,bid,detail) values('recovery_paused',?,'no journaled commitment bytes')").run(bid);
+      });
+    }
+    return this.get(bid);
+  }
   uncertain(bid: string, answer: string, why: string, armedDelegate?: string): Batch {
     this.transaction(() => {
       this.patch(bid, { state: "broadcast_uncertain", attempted: 1, answer,

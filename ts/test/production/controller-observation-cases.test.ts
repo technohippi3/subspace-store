@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -12,6 +12,7 @@ import { checkpoint, kernel, local, put, using, type Kernel } from "./controller
 import type { BatchState } from "../../src/controller/records.ts";
 import type { CommitmentChainPorts, CommitmentObservationFacts } from "../../src/controller/ports.ts";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
+import { publications, sale, sends } from "./pilot-sale-fixture.ts";
 
 function seed(k: Kernel, txid: string, state: BatchState = "broadcast") {
   const row = { ...local(k.database), state, entry_key: armed.entry, txid,
@@ -258,4 +259,171 @@ test("A35: TypeScript commitment receipts enforce identity shape and report ackn
       assert.equal((await using(subject(k, chain), controller => controller.alerts())).length, 0);
     });
   }));
+});
+
+test("L1: below-final or absent commitment withdraws readiness, alerts and forbids cancellation and publication", async (t) => {
+  for (const height of [61, null] as const) {
+    await sale(t, async w => {
+      await w.prepare();
+      await w.confirm("issue");
+      await w.confirm("certify");
+      await w.step("publish-only");
+      assert.equal(publications(w), 1);
+
+      w.facts.height = w.facts.rootHeight = height;
+      const watched = await w.cli(["watch", "b1"]);
+      assert.equal(watched.state, height === null ? "broadcast" : "mined");
+      assert((watched.alerts as { kind: string }[]).some(a => a.kind === "finality_lost"));
+
+      for (const token of w.tokens) {
+        assert.equal((await Effect.runPromise(w.store.order(token))).status, "issuing");
+        await assert.rejects(Effect.runPromise(w.store.cancel(token)), /issuing/);
+      }
+      const pub = await w.confirm("publish");
+      assert.equal(publications(w), 1);
+      assert((pub.results as { called: boolean }[]).every(r => r.called === false));
+      await assert.rejects(w.cli(["fulfill", "b1", "o1", "--confirm", "o1"]), /not acknowledged, final and covered/);
+    });
+  }
+});
+
+test("L2: regained finality and fresh certificate verification resume publication and delivery", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    await w.confirm("issue");
+    await w.confirm("certify");
+    w.facts.height = w.facts.rootHeight = 61;
+    assert.equal((await w.cli(["watch", "b1"])).state, "mined");
+
+    w.facts.height = w.facts.rootHeight = 50;
+    const cert = await w.confirm("certify");
+    assert.equal(cert.state, "final");
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "ready");
+    await w.confirm("publish");
+    for (const oid of ["o1", "o2"]) {
+      assert.equal((await w.cli(["fulfill", "b1", oid, "--confirm", oid])).delivery.confirmed, true);
+    }
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "fulfilled");
+    assert.equal(sends(w), 1);
+  });
+});
+
+test("L3: delivery confirmation refuses an enrolled but unpublished member", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    await w.confirm("issue");
+    await w.confirm("certify");
+    await w.step("enroll");
+    const out = await w.cli(["fulfill", "b1", "o1", "--confirm", "o1"]);
+    assert.equal(out.delivery.confirmed, false);
+    assert.match(String(out.delivery.why), /not published/);
+    assert.equal(publications(w), 0);
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "ready");
+  });
+});
+
+test("L4: fulfilled delivery and reserve survive settled supersession with a durable operator incident", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    await w.confirm("issue");
+    await w.confirm("certify");
+    await w.confirm("publish");
+    for (const oid of ["o1", "o2"]) {
+      assert.equal((await w.cli(["fulfill", "b1", oid, "--confirm", oid])).delivery.confirmed, true);
+    }
+    w.facts.height = w.facts.rootHeight = null;
+    const out = await w.step("supersede");
+    assert.equal(out.batch.state, "superseded");
+    const order = await Effect.runPromise(w.store.order(w.tokens[0]!));
+    assert.equal(order.status, "fulfilled");
+    assert.equal(order.recovery_incident?.open, true);
+    assert.equal(order.refunded_sats, 0);
+    assert.equal((await Effect.runPromise(w.store.inspectionOrder("o1"))).price_reserve, 10_000);
+    const opStatus = await Effect.runPromise(w.store.operatorStatus());
+    assert(opStatus.alerts.some(a => a.order === "o1" && a.kind === "recovery_incident"));
+  });
+});
+
+test("L5: stale fulfilled certificate stays unavailable until reverified and incident resolution changes no money or status", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    await w.confirm("issue");
+    await w.confirm("certify");
+    await w.confirm("publish");
+    for (const oid of ["o1", "o2"]) {
+      assert.equal((await w.cli(["fulfill", "b1", oid, "--confirm", oid])).delivery.confirmed, true);
+    }
+    w.facts.height = w.facts.rootHeight = null;
+    await w.step("supersede");
+    const before = await Effect.runPromise(w.store.order(w.tokens[0]!));
+    assert.equal(before.certificate_available, false);
+    await assert.rejects(Effect.runPromise(w.store.certificate(w.tokens[0]!)), /unavailable/);
+    assert.equal(before.recovery_incident?.open, true);
+
+    const opStatus = await Effect.runPromise(w.store.operatorStatus());
+    const openIncident = opStatus.recovery_incidents.find(i => i.oid === "o1" && i.resolution === null);
+    assert(openIncident);
+    await Effect.runPromise(w.store.registry.deliveries.resolve({
+      incident: openIncident.id,
+      resolution: "operator reviewed preserved delivery",
+    }));
+    const after = await Effect.runPromise(w.store.order(w.tokens[0]!));
+    assert.equal(after.recovery_incident?.open, false);
+    for (const key of ["status", "refunded_sats", "reserved_refund_sats", "refund_exposure_sats"] as const) {
+      assert.equal(after[key], before[key]);
+    }
+    assert.equal((await Effect.runPromise(w.store.inspectionOrder("o1"))).price_reserve, 10_000);
+    assert.equal(after.certificate_available, false);
+  });
+});
+
+test("L7: evicted commitment rebroadcasts only identical journaled bytes after live journal confirmation", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    await w.confirm("issue");
+    await w.confirm("certify");
+    const issuedBatch = w.batch();
+    assert(issuedBatch.raw);
+
+    w.facts.height = w.facts.rootHeight = null;
+    assert.equal((await w.cli(["watch", "b1"])).state, "broadcast");
+
+    const downMarker = join(w.config.controller.journalDirectory, "controller.down");
+    writeFileSync(downMarker, "");
+    await assert.rejects(w.step("rebroadcast"), /journal unavailable|acknowledged/);
+    const rawLog = join(w.f.root, "raw-sends.log");
+    assert.equal(existsSync(rawLog), false);
+
+    rmSync(downMarker);
+    const rebroadcasted = await w.step("rebroadcast");
+    assert.equal(rebroadcasted.txid, issuedBatch.txid);
+    assert.deepEqual(readFileSync(rawLog, "utf8").trim().split("\n"), [issuedBatch.raw]);
+    assert.equal(sends(w), 1);
+
+    w.facts.height = w.facts.rootHeight = 50;
+    const certified = await w.confirm("certify");
+    assert.equal(certified.state, "final");
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "ready");
+  });
+});
+
+test("L8: an evicted uncertain send without captured bytes pauses recovery once and keeps cancellation locked", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    w.native.control.loseAfter = "/spaces/%40space/broadcast";
+    assert.equal((await w.confirm("issue")).state, "broadcast_uncertain");
+    assert.equal(w.batch().txid, null);
+
+    await assert.rejects(w.step("rebroadcast"), /no journaled commitment bytes/);
+    assert.equal(w.batch().recovery_paused, 1);
+    const alertsFirst = await w.step("alerts") as { kind: string }[];
+    assert.equal(alertsFirst.filter(a => a.kind === "recovery_paused").length, 1);
+
+    await assert.rejects(w.step("rebroadcast"), /no journaled commitment bytes/);
+    const alertsSecond = await w.step("alerts") as { kind: string }[];
+    assert.equal(alertsSecond.filter(a => a.kind === "recovery_paused").length, 1);
+    assert.equal(sends(w), 1);
+    assert.equal(existsSync(join(w.f.root, "raw-sends.log")), false);
+    await assert.rejects(Effect.runPromise(w.store.cancel(w.tokens[0]!)), /issuing/);
+  });
 });

@@ -3,7 +3,7 @@ import { Effect, Semaphore } from "effect";
 import { BatchDatabase } from "./database.ts";
 import { checked, ControllerError, refuse } from "./errors.ts";
 import { journalEvidence, latest, type ControllerJournal } from "./journal.ts";
-import type { CommitmentObservationFacts, ControllerPorts, EntryReceipt, FulfillmentReceipt, Lookup, MempoolSpendReadback, Result, WalletSpendReadback } from "./ports.ts";
+import type { CommitmentObservationFacts, ControllerPorts, EntryReceipt, FulfillmentReceipt, Lookup, MempoolSpendReadback, Result, SupersessionProofInput, SupersessionReceipt, WalletSpendReadback } from "./ports.ts";
 import { entryReceipt } from "./registry-client.ts";
 import { batch as batchRecord, hash, outpoint, possibleSend, sameIdentity, sameIntent, type Batch } from "./records.ts";
 import { appendIfAvailable, settleRestart } from "./restart.ts";
@@ -274,12 +274,109 @@ export class BoundController {
       return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "Core/spaced changed during commitment observation; retry" }));
     });
   }
+  private supersessionProgress(b: Batch): Result<"superseded" | null> {
+    const self = this;
+    return Effect.gen(function* () {
+      if (!self.ports.registry.supersessionStatus) return null;
+      yield* self.readJournal();
+      const status = yield* self.ports.registry.supersessionStatus(b);
+      if (!status.acknowledged) {
+        return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "supersession history not acknowledged; progress withheld" }));
+      }
+      const proof = status.proof;
+      if (proof && proof.active) {
+        const updated = yield* checked("record controller supersession", () => self.db.patch(b.bid, { state: "superseded", mined_height: null }));
+        yield* checked("acknowledge controller supersession", () => self.journal.append(updated));
+        return "superseded" as const;
+      }
+      if (proof && b.state === "superseded") {
+        yield* checked("record supersession reversal", () => self.db.supersessionReversed(b.bid, proof.conflictTxid));
+      }
+      if (proof) {
+        yield* checked("acknowledge supersession reversal", () => self.journal.append(self.db.get(b.bid)));
+      }
+      if (status.conflicted) {
+        return yield* Effect.fail(new ControllerError({
+          code: "refused",
+          message: "supersession reversal has conflicting or cancelled members; manual recovery required",
+        }));
+      }
+      return null;
+    });
+  }
+  private supersessionFacts(b: Batch, conflictTxid: string): Result<Omit<SupersessionProofInput, "revision">> {
+    const self = this;
+    return Effect.gen(function* () {
+      const ports = yield* checked("require supersession chain ports", () => {
+        if (!hash(conflictTxid) || conflictTxid === b.txid || !b.raw || !b.txid || !b.root || !outpoint(b.delegate_in)) {
+          refuse("supersession needs different conflict and journaled original bytes");
+        }
+        return self.ports.supersession ?? refuse("supersession chain ports are not configured", "unavailable");
+      });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const start = yield* ports.coreTip();
+        yield* checked("validate supersession start tip", () => validTip(start));
+        const spacedStart = yield* ports.spacedTip();
+        if (spacedStart.hash !== start.hash) continue;
+        const original = yield* ports.decodeRawTransaction(b.raw!);
+        const tx = yield* ports.getRawTransaction(conflictTxid);
+        const blockHash = tx.blockhash ?? null;
+        if (!blockHash || !hash(blockHash)) {
+          return yield* Effect.fail(new ControllerError({ code: "refused", message: "conflict is not mined; locks retained" }));
+        }
+        const header = yield* ports.getBlockHeader(blockHash);
+        const spendsDelegate = (decoded: { readonly vin: readonly { readonly txid: string; readonly vout: number }[] }) =>
+          Array.isArray(decoded.vin) && decoded.vin.some(vin => `${vin.txid}:${vin.vout}` === b.delegate_in);
+        yield* checked("validate conflict and original commitment spend", () => {
+          if (original.txid !== b.txid || tx.txid !== conflictTxid || !spendsDelegate(original) || !spendsDelegate(tx)) {
+            refuse("transactions do not conflict on the bound delegate");
+          }
+          const carriesRoot = Array.isArray(original.vout) && original.vout.some(out => {
+            const hexScript = out?.scriptPubKey?.hex;
+            return typeof hexScript === "string" && hexScript.startsWith("6a") && hexScript.includes(b.root!);
+          });
+          if (!carriesRoot) refuse("original transaction does not carry the bound root");
+          if (typeof header.height !== "number" || !Number.isSafeInteger(header.height) || header.height < 0 ||
+              typeof header.confirmations !== "number" || !Number.isSafeInteger(header.confirmations) || header.confirmations < 6) {
+            refuse("conflict is not settled; locks retained");
+          }
+        });
+        const activeBlock = yield* ports.getBlockHash(header.height);
+        const rootOnChain = yield* ports.onchainCommitment(b.space, b.root!);
+        yield* checked("validate active conflict block and Spaces root exclusion", () => {
+          if (activeBlock !== blockHash || rootOnChain !== null) {
+            refuse("conflict is not active or Spaces still includes the old root");
+          }
+        });
+        const end = yield* ports.coreTip();
+        yield* checked("validate supersession end tip", () => validTip(end));
+        const spacedEnd = yield* ports.spacedTip();
+        if (end.height !== start.height || end.hash !== start.hash ||
+            end.height - header.height + 1 !== header.confirmations || spacedEnd.hash !== start.hash) {
+          continue;
+        }
+        return {
+          txid: b.txid!,
+          originalRaw: b.raw!,
+          conflictTxid,
+          blockHash,
+          height: header.height,
+          tipHeight: start.height,
+          tipHash: start.hash,
+        };
+      }
+      return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "Core/spaced changed during supersession observation; retry" }));
+    });
+  }
   private watchObserved(bid: string): Result<string> {
     const self = this; return Effect.gen(function* () {
       yield* self.readJournal();
       let b = yield* self.batch(bid);
-      if (!["broadcast", "broadcast_uncertain", "mined", "final"].includes(b.state) || !b.txid) return b.state;
+      if (b.state === "superseded" && !self.ports.registry.supersessionStatus) return "superseded";
+      if (!["broadcast", "broadcast_uncertain", "mined", "final", "superseded"].includes(b.state) || !b.txid) return b.state;
       b = yield* self.captureSigned(b);
+      if ((yield* self.supersessionProgress(b)) === "superseded") return "superseded";
+      b = yield* self.batch(bid);
       yield* checked("validate bound commitment watch", () => {
         if (!b.entry_key || !b.attempted || !b.intent || !b.root) refuse("commitment has no bound attempted intent");
         if (!self.ports.registry.commitmentStatus || !self.ports.registry.reportCommitment)
@@ -717,6 +814,7 @@ export class BoundController {
   }
   private captureSigned(b: Batch): Result<Batch> {
     const self = this; return Effect.gen(function* () {
+      if (b.raw || !b.txid) return b;
       const captured = yield* self.ports.capture(b);
       if (!captured) return b;
       return yield* checked("record signed bytes", () => {
@@ -813,6 +911,142 @@ export class BoundController {
       const attach = yield* checked("require attach_txid port", () =>
         self.ports.attachTxid ?? refuse("attach_txid port is not configured", "unavailable"));
       return yield* attach(b.space, txid);
+    }));
+  }
+  captureBytes(bid: string): Result<boolean> {
+    const self = this;
+    return this.queue.withPermit(Effect.gen(function* () {
+      const b = yield* self.batch(bid);
+      if (b.raw || !b.txid) return Boolean(b.raw);
+      const updated = yield* self.captureSigned(b);
+      return Boolean(updated.raw);
+    }));
+  }
+  pauseMissingCommitmentBytes(bid: string): Result<Batch> {
+    const self = this;
+    return this.queue.withPermit(checked("pause missing commitment bytes", () => {
+      const updated = self.db.pauseMissingCommitmentBytes(bid);
+      appendIfAvailable(self.journal, updated);
+      return updated;
+    }));
+  }
+  rebroadcastCommitment(bid: string): Result<string> {
+    const self = this;
+    return this.queue.withPermit(Effect.gen(function* () {
+      const current = yield* self.readJournal();
+      const b = yield* self.batch(bid);
+      yield* checked("validate rebroadcast state", () => {
+        if (b.state !== "broadcast" && b.state !== "broadcast_uncertain") refuse("nothing to recover");
+      });
+      if (self.ports.registry.supersessionStatus) {
+        const progress = yield* self.supersessionProgress(b);
+        if (progress !== null) refuse("commitment is safely superseded; rebroadcast refused");
+      }
+      if (!b.txid) {
+        yield* checked("pause missing txid bytes", () => {
+          const updated = self.db.pauseMissingCommitmentBytes(bid);
+          appendIfAvailable(self.journal, updated);
+        });
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "no journaled commitment bytes: recovery paused for the owner" }));
+      }
+      const rebroadcast = yield* checked("require rebroadcast ports", () =>
+        self.ports.rebroadcast ?? refuse("rebroadcast ports are not configured", "unavailable"));
+      const pool = new Set(yield* rebroadcast.rawMempool());
+      const pos = yield* rebroadcast.transactionPosition(b.txid);
+      if (pos !== null || pool.has(b.txid)) {
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "the commitment is still on the chain or in the mempool" }));
+      }
+      const acked = current.get(bid);
+      if (!b.raw || !acked || acked.raw !== b.raw) {
+        yield* checked("pause unjournaled commitment bytes", () => {
+          const updated = self.db.pauseMissingCommitmentBytes(bid);
+          appendIfAvailable(self.journal, updated);
+        });
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "no journaled commitment bytes: recovery paused for the owner" }));
+      }
+      if (!acked.intent) {
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "order locks or broadcast intent not acknowledged off-host; not sent" }));
+      }
+      if (b.entry_key) {
+        const entry = yield* self.ports.registry.lookup(b);
+        if (!entry.found || !entry.acknowledged) {
+          return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "order locks or broadcast intent not acknowledged off-host; not sent" }));
+        }
+      }
+      if (self.ports.registry.journalOk) {
+        for (const member of b.members) {
+          const evidence = yield* self.ports.registry.journalOk(b, member);
+          if (!evidence.acknowledged) {
+            return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "order locks or broadcast intent not acknowledged off-host; not sent" }));
+          }
+        }
+      }
+      if ((acked.ancestors ?? null) !== (b.ancestors ?? null)) {
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "the ancestors' bytes aren't the journaled ones; nothing sent" }));
+      }
+      const ancestors = b.ancestors ? JSON.parse(b.ancestors) as [string, string][] : [];
+      for (const [atxid, araw] of ancestors) {
+        if (pool.has(atxid) || (yield* rebroadcast.transactionPosition(atxid)) !== null) continue;
+        yield* rebroadcast.sendRawTransaction(araw);
+      }
+      const sentTxid = yield* rebroadcast.sendRawTransaction(b.raw);
+      yield* checked("clear recovery pause after rebroadcast", () => {
+        const updated = self.db.patch(bid, { recovery_paused: 0 });
+        appendIfAvailable(self.journal, updated);
+      });
+      return sentTxid;
+    }));
+  }
+  recordSupersession(bid: string, conflictTxid: string): Result<SupersessionReceipt> {
+    const self = this;
+    return this.queue.withPermit(Effect.gen(function* () {
+      yield* self.readJournal();
+      let b = yield* self.batch(bid);
+      yield* checked("validate bound supersession candidate", () => {
+        if (!self.ports.registry.boundEntries) refuse("bound supersession requires the TypeScript store");
+        if (!["broadcast", "broadcast_uncertain", "mined", "final", "superseded"].includes(b.state) || !b.txid || !b.entry_key) {
+          refuse("supersession requires a known bound attempted transaction");
+        }
+        if (!self.ports.registry.supersessionStatus || !self.ports.registry.acceptSupersession || !self.ports.registry.commitmentStatus) {
+          refuse("supersession registry ports are not configured", "unavailable");
+        }
+      });
+      b = yield* self.captureSigned(b);
+      const current = yield* self.ports.registry.supersessionStatus!(b);
+      if (!current.acknowledged) {
+        return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "supersession history not acknowledged" }));
+      }
+      if (current.proof && current.proof.active) {
+        if (current.proof.conflictTxid !== conflictTxid || (yield* self.supersessionProgress(b)) !== "superseded") {
+          return yield* Effect.fail(new ControllerError({ code: "refused", message: "proof identity changed or was revoked; reobserve before another decision" }));
+        }
+        return current;
+      }
+      yield* self.watchObserved(bid);
+      b = yield* self.batch(bid);
+      const observed = yield* self.ports.registry.commitmentStatus!(b);
+      const facts = yield* self.supersessionFacts(b, conflictTxid);
+      if (!observed.acknowledged || !observed.observation || observed.observation.tipHash !== facts.tipHash || observed.observation.minedHeight !== null) {
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "commitment evidence changed or remains on chain; locks retained" }));
+      }
+      const proof: SupersessionProofInput = { ...facts, revision: observed.revision };
+      yield* checked("acknowledge supersession decision intent", () =>
+        self.journal.appendEvent("supersession_decision", {
+          bid,
+          entry_key: b.entry_key,
+          root: b.root,
+          members: [...b.members],
+          delegate: b.delegate_in,
+          proof: proof as unknown as Json,
+        }));
+      const result = yield* self.ports.registry.acceptSupersession!(b, proof);
+      if (!result.acknowledged || !result.proof || !result.proof.active) {
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "supersession not acknowledged or was revoked; locks/progress retained" }));
+      }
+      if ((yield* self.supersessionProgress(yield* self.batch(bid))) !== "superseded") {
+        return yield* Effect.fail(new ControllerError({ code: "refused", message: "supersession was revoked before controller completion" }));
+      }
+      return result;
     }));
   }
 }

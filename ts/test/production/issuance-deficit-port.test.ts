@@ -6,6 +6,7 @@ import { serveOperator } from "../../src/application/operator-http.ts";
 import { servePending } from "../../src/application/pending-http.ts";
 import type { SalesStore } from "../../src/application/store.ts";
 import { kernelHttpPorts } from "../../src/controller/kernel-adapters.ts";
+import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { payment, use } from "./application-fixture.ts";
 import { nativeServer, readNative } from "./controller-preparation-native.ts";
 import { preparationKernel, pendingCredential } from "./controller-preparation-fixture.ts";
@@ -52,11 +53,38 @@ async function issuedOrder<A>(t: TestContext, phase: "lost" | "mined" | "fulfill
     return yield* Effect.promise(async () => {
       const native = await nativeServer(t, f.root, pending.url, pendingCredential);
       const original = preparationKernel(f, operator.url, native.url);
+      const httpRegistry = new HttpRegistry(operator.url, Effect.succeed(credential));
       const release = new RecordingNative(f.root), http = kernelHttpPorts(native.url);
       const snapshot = { directory: original.directory, objects: 3, storeJournal: { sequence: 1, hash: null }, controllerJournal: { sequence: 1, hash: null } };
       let sends = 0;
-      const k = { ...original, ports: { ...original.ports, ...http, release, checkpoint: { snapshot: () => Effect.succeed(snapshot) },
-        broadcast: (space: string, rate: number) => { sends++; return http.broadcast(space, rate); } } };
+      const k = {
+        ...original,
+        ports: {
+          ...original.ports,
+          ...http,
+          registry: {
+            ...original.ports.registry,
+            supersessionStatus: (b: Parameters<HttpRegistry["supersessionStatus"]>[0]) => httpRegistry.supersessionStatus(b),
+            acceptSupersession: (b: Parameters<HttpRegistry["acceptSupersession"]>[0], p: Parameters<HttpRegistry["acceptSupersession"]>[1]) => httpRegistry.acceptSupersession(b, p),
+          },
+          release,
+          checkpoint: { snapshot: () => Effect.succeed(snapshot) },
+          broadcast: (space: string, rate: number) => { sends++; return http.broadcast(space, rate); },
+          supersession: {
+            coreTip: () => http.commitment!.coreTip(),
+            spacedTip: () => http.commitment!.spacedTip(),
+            decodeRawTransaction: (rawHex: string) => Effect.sync(() => ({
+              txid: rawHex.slice(2),
+              vin: [{ txid: "d".repeat(64), vout: 0 }],
+              vout: [{ scriptPubKey: { hex: "6a20" + (readNative(f.root).spaces["@space"]!.root ?? "0".repeat(64)) } }],
+            })),
+            getRawTransaction: (txid: string) => Effect.succeed({ txid, blockhash: "e".repeat(64), vin: [{ txid: "d".repeat(64), vout: 0 }] }),
+            getBlockHeader: () => Effect.succeed({ height: 200, confirmations: 11 }),
+            getBlockHash: () => Effect.succeed("e".repeat(64)),
+            onchainCommitment: (space: string, rootHash: string) => http.commitment!.commitmentRoot(space, rootHash).pipe(Effect.map(v => v ?? null)),
+          },
+        },
+      };
       const { batch } = await using(k, c => c.prepare("@space"));
       assert.equal(batch.state, "checkpointed");
       if (phase === "lost") native.control.loseAfter = "/spaces/%40space/broadcast";
@@ -129,17 +157,18 @@ test("N8: a two-confirmation payment retains the mined commitment and both membe
   });
 });
 
-test("A mined shortfall grants no rollback, replacement or supersession authority", async (t) => {
+test("N12: a mined shortfall grants no rollback, replacement or supersession authority", async (t) => {
   traceFixtureHttp(t);
   await issuedOrder(t, "mined", async w => {
     w.f.node.outputs[0]!.confirmations = 2;
     await deficit(w, 10_000);
     await assert.rejects(using(w.k, c => c.rollbackLocal("b1")), /possible send|known-unsent/);
     await assert.rejects(using(w.k, c => c.freeze("@space")), /another batch is open/);
+    await assert.rejects(using(w.k, c => c.recordSupersession("b1", "f".repeat(64))), /still includes|remains on chain|locks retained|unavailable/);
     const b = local(w.k.database);
     await assert.rejects(run(w.store.registry.supersessions.accept({ entry: b.entry_key, root: b.root, oids: b.members,
       delegate: b.delegate_in, revision: 1, txid: b.txid, originalRaw: b.raw, conflictTxid: "f".repeat(64),
-      blockHash: "e".repeat(64), height: 200, tipHeight: 210, tipHash, rootAbsent: true, confirm: b.entry_key })), /observation changed/);
+      blockHash: "e".repeat(64), height: 200, tipHeight: 210, tipHash, rootAbsent: true, confirm: b.entry_key })), /observation changed|verification unavailable/);
     assert.equal(local(w.k.database).state, "mined");
     assert.equal((await run(w.store.order(w.token))).status, "issuing");
     unchanged(w);

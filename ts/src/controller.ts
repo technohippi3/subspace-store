@@ -71,6 +71,8 @@ function kernelPorts(config: ControllerCliConfig): ControllerPorts {
       deliveryStatus: (batch, oid) => registry.deliveryStatus(batch, oid),
       fulfillOrder: (batch, revision, oid, certificateHash, relayRoot, relayHeight, proofHash) =>
         registry.fulfillOrder(batch, revision, oid, certificateHash, relayRoot, relayHeight, proofHash),
+      supersessionStatus: batch => registry.supersessionStatus(batch),
+      acceptSupersession: (batch, proof) => registry.acceptSupersession(batch, proof),
     },
     ...kernelHttpPorts(config.subs.url),
     release: native.release,
@@ -175,6 +177,26 @@ async function main() {
       const delivery = yield* controller.confirmFulfillment(bid as string, oid as string);
       const batch = yield* controller.batch(bid as string);
       return { operation, ...batchView(batch), oid, delivery };
+    }));
+  } else if (operation === "watch") {
+    const [bid, ...extra] = rest;
+    if (typeof bid !== "string" || !/^b[1-9][0-9]*$/.test(bid) || extra.length) invalid("watch requires exactly one batch id");
+    effect = Effect.scoped(Effect.gen(function* () {
+      const controller = yield* BoundController.open({ database: config.controller.database,
+        makeJournal: () => new FileControllerJournal(config.controller.journalDirectory, config.controller.journalName) }, kernelPorts(config));
+      const phase = yield* controller.watch(bid as string);
+      const batch = yield* controller.batch(bid as string);
+      return { operation, ...batchView(batch), phase, alerts: yield* controller.alerts() };
+    }));
+  } else if (operation === "abort-preparation") {
+    const [bid, confirm, confirmation] = rest;
+    if (typeof bid !== "string" || !/^b[1-9][0-9]*$/.test(bid) || rest.length !== 3 || confirm !== "--confirm" || confirmation !== bid)
+      invalid(`not confirmed: the batch id must be given exactly as --confirm; nothing was aborted`);
+    effect = Effect.scoped(Effect.gen(function* () {
+      const controller = yield* BoundController.open({ database: config.controller.database,
+        makeJournal: () => new FileControllerJournal(config.controller.journalDirectory, config.controller.journalName) }, kernelPorts(config));
+      const batch = yield* controller.abortPreparation(bid as string);
+      return { operation, ...batchView(batch), aborted: true };
     }));
   } else if (operation === "inspect") {
     const [bid, ...extra] = rest;

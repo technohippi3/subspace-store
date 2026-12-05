@@ -39,6 +39,21 @@ export interface CommitmentReceipt {
   readonly entry: string; readonly root: string; readonly oids: readonly string[]; readonly delegate: string;
   readonly revision: number; readonly observation: CommitmentObservationSummary | null; readonly acknowledged: boolean;
 }
+export interface SupersessionProofInput {
+  readonly revision: number; readonly txid: string; readonly originalRaw: string;
+  readonly conflictTxid: string; readonly blockHash: string; readonly height: number;
+  readonly tipHeight: number; readonly tipHash: string;
+}
+export interface SupersessionExposedProof {
+  readonly version: 1; readonly entry: string; readonly revision: number;
+  readonly txid: string; readonly conflictTxid: string; readonly blockHash: string;
+  readonly height: number; readonly tipHeight: number; readonly tipHash: string;
+  readonly active: boolean;
+}
+export interface SupersessionReceipt {
+  readonly entry: string; readonly proof: SupersessionExposedProof | null;
+  readonly conflicted: boolean; readonly acknowledged: boolean;
+}
 export interface RegistryPort {
   readonly boundEntries: boolean;
   /** Observe once, then check every current member using the requested status. */
@@ -55,6 +70,8 @@ export interface RegistryPort {
   readonly deliveryStatus?: (batch: Batch, oid: string) => Result<DeliveryStatusReceipt>;
   readonly fulfillOrder?: (batch: Batch, revision: number, oid: string, certificateHash: string, relayRoot: string, relayHeight: number, proofHash: string) => Result<FulfillmentReceipt>;
   readonly reportCommitment?: (batch: Batch, expectedRevision: number, observation: CommitmentObservationFacts) => Result<CommitmentReceipt>;
+  readonly supersessionStatus?: (batch: Batch) => Result<SupersessionReceipt>;
+  readonly acceptSupersession?: (batch: Batch, proof: SupersessionProofInput) => Result<SupersessionReceipt>;
 }
 export interface BroadcastAnswer { readonly body: string; readonly status: number }
 export interface CapturedTransaction {
@@ -137,6 +154,26 @@ export interface CheckpointSnapshot {
 export interface CheckpointPorts {
   readonly snapshot: (label: string, controllerJournal: Json) => Result<CheckpointSnapshot>;
 }
+export interface DecodedChainTransaction {
+  readonly txid: string;
+  readonly blockhash?: string | null;
+  readonly vin: readonly { readonly txid: string; readonly vout: number }[];
+  readonly vout?: readonly { readonly scriptPubKey?: { readonly hex?: string } }[];
+}
+export interface SupersessionChainPorts {
+  readonly coreTip: () => Result<{ readonly height: number; readonly hash: string }>;
+  readonly spacedTip: () => Result<{ readonly hash: string }>;
+  readonly decodeRawTransaction: (rawHex: string) => Result<DecodedChainTransaction>;
+  readonly getRawTransaction: (txid: string) => Result<DecodedChainTransaction>;
+  readonly getBlockHeader: (blockHash: string) => Result<{ readonly height: number; readonly confirmations: number }>;
+  readonly getBlockHash: (height: number) => Result<string>;
+  readonly onchainCommitment: (space: string, root: string) => Result<Json>;
+}
+export interface RebroadcastPorts {
+  readonly rawMempool: () => Result<readonly string[]>;
+  readonly transactionPosition: (txid: string) => Result<{ readonly height: number; readonly depth: number } | null>;
+  readonly sendRawTransaction: (rawHex: string) => Result<string>;
+}
 export interface ControllerPorts {
   readonly registry: RegistryPort;
   readonly delegate: (space: string) => Result<string>;
@@ -153,6 +190,8 @@ export interface ControllerPorts {
   readonly publication?: PublicationPorts;
   readonly prover?: ProverProvider;
   readonly attachTxid?: (space: string, txid: string) => Result<Json>;
+  readonly supersession?: SupersessionChainPorts;
+  readonly rebroadcast?: RebroadcastPorts;
 }
 export interface NativeHandle {
   readonly script_pubkey: string; readonly commitment_root: string | null; readonly parked: boolean;

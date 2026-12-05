@@ -135,3 +135,50 @@ test("X9: refunding excess on an issuing order preserves the original price rese
     await assert.rejects(Effect.runPromise(w.store.cancel(w.tokens[0]!)), /issuing/); assert.equal(sends(w), 1);
   });
 });
+
+test("X7: confirmed bound delegate conflict plus root absence restores paid state before cancellation", async (t) => {
+  await sale(t, async w => {
+    await w.prepare();
+    await w.confirm("issue");
+    w.facts.height = w.facts.rootHeight = null;
+    const out = await w.step("supersede");
+    assert.equal(out.batch.state, "superseded");
+    assert.equal(w.batch().state, "superseded");
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "converted");
+    const cancelled = await Effect.runPromise(w.store.cancel(w.tokens[0]!));
+    assert.equal(cancelled.cancellation, "final");
+    assert.equal((await Effect.runPromise(w.store.order(w.tokens[0]!))).status, "cancelled");
+  });
+});
+
+test("X10: reversed supersession relocks paid members and records an incident for a cancelled member", async (t) => {
+  for (const cancel of [false, true]) {
+    await sale(t, async w => {
+      await w.prepare();
+      await w.confirm("issue");
+      w.facts.height = w.facts.rootHeight = null;
+      await w.step("supersede");
+      if (cancel) await Effect.runPromise(w.store.cancel(w.tokens[0]!));
+      w.supersessionValid.value = false;
+      await Effect.runPromise(w.store.observe());
+      if (cancel) {
+        await assert.rejects(w.step("watch"), /manual recovery/);
+        assert.equal(w.batch().state, "broadcast");
+        const alerts = await w.step("alerts") as { kind: string }[];
+        assert(alerts.some(a => a.kind === "supersession_reversed"));
+        const order = await Effect.runPromise(w.store.order(w.tokens[0]!));
+        assert.equal(order.status, "cancelled");
+        assert.equal(order.recovery_incident?.open, true);
+      } else {
+        const watched = await w.step("watch");
+        assert.equal(watched.phase, "broadcast");
+        assert.equal(w.batch().state, "broadcast");
+        assert((watched.alerts as { kind: string }[]).some(a => a.kind === "supersession_reversed"));
+        const order = await Effect.runPromise(w.store.order(w.tokens[0]!));
+        assert.equal(order.status, "issuing");
+        await assert.rejects(Effect.runPromise(w.store.cancel(w.tokens[0]!)), /issuing/);
+      }
+      await assert.rejects(w.prepare(), /another batch is open/);
+    });
+  }
+});
