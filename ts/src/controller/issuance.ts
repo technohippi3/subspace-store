@@ -16,7 +16,13 @@ import { BatchPreparation } from "./preparation.ts";
 import { preparationHistory, requirePreparationIdle } from "./preparation-history.ts";
 import { upgradeAbortHistory } from "./journal-protocol.ts";
 
-export interface ControllerConfig { readonly database: string; readonly makeJournal: () => ControllerJournal; readonly proverLockPath?: string }
+export const NO_ATTACH = "this subs build has no commit/txid route (capability attach_txid is false); see U1(b) in CONTROLLER-DESIGN.md";
+export interface ControllerConfig {
+  readonly database: string;
+  readonly makeJournal: () => ControllerJournal;
+  readonly proverLockPath?: string;
+  readonly capabilities?: { readonly attachTxid: boolean };
+}
 function bounded(text: string): string {
   const characters = [...text]; return characters.length <= 2000 ? text : `${characters.slice(0, 2000).join("")} [cut: ${characters.length} characters in all]`;
 }
@@ -83,6 +89,7 @@ export class BoundController {
   private readonly releases: KnownUnsentRelease;
   private readonly preparation: BatchPreparation;
   private readonly queue = Semaphore.makeUnsafe(1);
+  readonly capabilities: { readonly attach_txid: boolean };
   private constructor(config: ControllerConfig, ports: ControllerPorts) {
     const db = new BatchDatabase(config.database);
     try {
@@ -92,6 +99,7 @@ export class BoundController {
       catch (error) { if (!(error instanceof ControllerError) || error.code !== "unavailable") throw error; }
       settleRestart(db, this.journal);
       this.db = db; this.ports = ports;
+      this.capabilities = { attach_txid: config.capabilities?.attachTxid === true };
       this.policy = new RebuildPolicy(this.journal, ports.height);
       this.releases = new KnownUnsentRelease(db, this.journal, ports, this.policy);
       this.preparation = new BatchPreparation(db, this.journal, this.policy, ports.preparation);
@@ -779,5 +787,32 @@ export class BoundController {
       });
       return yield* self.captureSigned(b);
     });
+  }
+  attachTxid(bid: string): Result<Json> {
+    const self = this;
+    return this.queue.withPermit(Effect.gen(function* () {
+      const b = yield* checked("validate attach_txid batch", () => {
+        if (!self.capabilities.attach_txid) refuse(NO_ATTACH);
+        const row = self.db.get(bid);
+        if (!row.txid) refuse(`batch ${bid} has no recorded txid to attach`);
+        return row;
+      });
+      const attach = yield* checked("require attach_txid port", () =>
+        self.ports.attachTxid ?? refuse("attach_txid port is not configured", "unavailable"));
+      return yield* attach(b.space, b.txid!);
+    }));
+  }
+  attachTxidValue(bid: string, txid: string): Result<Json> {
+    const self = this;
+    return this.queue.withPermit(Effect.gen(function* () {
+      const b = yield* checked("validate attach_txid_value batch", () => {
+        if (!self.capabilities.attach_txid) refuse(NO_ATTACH);
+        if (typeof txid !== "string" || !txid.trim() || txid !== txid.trim()) refuse("invalid txid to attach", "invalid");
+        return self.db.get(bid);
+      });
+      const attach = yield* checked("require attach_txid port", () =>
+        self.ports.attachTxid ?? refuse("attach_txid port is not configured", "unavailable"));
+      return yield* attach(b.space, txid);
+    }));
   }
 }

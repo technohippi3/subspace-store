@@ -152,6 +152,7 @@ export interface ControllerPorts {
   readonly fulfillment?: FulfillmentPorts;
   readonly publication?: PublicationPorts;
   readonly prover?: ProverProvider;
+  readonly attachTxid?: (space: string, txid: string) => Result<Json>;
 }
 export interface NativeHandle {
   readonly script_pubkey: string; readonly commitment_root: string | null; readonly parked: boolean;

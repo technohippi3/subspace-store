@@ -25,13 +25,25 @@ export class RecoveryInventoryRegistry implements RegistryPort {
   readonly boundEntries = true;
   readonly offlineRecovery = true as const;
   readonly inventory: RecoveryInventory;
-  constructor(inventory: RecoveryInventory) {
+  readonly network: "main" | "regtest";
+  constructor(inventory: RecoveryInventory, network: "main" | "regtest" = "regtest") {
     if (!inventory || typeof inventory !== "object" || Array.isArray(inventory) || inventory.version !== 1 ||
-        typeof inventory.store !== "string" || !inventory.store) {
+        typeof inventory.store !== "string" || !inventory.store || (network !== "main" && network !== "regtest")) {
       throw new ConfigError("invalid recovery inventory");
     }
     this.inventory = inventory;
+    this.network = network;
   }
+  status() {
+    return {
+      chain: {
+        network: this.network,
+        best_block_hash: this.inventory.tipHash,
+        blocks: this.inventory.tipHeight,
+      },
+    };
+  }
+  journalOkCheck(_oid: string): boolean { return false; }
   failing() { return Effect.fail(new ControllerError({ code: "refused", message: "offline recovery registry cannot prepare or send" })); }
   lookup(batch: Batch): Result<Lookup> {
     const entry = batch.entry_key ? this.inventory.entries.find(row => row.entry === batch.entry_key) : undefined;

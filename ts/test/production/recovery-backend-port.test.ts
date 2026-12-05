@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import { configuration, type RuntimeConfig } from "../../src/runtime/config.ts";
@@ -21,11 +22,17 @@ import { GENESIS, descriptorFingerprint } from "../../src/bitcoin/identity.ts";
 import { proofHash } from "../../src/application/reconciliation-records.ts";
 import { checkHostConfig, openHostController, type HostConfig } from "../../src/controller/host.ts";
 import { BatchDatabase } from "../../src/controller/database.ts";
+import { BoundController } from "../../src/controller/issuance.ts";
+import { successorDigest } from "../../src/controller/rebuild-records.ts";
 import { RemoteControllerJournal } from "../../src/controller/journal.ts";
+import { remoteCheckpoint } from "../../src/controller/checkpoint.ts";
 import {
   acknowledgedControllerPosition,
   acknowledgedStorePosition,
+  StoreAcknowledgmentsPendingError,
 } from "../../src/controller/recovery-backend.ts";
+import { nativeServer, readNative, saveNative } from "./controller-preparation-native.ts";
+import { scripts } from "./controller-rebuild-fixture.ts";
 import { runtimeFixture } from "./runtime-fixture.ts";
 import { fixture, use, setup } from "./application-fixture.ts";
 
@@ -323,4 +330,242 @@ test("O159: legacy version 1 keeps its original local journal protocol and canno
   assert.throws(() => configuration({ ...f.config, recoveryBackend: reference(f.root) }));
   assert.deepEqual(new FileJournal(f.config.journalDirectory).read().slice(0, history.length), history);
   assert(!f.calls.some(call => /send|sign|newaddress/.test(call.method)));
+});
+
+test("O156: ordinary controller checkpoint holds stopped subs until exact copied prefixes and remote snapshot acknowledgment", async (t) => {
+  const f = await runtimeFixture(t);
+  const subsControl = fileURLToPath(new URL("./subs-control.mjs", import.meta.url));
+  const native = await nativeServer(t, f.root, "http://127.0.0.1:9", "unused-pending-token");
+  const subsDir = join(f.root, "subs-data");
+  const stagingDir = join(f.root, "staging");
+  mkdirSync(subsDir, { recursive: true });
+  mkdirSync(stagingDir, { recursive: true });
+  writeFileSync(join(subsDir, "state"), Buffer.from("actual stopped snapshot fixture"), { mode: 0o600 });
+
+  const storeDbPath = join(f.root, "store-v2.db");
+  const initStore = new DatabaseSync(storeDbPath);
+  initStore.exec("pragma journal_mode=wal");
+  initStore.exec("create table store_meta(id integer,version integer,store text); insert into store_meta values(1,1,'fixture-store');");
+  initStore.exec("create table outbox(seq integer,payload text,acknowledged integer); insert into outbox values(1,'acknowledged-store-record',1);");
+  initStore.close();
+
+  const streams: Record<"store" | "controller", Buffer[]> = {
+    store: [Buffer.from("acknowledged-store-record", "utf8")],
+    controller: [],
+  };
+  const snapshots: Record<string, Record<string, Buffer>> = {};
+  let refuseUpload = false;
+
+  const walkSnapshot = (dir: string, prefix = ""): Record<string, Buffer> => {
+    const out: Record<string, Buffer> = {};
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) Object.assign(out, walkSnapshot(full, rel));
+      else if (entry.isFile()) out[rel] = readFileSync(full);
+    }
+    return out;
+  };
+
+  const backend = new ControlledCommand(request => {
+    const op = String(request.op);
+    if (op === "journal-read") {
+      const rows = streams[request.stream as "store" | "controller"];
+      const after = Number(request.after);
+      const limit = Number(request.limit);
+      return {
+        head: rows.length,
+        entries: rows.slice(after, after + limit).map((raw, idx) => item(raw, after + idx + 1)),
+      };
+    }
+    if (op === "journal-append") {
+      const rows = streams[request.stream as "store" | "controller"];
+      const idx = Number(request.sequence) - 1;
+      const raw = Buffer.from(String(request.data), "base64");
+      if (idx === rows.length) rows.push(raw);
+      else if (idx > rows.length || !rows[idx]!.equals(raw)) throw Error("immutable conflict");
+      return { sequence: idx + 1, sha256: createHash("sha256").update(raw).digest("hex") };
+    }
+    if (op === "snapshot-list") {
+      return { snapshots: Object.keys(snapshots).sort() };
+    }
+    if (op === "snapshot-put") {
+      if (refuseUpload) throw Error("remote upload refused");
+      const snapName = String(request.snapshot);
+      snapshots[snapName] = walkSnapshot(String(request.directory));
+      return { snapshot: snapName, kind: request.kind };
+    }
+    throw Error(`unexpected backend op ${op}`);
+  });
+
+  const controllerDbPath = join(f.root, "controller-v2.db");
+  const committedRoot = "a".repeat(64);
+  const memberScript = scripts(1)[0]!;
+
+  const nativeState = readNative(f.root);
+  nativeState.spaces["@space"]!.root = committedRoot;
+  nativeState.spaces["@space"]!.idx = 0;
+  nativeState.spaces["@space"]!.pending = true;
+  nativeState.spaces["@space"]!.provingComplete = true;
+  nativeState.spaces["@space"]!.handles = [{
+    name: "n0",
+    script_pubkey: memberScript,
+    status: "committed",
+    parked: false,
+    commitment_root: committedRoot,
+    commitment_idx: 0,
+    publish_status: null,
+  }];
+  saveNative(f.root, nativeState);
+
+  const batchDigest = successorDigest([{ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" }]);
+  const batchDb = new BatchDatabase(controllerDbPath);
+  const frozen = batchDb.freeze("@space", ["o1"], batchDigest, null);
+  const proved = batchDb.patch(frozen.bid, { state: "proved", root: committedRoot });
+  batchDb.close();
+  new RemoteControllerJournal(backend).append(proved);
+
+  const isSubsStopped = async () => {
+    try {
+      await fetch(native.url + "/status", { signal: AbortSignal.timeout(1_000) });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const runCheckpoint = (copyOptions?: Parameters<typeof remoteCheckpoint>[0]["copyOptions"]) =>
+    scoped(Effect.gen(function* () {
+      const { httpPreparationNative } = yield* Effect.promise(() => import("../../src/controller/preparation-adapters.ts"));
+      const prepNative = httpPreparationNative(native.url);
+      const controller = yield* BoundController.open(
+        { database: controllerDbPath, makeJournal: () => new RemoteControllerJournal(backend) },
+        {
+          registry: {
+            boundEntries: true,
+            failing: () => Effect.succeed([]),
+            lookup: () => Effect.succeed({ found: false as const }),
+            enter: () => Effect.die("unused"),
+            arm: () => Effect.die("unused"),
+            close: () => Effect.die("unused"),
+            order: () => Effect.succeed({ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" as const }),
+          },
+          delegate: () => Effect.succeed("d".repeat(64) + ":0"),
+          broadcast: () => Effect.die("unused"),
+          capture: () => Effect.succeed(null),
+          height: () => Effect.succeed(100),
+          preparation: {
+            registry: {
+              converted: () => Effect.succeed(["o1"]),
+              inspect: () => Effect.succeed({ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" as const }),
+              batchable: () => Effect.succeed(true),
+              pending: () => Effect.succeed(true),
+            },
+            native: prepNative,
+            chainRoot: () => Effect.succeed(null),
+          },
+          checkpoint: remoteCheckpoint({
+            snapshotDirectory: stagingDir,
+            subsDataDirectory: subsDir,
+            storeDatabase: storeDbPath,
+            controllerDatabase: controllerDbPath,
+            subsUrl: native.url,
+            stopCommand: [process.execPath, subsControl, f.root, native.url, "stop"],
+            startCommand: [process.execPath, subsControl, f.root, native.url, "start"],
+            backend,
+            ...(copyOptions !== undefined ? { copyOptions } : {}),
+          }),
+        },
+      );
+      return yield* controller.checkpoint("b1");
+    }));
+
+  // 1. Failed upload leaves subs stopped and batch proved without promoting b1.
+  refuseUpload = true;
+  await assert.rejects(runCheckpoint(), /unavailable|upload refused/);
+  const checkBatchState = () => {
+    const db = new BatchDatabase(controllerDbPath);
+    try { return db.get("b1").state; } finally { db.close(); }
+  };
+  assert.equal(checkBatchState(), "proved");
+  assert.equal(await isSubsStopped(), true);
+  assert.deepEqual(snapshots, {});
+  assert.equal(existsSync(join(f.root, "must-not-create-local-mirror")), false);
+
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const startSubs = () => promisify(execFile)(process.execPath, [subsControl, f.root, native.url, "start"], { timeout: 8_000 });
+  await startSubs();
+  assert.equal(await isSubsStopped(), false);
+
+  // 2. Persistent pending store outbox exhausts 8 attempts without repair or upload, leaving subs stopped and b1 proved.
+  {
+    const writer = new DatabaseSync(storeDbPath);
+    writer.exec("update outbox set acknowledged=0");
+    writer.close();
+  }
+  refuseUpload = false;
+  await assert.rejects(
+    runCheckpoint({ sleepMs: async () => {} }),
+    (err: unknown) => err instanceof StoreAcknowledgmentsPendingError,
+  );
+  assert.equal(checkBatchState(), "proved");
+  assert.equal(await isSubsStopped(), true);
+  assert.deepEqual(snapshots, {});
+  const attemptFiles = readdirSync(stagingDir)
+    .flatMap(d => readdirSync(join(stagingDir, d)).filter(sub => sub.startsWith("store-copies-"))
+      .flatMap(sub => readdirSync(join(stagingDir, d, sub)).filter(file => file.endsWith(".db"))));
+  assert.equal(attemptFiles.length, 8);
+
+  // 3. Copy deadline exceeded leaves 1 0o600 copy, subs stopped, and b1 proved.
+  {
+    const writer = new DatabaseSync(storeDbPath);
+    writer.exec("update outbox set acknowledged=1");
+    writer.close();
+  }
+  await startSubs();
+  let tick = 0;
+  const ticks = [0, 0, 31_000];
+  const beforeStaging = new Set(readdirSync(stagingDir));
+  await assert.rejects(
+    runCheckpoint({ nowMs: () => ticks[Math.min(tick++, ticks.length - 1)]! }),
+    /copy deadline exceeded/,
+  );
+  assert.equal(checkBatchState(), "proved");
+  assert.equal(await isSubsStopped(), true);
+  assert.deepEqual(snapshots, {});
+  const deadlineDir = readdirSync(stagingDir).find(d => !beforeStaging.has(d))!;
+  const deadlineCopySub = readdirSync(join(stagingDir, deadlineDir)).find(s => s.startsWith("store-copies-"))!;
+  const deadlineCopies = readdirSync(join(stagingDir, deadlineDir, deadlineCopySub)).filter(n => n.endsWith(".db"));
+  assert.equal(deadlineCopies.length, 1);
+  assert.equal(statSync(join(stagingDir, deadlineDir, deadlineCopySub, deadlineCopies[0]!)).mode & 0o777, 0o600);
+
+  // 4. Acknowledged retry succeeds, restarts subs, and promotes b1 to checkpointed.
+  await startSubs();
+  const completed = await runCheckpoint();
+  assert.equal(completed.batch.state, "checkpointed");
+  assert.equal(checkBatchState(), "checkpointed");
+  assert.equal(await isSubsStopped(), false);
+  assert.deepEqual(completed.snapshot.storeJournal, { sequence: 1, hash: null });
+  assert.equal((completed.snapshot.controllerJournal as { sequence: number }).sequence, 1);
+  assert.deepEqual(Object.keys(snapshots), ["001-b1"]);
+  assert.deepEqual(
+    Object.keys(snapshots["001-b1"]!).sort(),
+    ["controller.db", "manifest.json", "registry.db", "subs/preparation-native.json", "subs/state"],
+  );
+  for (const name of ["registry.db", "controller.db"]) {
+    const copied = new DatabaseSync(join(completed.snapshot.directory, name), { readOnly: true });
+    try {
+      assert.equal((copied.prepare("pragma journal_mode").get() as { journal_mode: string }).journal_mode, "delete");
+    } finally {
+      copied.close();
+    }
+  }
+  const uploadedManifest = JSON.parse(snapshots["001-b1"]!["manifest.json"]!.toString("utf8")) as {
+    store_journal: number;
+    controller_journal: number;
+  };
+  assert.equal(uploadedManifest.store_journal, 1);
+  assert.equal(uploadedManifest.controller_journal, 1);
+  assert.equal(existsSync(join(f.root, "must-not-create-local-mirror")), false);
 });

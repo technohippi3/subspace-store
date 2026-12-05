@@ -127,10 +127,14 @@ export class HttpKernelAdapter {
       })),
     };
   }
+  attachTxid(space: string, txid: string): Result<Json> {
+    return this.request(`/spaces/${encodeURIComponent(space)}/commit/txid`, { txid }) as Result<Json>;
+  }
 }
-export function kernelHttpPorts(origin: string): Pick<ControllerPorts, "delegate" | "broadcast" | "capture" | "height" | "commitment" | "certificates" | "publication" | "fulfillment"> {
+export function kernelHttpPorts(origin: string): Pick<ControllerPorts, "delegate" | "broadcast" | "capture" | "height" | "commitment" | "certificates" | "publication" | "fulfillment" | "attachTxid"> {
   const adapter = new HttpKernelAdapter(origin);
   return { delegate: space => adapter.delegate(space), broadcast: (space, feeRate) => adapter.broadcast(space, feeRate),
     capture: batch => batch.txid ? adapter.capture(batch.space, batch.txid) : Effect.succeed(null), height: () => adapter.height(),
-    commitment: adapter.commitment(), certificates: adapter.certificates(), publication: adapter.publication(), fulfillment: adapter.fulfillment() };
+    commitment: adapter.commitment(), certificates: adapter.certificates(), publication: adapter.publication(),
+    fulfillment: adapter.fulfillment(), attachTxid: (space, txid) => adapter.attachTxid(space, txid) };
 }

@@ -86,3 +86,271 @@ test("A4: shipped issue accepts only a bounded reviewed fee and forwards that ra
     assert.equal(w.batch().fee_rate, 3); assert.deepEqual(w.native.control.broadcastRates, [3]);
   });
 });
+
+test("A6: the TypeScript runner builds from host configuration without importing regtest harness modules", async (t) => {
+  const { root } = await runtimeFixture(t);
+  const runnerEntry = fileURLToPath(new URL("../../src/runner.ts", import.meta.url));
+  const validConfig = (dir: string): Record<string, unknown> => ({
+    network: "regtest",
+    store: {
+      implementation: "typescript",
+      url: "http://127.0.0.1:18952",
+      operator_token_file: join(dir, "operator-token"),
+      db: join(dir, "store.db"),
+      journal_dir: join(dir, "store-journal"),
+    },
+    controller: {
+      dir: join(dir, "controller"),
+      journal_dir: join(dir, "controller-journal"),
+      operator_wallet: "made-up-wallet",
+    },
+    bitcoind: { url: "http://127.0.0.1:18443", cookie_file: join(dir, "core.cookie") },
+    spaced: { url: "http://127.0.0.1:7224", cookie_file: join(dir, "spaced.cookie") },
+    subs: {
+      url: "http://127.0.0.1:7777",
+      data_dir: join(dir, "subs"),
+      stop_command: ["/bin/true", "stop"],
+      start_command: ["/bin/true", "start"],
+      capabilities: { attach_txid: false },
+    },
+    relay: { url: "http://127.0.0.1:18112" },
+    verifier: join(dir, "verifier"),
+  });
+
+  const cfgPath = join(root, "runner.json");
+  writeFileSync(cfgPath, JSON.stringify(validConfig(root)), { mode: 0o600 });
+  const probeScript = [
+    'import { readFileSync } from "node:fs";',
+    'import { pathToFileURL } from "node:url";',
+    'const mod = await import(pathToFileURL(process.argv[1]).href);',
+    'const r = mod.buildRunnerFromHostConfig(JSON.parse(readFileSync(process.argv[2], "utf8")));',
+    'try {',
+    '  const loaded = (process.moduleLoadList ?? []).filter(m => m.includes("regtest"));',
+    '  process.stdout.write(JSON.stringify({ harness: loaded, wallet: r.controller.operatorWallet, caps: r.controller.capabilities }));',
+    '} finally { r.close(); }',
+  ].join("\n");
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", probeScript, runnerEntry, cfgPath], { timeout: 20_000 });
+  assert.deepEqual(JSON.parse(stdout), {
+    harness: [],
+    wallet: "made-up-wallet",
+    caps: { attach_txid: false },
+  });
+
+  const { buildRunnerFromHostConfig } = await import("../../src/runner.ts");
+  const { readdirSync } = await import("node:fs");
+  const DROP = Symbol("drop");
+  const mutations: readonly [string, Record<string, unknown>][] = [
+    ["another network", { network: "mainnet" }],
+    ["no network", { network: DROP }],
+    ["no subs stop command", { subs__stop_command: DROP }],
+    ["a shell string as the stop command", { subs__stop_command: "systemctl stop subs" }],
+    ["no stated capability", { subs__capabilities: DROP }],
+    ["a capability that isn't true or false", { subs__capabilities: { attach_txid: "yes" } }],
+    ["no operator wallet", { controller__operator_wallet: DROP }],
+    ["no relay", { relay: DROP }],
+    ["a null verifier", { verifier: null }],
+    ["an empty verifier", { verifier: "" }],
+    ["a numeric data directory", { subs__data_dir: 5 }],
+    ["an empty operator wallet", { controller__operator_wallet: "" }],
+    ["a URL without a scheme", { subs__url: "127.0.0.1:7777" }],
+    ["a URL of another scheme", { bitcoind__url: "ftp://127.0.0.1" }],
+    ["a URL with credentials", { spaced__url: "http://user:made-up@127.0.0.1:7224" }],
+    ["a URL with a bad port", { relay__url: "http://127.0.0.1:99999" }],
+    ["a negative timeout", { subs__command_timeout: -1 }],
+    ["a timeout as text", { subs__ready_timeout: "120" }],
+    ["a timeout as true", { subs__ready_timeout: true }],
+    ["an empty argument", { subs__start_command: ["systemctl", ""] }],
+    ["a store path as a number", { store__db: 3 }],
+  ];
+  for (const [label, over] of mutations) {
+    const candidate = structuredClone(validConfig(root)) as Record<string, unknown>;
+    for (const [key, val] of Object.entries(over)) {
+      const parts = key.split("__");
+      let cursor: Record<string, unknown> = candidate;
+      for (let i = 0; i < parts.length - 1; i++) cursor = cursor[parts[i]!] as Record<string, unknown>;
+      const leaf = parts.at(-1)!;
+      if (val === DROP) delete cursor[leaf];
+      else cursor[leaf] = val;
+    }
+    const before = readdirSync(root).sort();
+    assert.throws(() => buildRunnerFromHostConfig(candidate), label);
+    assert.deepEqual(readdirSync(root).sort(), before, label);
+  }
+});
+
+test("A10: nothing runs unless every independently configured component agrees on the network and chain", async (t) => {
+  const { root } = await runtimeFixture(t);
+  const { Runner, runRunnerCli } = await import("../../src/runner.ts");
+  const cfgPath = join(root, "runner-a10.json");
+  writeFileSync(cfgPath, JSON.stringify({ network: "regtest" }), { mode: 0o600 });
+
+  interface StandState {
+    btcInfo: { chain: string; blocks: number; bestblockhash: string };
+    spacedInfo: (() => unknown) | { network: string; tip: { hash: string; height: number } };
+    subs: Record<"write" | "read", { wallet: string; spaced: { network: string; tip: { hash: string; height: number } } }>;
+    storeChain: Record<string, unknown>;
+    calls: [string, string][];
+  }
+  const makeStand = (): StandState => ({
+    btcInfo: { chain: "regtest", blocks: 200, bestblockhash: "made-up-best-block" },
+    spacedInfo: { network: "regtest", tip: { hash: "made-up-spaced-tip", height: 199 } },
+    subs: {
+      write: { wallet: "made-up-wallet", spaced: { network: "regtest", tip: { hash: "made-up-spaced-tip", height: 199 } } },
+      read: { wallet: "made-up-wallet", spaced: { network: "regtest", tip: { hash: "made-up-spaced-tip", height: 199 } } },
+    },
+    storeChain: { network: "regtest", best_block_hash: "made-up-best-block", blocks: 200 },
+    calls: [],
+  });
+  const buildStandRunner = (stand: StandState) => {
+    const subsClient = (which: "write" | "read") => ({
+      get(path: string) {
+        assert.equal(path, "/rpc/endpoints");
+        return { wallet: stand.subs[which].wallet };
+      },
+      post(path: string, body?: unknown) {
+        if (path === "/rpc/spaced" && JSON.stringify(body) === JSON.stringify({ method: "getserverinfo", params: [] })) {
+          return { result: stand.subs[which].spaced };
+        }
+        stand.calls.push(["subs " + which, path]);
+        return {};
+      },
+    });
+    return new Runner(
+      {
+        boundEntries: true,
+        status: () => ({ chain: stand.storeChain }),
+        broadcast: gid => { stand.calls.push(["broadcast", gid]); return { gid, acknowledged: true }; },
+      },
+      {
+        operatorWallet: "made-up-wallet",
+        capabilities: { attach_txid: false },
+        btc: {
+          call(method: string, ...params: unknown[]) {
+            if (method === "getblockchaininfo") return stand.btcInfo;
+            if (method === "getblockheader") {
+              const hash = params[0];
+              if (hash !== "made-up-best-block" && hash !== "made-up-spaced-tip") throw Error("Block not found");
+              return { confirmations: 1 };
+            }
+            throw Error(`unexpected btc method ${method}`);
+          },
+        },
+        spaced: {
+          call(method: string) {
+            if (method === "getserverinfo") {
+              return typeof stand.spacedInfo === "function" ? stand.spacedInfo() : stand.spacedInfo;
+            }
+            throw Error(`unexpected spaced method ${method}`);
+          },
+        },
+        subs: subsClient("write"),
+        subsRead: subsClient("read"),
+        batch: bid => ({ bid, space: "@space", state: "checkpointed", txid: null }),
+        issue: bid => { stand.calls.push(["issue", bid]); return bid; },
+      },
+      { network: "regtest" },
+    );
+  };
+  const invoke = async (stand: StandState, argv: string[]) => {
+    const lines: string[] = [];
+    const code = await runRunnerCli([cfgPath, ...argv], {
+      build: () => buildStandRunner(stand),
+      writeStdout: line => lines.push(line),
+    });
+    return { code, out: JSON.parse(lines.join("\n")) as Record<string, unknown> };
+  };
+
+  const faults: readonly [string, (s: StandState) => void][] = [
+    ["bitcoind on main", s => { s.btcInfo = { ...s.btcInfo, chain: "main" }; }],
+    ["spaced on mainnet", s => { s.spacedInfo = { network: "mainnet", tip: { hash: "made-up-spaced-tip", height: 199 } }; }],
+    ["spaced on another chain", s => { s.spacedInfo = { network: "regtest", tip: { hash: "made-up-other-tip", height: 10 } }; }],
+    ["subs writes on mainnet", s => { s.subs.write.spaced.network = "mainnet"; }],
+    ["subs reads on mainnet", s => { s.subs.read.spaced.network = "mainnet"; }],
+    ["subs writes on another regtest chain", s => { s.subs.write.spaced.tip = { hash: "made-up-other-regtest-tip", height: 50 }; }],
+    ["subs reads on another regtest chain", s => { s.subs.read.spaced.tip = { hash: "made-up-other-regtest-tip", height: 50 }; }],
+    ["subs writing with another wallet", s => { s.subs.write.wallet = "made-up-other"; }],
+    ["subs reading with another wallet", s => { s.subs.read.wallet = "made-up-other"; }],
+    ["store on main", s => { s.storeChain.network = "main"; }],
+    ["store on another chain", s => { s.storeChain = { ...s.storeChain, best_block_hash: "made-up-other-block" }; }],
+    ["store with no chain", s => { s.storeChain = {}; }],
+  ];
+  for (const [label, mutate] of faults) {
+    for (const argv of [
+      ["issue", "b1", "--confirm", "b1"],
+      ["broadcast-refund", "g1", "--txid", "a".repeat(64), "--confirm", "g1"],
+    ]) {
+      const stand = makeStand();
+      mutate(stand);
+      const { code, out } = await invoke(stand, argv);
+      assert.equal(code, 3, label);
+      assert.match(String(out.refused), /network check failed, nothing was done/, label);
+      assert.deepEqual(stand.calls, [], label);
+    }
+  }
+
+  const healthy = makeStand();
+  const okRun = await invoke(healthy, ["issue", "b1", "--confirm", "b1"]);
+  assert.equal(okRun.code, 0);
+  assert.deepEqual(healthy.calls, [["issue", "b1"]]);
+
+  const unreachable = makeStand();
+  unreachable.spacedInfo = () => { throw new Error("ECONNREFUSED"); };
+  const downRun = await invoke(unreachable, ["issue", "b1", "--confirm", "b1"]);
+  assert.equal(downRun.code, 3);
+  assert.deepEqual(unreachable.calls, []);
+  assert.match(String(downRun.out.refused), /didn't answer/);
+});
+
+test("A11: resume and rebroadcast validate batch state before prompting and require exact batch confirmation", async () => {
+  const { Runner, NotConfirmedError } = await import("../../src/runner.ts");
+  const rows: Record<string, Record<string, unknown>> = {
+    b1: { bid: "b1", space: "@a", members: ["o1"], state: "issuing", txid: null, attempted: 0, intent: 1, ancestors: "[]" },
+    b2: { bid: "b2", space: "@a", members: ["o2"], state: "broadcast", txid: "made-up-txid", raw: "02made-up-txid", attempted: 1, intent: 1, ancestors: "[]" },
+  };
+  const sent: [string, string][] = [];
+  const makeRunner = (ask?: ((prompt: string) => string) | null) => new Runner(
+    { boundEntries: true, status: () => ({ chain: { network: "regtest", best_block_hash: "b".repeat(64), blocks: 10 } }) },
+    {
+      operatorWallet: "made-up-wallet",
+      capabilities: { attach_txid: false },
+      btc: { call: method => method === "getrawmempool" ? ["made-up-txid"] : {} },
+      spaced: { call: () => ({}) },
+      subs: { get: () => ({}), post: () => ({}) },
+      subsRead: { get: () => ({}), post: () => ({}) },
+      batch: bid => structuredClone(rows[bid]!),
+      issue: bid => bid,
+      resume: bid => { sent.push(["resume", bid]); return bid; },
+      rebroadcastCommitment: bid => { sent.push(["rebroadcast", bid]); return "made-up-txid"; },
+    },
+    { network: "regtest", ask: ask ?? null },
+  );
+
+  for (const [command, bid] of [["resume", "b1"], ["rebroadcast", "b2"]] as const) {
+    for (const [given, ask] of [
+      [null, null],
+      ["b9", null],
+      [null, () => "b9"],
+      ["", null],
+      [bid.toUpperCase(), null],
+    ] as const) {
+      await assert.rejects(
+        command === "resume" ? makeRunner(ask).resume(bid, given) : makeRunner(ask).rebroadcast(bid, given),
+        (err: unknown) => err instanceof NotConfirmedError && /nothing was sent/.test(err.message),
+      );
+      assert.deepEqual(sent, []);
+    }
+  }
+
+  // Only a batch issuing and never sent resumes, and only a batch with a known txid rebroadcasts; both refuse before asking.
+  rows.b1!.attempted = 1;
+  const asked: string[] = [];
+  await assert.rejects(makeRunner(prompt => { asked.push(prompt); return "b1"; }).resume("b1", "b1"), NotConfirmedError);
+  await assert.rejects(makeRunner(prompt => { asked.push(prompt); return "b1"; }).rebroadcast("b1", "b1"), NotConfirmedError);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(asked, []);
+
+  rows.b1!.attempted = 0;
+  await makeRunner().resume("b1", "b1");
+  await makeRunner(() => "b2\n").rebroadcast("b2");
+  assert.deepEqual(sent, [["resume", "b1"], ["rebroadcast", "b2"]]);
+});

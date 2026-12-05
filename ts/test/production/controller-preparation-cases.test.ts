@@ -199,3 +199,71 @@ test("A8: stopped subs data is copied and hashed before restart and checkpoint a
     assert.equal((await fetch(w.native.url + "/status")).status, 200);
   });
 });
+
+test("A9: attach_txid and attach_txid_value are refused without the U1(b) attach_txid capability", async (t) => {
+  const { BoundController, NO_ATTACH } = await import("../../src/controller/issuance.ts");
+  const { FileControllerJournal } = await import("../../src/controller/journal.ts");
+  const { kernelHttpPorts } = await import("../../src/controller/kernel-adapters.ts");
+  const { f } = await runtimeFixture(t).then(r => ({ f: r }));
+
+  for (const [attachTxid, refused] of [[false, true], [true, false]] as const) {
+    const posts: [string, unknown][] = [];
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      posts.push([request.url ?? "", JSON.parse(Buffer.concat(chunks).toString("utf8"))]);
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    try {
+      const dbPath = join(f.root, `c-${String(attachTxid)}.db`);
+      const { BatchDatabase } = await import("../../src/controller/database.ts");
+      new BatchDatabase(dbPath).close();
+      const journalDir = join(f.root, `j-${String(attachTxid)}`);
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(journalDir, { recursive: true });
+      const journal = new FileControllerJournal(journalDir, "runner");
+      const seeded = {
+        ...checkpoint({ bid: "b1", space: "@space", members: ["o1"], root: "1".repeat(64) }),
+        state: "final" as const,
+        txid: "a".repeat(64),
+        mined_height: 100,
+      };
+      put(dbPath, seeded);
+      journal.append(seeded);
+
+      const http = kernelHttpPorts(`http://127.0.0.1:${address.port}`);
+      const subRoot = join(f.root, `sub-${String(attachTxid)}`);
+      mkdirSync(subRoot, { recursive: true });
+      const k = rebuildKernel(subRoot, "http://127.0.0.1:9");
+      await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+        const controller = yield* BoundController.open(
+          { database: dbPath, makeJournal: () => new FileControllerJournal(journalDir, "runner"), capabilities: { attachTxid } },
+          { ...k.ports, ...(http.attachTxid ? { attachTxid: http.attachTxid } : {}) },
+        );
+        yield* Effect.promise(async () => {
+          for (const call of [
+            () => Effect.runPromise(controller.attachTxid("b1")),
+            () => Effect.runPromise(controller.attachTxidValue("b1", "b".repeat(64))),
+          ]) {
+            if (refused) {
+              await assert.rejects(call(), (err: unknown) => err instanceof Error && err.message === NO_ATTACH);
+            } else {
+              await call();
+            }
+          }
+        });
+      })));
+      assert.equal(posts.length, refused ? 0 : 2);
+      if (!refused) {
+        assert.deepEqual(posts[0], ["/spaces/%40space/commit/txid", { txid: "a".repeat(64) }]);
+        assert.deepEqual(posts[1], ["/spaces/%40space/commit/txid", { txid: "b".repeat(64) }]);
+      }
+    } finally {
+      await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
+    }
+  }
+});

@@ -1,15 +1,17 @@
 import { execFile } from "node:child_process";
 import { SINGLE_USE } from "../http-client.ts";
 import { promisify } from "node:util";
-import { copyFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, backup } from "node:sqlite";
 import { Effect } from "effect";
 import { ControllerError, refuse } from "./errors.ts";
 import type { CheckpointPorts, CheckpointSnapshot } from "./ports.ts";
 import { FileJournal } from "../storage/journal.ts";
 import { json as validateJson, type Json } from "../storage/codec.ts";
+import type { RecoveryCommand } from "../storage/ssh-journal.ts";
+import { acknowledgedControllerPosition, copyAcknowledgedStore, syncSnapshotDirectory, type StoreAcknowledgmentsPendingError } from "./recovery-backend.ts";
 
 export interface LocalCheckpointConfig {
   readonly snapshotDirectory: string; readonly subsDataDirectory: string;
@@ -158,4 +160,106 @@ export function localCheckpoint(value: unknown): CheckpointPorts {
   const failure = (error: unknown) => error instanceof ControllerError ? error :
     new ControllerError({ code: "unavailable", message: error instanceof Error ? error.message : "coordinated checkpoint unavailable" });
   return { snapshot: (label, controllerJournal) => Effect.tryPromise({ try: () => makeSnapshot(config, label, controllerJournal), catch: failure }) };
+}
+
+export interface RemoteCheckpointConfig {
+  readonly snapshotDirectory: string;
+  readonly subsDataDirectory: string;
+  readonly storeDatabase: string;
+  readonly controllerDatabase: string;
+  readonly subsUrl: string;
+  readonly stopCommand: readonly string[];
+  readonly startCommand: readonly string[];
+  readonly backend: Pick<RecoveryCommand, "request">;
+  readonly commandTimeoutMilliseconds?: number;
+  readonly readyTimeoutMilliseconds?: number;
+  readonly copyOptions?: Parameters<typeof copyAcknowledgedStore>[3];
+}
+
+async function makeRemoteSnapshot(config: RemoteCheckpointConfig, label: string, controllerJournal: Json): Promise<CheckpointSnapshot> {
+  if (!/^[A-Za-z0-9_.-]{1,80}$/.test(label)) throw Error("invalid checkpoint label");
+  validateJson(controllerJournal);
+  if (!validPath(config.snapshotDirectory) || !validPath(config.subsDataDirectory) ||
+      !validPath(config.storeDatabase) || !validPath(config.controllerDatabase) ||
+      !validCommand(config.stopCommand) || !validCommand(config.startCommand)) {
+    refuse("invalid remote checkpoint configuration", "invalid");
+  }
+  const snapshotDirectory = resolve(config.snapshotDirectory), subsSource = resolve(config.subsDataDirectory);
+  mkdirSync(snapshotDirectory, { recursive: true, mode: 0o700 });
+  if (!statSync(snapshotDirectory).isDirectory() || !statSync(subsSource).isDirectory()) {
+    throw Error("checkpoint directories are unavailable");
+  }
+  const remoteList = config.backend.request<{ snapshots?: unknown }>({ op: "snapshot-list" });
+  if (!remoteList || !Array.isArray(remoteList.snapshots) || remoteList.snapshots.some(item => typeof item !== "string")) {
+    throw Error("remote snapshot list unavailable");
+  }
+  const next = Math.max(0, ...remoteList.snapshots.map(item => snapshotNumber(String(item)))) + 1;
+  const name = `${String(next).padStart(3, "0")}-${label}`;
+  const staging = mkdtempSync(join(snapshotDirectory, "checkpoint-")), dest = join(staging, name);
+  const commandTimeout = config.commandTimeoutMilliseconds ?? 10_000, readyTimeout = config.readyTimeoutMilliseconds ?? 10_000;
+  const checkUrl = config.subsUrl.replace(/\/+$/, "") + "/status";
+  mkdirSync(dest, { mode: 0o700 });
+  await runControl(config.stopCommand, commandTimeout);
+  if (await subsAnswers(checkUrl)) throw Error("subs shutdown is not established; nothing was copied");
+  copyTree(subsSource, join(dest, "subs"));
+  const storeSequence = await copyAcknowledgedStore(
+    resolve(config.storeDatabase),
+    config.backend,
+    join(dest, "registry.db"),
+    config.copyOptions,
+  );
+  const controllerDest = join(dest, "controller.db");
+  const createdFd = openSync(controllerDest, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+  closeSync(createdFd);
+  const sourceController = new DatabaseSync(resolve(config.controllerDatabase), { readOnly: true });
+  try { await backup(sourceController, controllerDest, { rate: 256 }); }
+  finally { sourceController.close(); }
+  const writerController = new DatabaseSync(controllerDest);
+  try { writerController.exec("pragma journal_mode=delete"); }
+  finally { writerController.close(); }
+  chmodSync(controllerDest, 0o600);
+
+  let controllerSequence: number;
+  const copiedController = new DatabaseSync(controllerDest, { readOnly: true });
+  try { controllerSequence = acknowledgedControllerPosition(copiedController, config.backend); }
+  finally { copiedController.close(); }
+
+  const files: Record<string, string> = {};
+  for (const [relative, path] of walk(dest)) files[relative] = sha256(readFileSync(path));
+  const manifest = { label, store_journal: storeSequence, controller_journal: controllerSequence, files };
+  validateJson(manifest as unknown as Json);
+  writeFileSync(join(dest, "manifest.json"), JSON.stringify(manifest, null, 1), { mode: 0o600 });
+  const mismatches: string[] = [];
+  for (const [relative, digest] of Object.entries(files)) {
+    if (!relative.startsWith("subs/")) continue;
+    const original = join(subsSource, relative.slice("subs/".length));
+    if (!existsSync(original) || sha256(readFileSync(original)) !== digest) mismatches.push(relative);
+  }
+  if (mismatches.length) throw Error(`snapshot objects do not match: ${mismatches.join(",")}`);
+  if (await subsAnswers(checkUrl)) throw Error("subs restarted during checkpoint; nothing was acknowledged");
+  syncSnapshotDirectory(dest);
+  const uploaded = config.backend.request<{ snapshot?: unknown; kind?: unknown }>({
+    op: "snapshot-put", snapshot: name, kind: "checkpoint", directory: dest,
+  });
+  if (!uploaded || uploaded.snapshot !== name || uploaded.kind !== "checkpoint") {
+    throw Error("remote coordinated snapshot upload unacknowledged");
+  }
+  if (await subsAnswers(checkUrl)) throw Error("subs restarted before checkpoint acknowledgment; nothing resumes");
+  await runControl(config.startCommand, commandTimeout);
+  await waitReady(checkUrl, readyTimeout);
+  const controllerHash = controllerJournal && typeof controllerJournal === "object" && !Array.isArray(controllerJournal) &&
+    typeof (controllerJournal as { hash?: unknown }).hash === "string" ? (controllerJournal as { hash: string }).hash : null;
+  return {
+    directory: dest,
+    objects: Object.keys(files).length,
+    storeJournal: { sequence: storeSequence, hash: null },
+    controllerJournal: { sequence: controllerSequence, hash: controllerHash },
+  };
+}
+
+export function remoteCheckpoint(config: RemoteCheckpointConfig): CheckpointPorts {
+  const failure = (error: unknown): StoreAcknowledgmentsPendingError | ControllerError =>
+    error instanceof ControllerError ? error :
+      new ControllerError({ code: "unavailable", message: error instanceof Error ? error.message : "remote coordinated checkpoint unavailable" });
+  return { snapshot: (label, controllerJournal) => Effect.tryPromise({ try: () => makeRemoteSnapshot(config, label, controllerJournal), catch: failure }) };
 }
