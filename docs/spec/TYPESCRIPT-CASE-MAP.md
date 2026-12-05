@@ -160,8 +160,10 @@ The mapped controller evidence and the explicit operator-runner send tests are
 listed in `ts/test/python-free-manifest.json`. `npm run test:python-free`
 executes them in a bubblewrap namespace with a tmpfs root, invalid `PATH` and
 no Python executable bind, and writes a JSON artifact recording the exact commit,
-files, named cases, outcome and accurate host-network boundary. Regular CI
-retains that artifact. Pilot-readiness CI passes it to the coverage checker,
+files, named cases, outcome and accurate host-network boundary. The commit
+is read from the checkout, which must be clean before and after the run; a
+CI-provided `GITHUB_SHA` must match it. Otherwise the artifact records
+`uncommitted`. Regular CI retains that artifact. Pilot-readiness CI passes it to the coverage checker,
 which rejects missing, failing, uncommitted, empty, mismatched or
 Python-invoking evidence and requires every structurally credited case to be in
 the executed file/case receipt. The manifest must grow as additional mapped

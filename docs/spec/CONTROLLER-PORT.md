@@ -137,6 +137,23 @@ The strict HTTP adapter rejects unknown or duplicate fields, changed IDs,
 roots or member order, invalid phases/delegates and ambiguous booleans.
 Requests have a finite timeout, a bounded response body, injected operator
 credentials, no redirect following and no request retry or protocol fallback.
+Each request uses its own connection. A pooled idle connection can be
+closed by its server while the controller is stalled, for example by a slow
+synchronous write, and a request sent on it fails unanswered. Every local
+HTTP client in a process follows this rule, because a request is sent on any
+idle pooled connection to its origin.
+The native kernel adapter follows the same rule for every request,
+including the commitment broadcast. A refused redirect is an unavailable
+answer: the broadcast becomes uncertain and is never resent to the
+redirect target.
+
+When the registry adapter reports only "controller registry response
+unavailable", it also publishes one record on the
+`subspace.controller.registry-unavailable` diagnostics channel. The record
+gives the route with any order identifier masked, the failed phase
+(request, body or decode), elapsed time, any HTTP status and the error and
+cause names and code. It carries no credential, origin, query or response
+bytes. Publishing changes neither the error nor the request.
 
 An absent entry is created with the same ID only after fresh member checks.
 A recovered open entry must remain acknowledged and batchable. A closed

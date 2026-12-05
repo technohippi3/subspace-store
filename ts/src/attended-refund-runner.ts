@@ -1,4 +1,5 @@
 import { ControllerError } from "./controller/errors.ts";
+import { SINGLE_USE } from "./http-client.ts";
 export type AttendedRefundCommand =
  | { operation:"refund"; oid:string; kind:"cancellation"|"excess"; cause:"buyer"|"merchant" }
  | { operation:"broadcast-refund"; gid:string; txid:string };
@@ -85,7 +86,7 @@ export async function runAttendedRefundTransport(command:AttendedRefundCommand,t
 }
 export async function runAttendedRefundCommand(command:AttendedRefundCommand,url:string,token:string){
  return runAttendedRefundTransport(command,{call:async(method,path,value)=>{
-  const response=await fetch(url+path,{method,headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},...(method==="GET"?{}:{body:JSON.stringify(value)})});
+  const response=await fetch(url+path,{method,headers:{...SINGLE_USE,Authorization:`Bearer ${token}`,"Content-Type":"application/json"},...(method==="GET"?{}:{body:JSON.stringify(value)})});
   if(!response.ok)throw new ControllerError({code:"invalid",message:`refund command failed with HTTP ${response.status}`});
   return await response.json();
  }});

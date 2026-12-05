@@ -80,7 +80,6 @@ async function rpc(url: string, cookie: string, method: string, parameters?: unk
         request.destroy(Error("refused"));
         return;
       }
-      response.setEncoding(null);
       response.on("data", chunk => {
         size += chunk.length;
         if (size > 1024 * 1024) {
@@ -99,7 +98,8 @@ async function rpc(url: string, cookie: string, method: string, parameters?: unk
     request.end(body);
   });
   const value: unknown = JSON.parse(raw.toString("utf8"));
-  require(object(value) && value.error === null && Object.hasOwn(value, "result"));
+  // Core's JSON-RPC 2.0 replies omit `error` on success; 1.1 replies carry `error: null`.
+  require(object(value) && (!Object.hasOwn(value, "error") || value.error === null) && Object.hasOwn(value, "result"));
   return value.result;
 }
 

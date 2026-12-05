@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { SINGLE_USE } from "../http-client.ts";
 import { promisify } from "node:util";
 import { copyFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -85,7 +86,7 @@ function storePosition(journalDirectory: string): Json {
 }
 async function subsAnswers(statusUrl: string): Promise<boolean> {
   try {
-    await fetch(statusUrl, { signal: AbortSignal.timeout(1_000), redirect: "error" });
+    await fetch(statusUrl, { signal: AbortSignal.timeout(1_000), redirect: "error", headers: SINGLE_USE });
     return true;
   } catch (error) {
     const cause = (error as { cause?: { code?: unknown } }).cause?.code;
@@ -97,7 +98,7 @@ async function waitReady(statusUrl: string, timeout: number): Promise<void> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(statusUrl, { signal: AbortSignal.timeout(1_000), redirect: "error" });
+      const response = await fetch(statusUrl, { signal: AbortSignal.timeout(1_000), redirect: "error", headers: SINGLE_USE });
       if (response.ok) {
         const value = await response.json() as unknown;
         if (value && typeof value === "object" && !Array.isArray(value)) return;

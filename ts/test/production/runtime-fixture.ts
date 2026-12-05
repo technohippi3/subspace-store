@@ -1,4 +1,5 @@
 import { createServer } from "node:net";
+import { SINGLE_USE } from "../../src/http-client.ts";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -23,7 +24,7 @@ export async function runtimeFixture(t: TestContext) {
   writeFileSync(config.credentials.operator, operator, { mode: 0o600 }); writeFileSync(config.credentials.subs, subs, { mode: 0o600 });
   const api = async (url: string, path: string, token?: string, value?: unknown) => {
     const response = await fetch(url + path, { method: value === undefined ? "GET" : "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {}, ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
+      headers: token ? { ...SINGLE_USE, Authorization: `Bearer ${token}` } : SINGLE_USE, ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
     return { status: response.status, value: await response.json() as { [key: string]: unknown } };
   };
   return { ...f, config, operator, subs, api };

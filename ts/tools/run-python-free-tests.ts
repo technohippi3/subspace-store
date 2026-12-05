@@ -1,9 +1,28 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 const root = resolve(import.meta.dirname, "..");
+
+/** Names the exact commit only for a verified clean checkout of this
+ * repository. A dirty or foreign tree, or a CI-provided GITHUB_SHA that
+ * differs from HEAD, yields "uncommitted", which the release gate rejects. */
+function checkoutRevision(): { revision: string; reason: string | null } {
+  const repository = realpathSync(resolve(root, ".."));
+  const git = (...args: string[]) => spawnSync("git", ["-C", repository, ...args], { encoding: "utf8" });
+  const top = git("rev-parse", "--show-toplevel"), head = git("rev-parse", "--verify", "HEAD^{commit}");
+  if (top.status !== 0 || head.status !== 0) return { revision: "uncommitted", reason: "no git checkout" };
+  if (realpathSync(top.stdout.trim()) !== repository) return { revision: "uncommitted", reason: "tests are not at the checkout root" };
+  const status = git("status", "--porcelain=v1", "--untracked-files=normal");
+  if (status.status !== 0 || status.stdout !== "") return { revision: "uncommitted", reason: "working tree differs from HEAD" };
+  const revision = head.stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(revision)) return { revision: "uncommitted", reason: "HEAD is not a 40-digit commit" };
+  const ci = process.env.GITHUB_SHA;
+  if (ci !== undefined && ci !== revision) return { revision: "uncommitted", reason: "GITHUB_SHA differs from HEAD" };
+  return { revision, reason: null };
+}
+const before = checkoutRevision();
 const deploy = join(resolve(root, ".."), "deploy");
 const manifest = JSON.parse(readFileSync(join(root, "test/python-free-manifest.json"), "utf8")) as string[];
 const files = process.argv.slice(2).length ? process.argv.slice(2) : manifest;
@@ -56,8 +75,12 @@ for (const file of files) {
   if (result.error) { spawnError = result.error.message; exitCode = null; break; }
   if (result.status !== 0 || result.signal) { exitCode = result.status; signal = result.signal; break; }
 }
+const after = checkoutRevision();
+const revision = before.revision === after.revision ? before.revision : "uncommitted";
+const revisionReason = before.reason ?? after.reason ?? (revision === before.revision ? null : "checkout changed during the run");
+if (revisionReason) console.error(`python-free revision: uncommitted (${revisionReason})`);
 const record = {
-  schema: 1, revision: process.env.GITHUB_SHA ?? "uncommitted", started, duration_ms: Date.now() - began,
+  schema: 1, revision, started, duration_ms: Date.now() - began,
   files, cases, exit_code: exitCode, signal, error: spawnError,
   setup: [
     ...exportFixtureUsed ? ["The pinned native exporter and its build manifest are copied into the test scratch directory before sandbox entry"] : [],

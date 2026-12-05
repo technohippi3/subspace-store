@@ -47,7 +47,7 @@ test("O141: native host preflight verifies coherent disposable native nodes with
     server: { network: "regtest", tip: { height: 100, hash: tipHash } },
     operator: { tip: 100 },
   });
-  let responses = baseResponses(), changeTip = false, blockchainCalls = 0;
+  let responses = baseResponses(), changeTip = false, blockchainCalls = 0, coreFormat = false, failMethod = "";
   const calls: string[] = [];
   const makeServer = (kind: "core" | "spaced", cookie: string) => createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -57,7 +57,7 @@ test("O141: native host preflight verifies coherent disposable native nodes with
       calls.push(`${kind}:${body.method}:${request.url}`);
       const expected = `Basic ${Buffer.from(readFileSync(cookie, "utf8").trim()).toString("base64")}`;
       let result: unknown;
-      if (request.headers.authorization === expected) {
+      if (request.headers.authorization === expected && body.method !== failMethod) {
         if (kind === "core") {
           if (body.method === "getblockchaininfo") {
             blockchainCalls += 1;
@@ -74,7 +74,11 @@ test("O141: native host preflight verifies coherent disposable native nodes with
         }
       }
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ jsonrpc: "2.0", id: body.method ? "preflight" : null, error: result === undefined ? { code: -1, message: "refused" } : null, result }));
+      const id = body.method ? "preflight" : null;
+      // Bitcoin Core's JSON-RPC 2.0 replies carry either `result` or `error`, never `error: null`.
+      const reply = result === undefined ? { jsonrpc: "2.0", id, error: { code: -1, message: "refused" } }
+        : coreFormat ? { jsonrpc: "2.0", id, result } : { jsonrpc: "2.0", id, error: null, result };
+      response.end(JSON.stringify(reply));
     });
   });
   const coreServer = makeServer("core", coreCookie), spacedServer = makeServer("spaced", spacedCookie);
@@ -114,6 +118,19 @@ test("O141: native host preflight verifies coherent disposable native nodes with
   const equalsForm = await run(true);
   assert.equal(equalsForm.status, 0);
   assert.equal(equalsForm.stdout, ready.stdout);
+  coreFormat = true;
+  const coreReady = await run();
+  assert.equal(coreReady.status, 0, coreReady.stderr + coreReady.stdout);
+  assert.equal(coreReady.stdout, ready.stdout);
+  console.log("O141 host preflight accepted JSON-RPC 2.0 success replies without an error member");
+  for (const format of [false, true]) {
+    coreFormat = format; failMethod = "getwalletinfo";
+    const rpcError = await run();
+    assert.equal(rpcError.status, 2, rpcError.stdout + rpcError.stderr);
+    assert.equal(rpcError.stdout, '{"ready": false, "code": "native-host-preflight-refused"}\n');
+  }
+  failMethod = "";
+  console.log("O141 host preflight refused an RPC error reply in both success formats");
 
   const cases: [string, () => void][] = [
     ["stale core headers", () => { responses.blockchain.headers = 101; }],
@@ -122,16 +139,16 @@ test("O141: native host preflight verifies coherent disposable native nodes with
     ["stale operator wallet", () => { responses.operator.tip = 99; }],
     ["tip change during readiness", () => { changeTip = true; }],
   ];
-  for (const [name, mutate] of cases) {
-    responses = baseResponses(); changeTip = false; blockchainCalls = 0;
+  for (const format of [false, true]) for (const [name, mutate] of cases) {
+    responses = baseResponses(); changeTip = false; blockchainCalls = 0; coreFormat = format;
     mutate();
     const refused = await run();
     assert.equal(refused.status, 2, `${name}: ${refused.stdout}${refused.stderr}`);
     assert.equal(refused.stdout, '{"ready": false, "code": "native-host-preflight-refused"}\n');
     assert.equal(refused.stderr, "");
-    console.log(`O141 host preflight refused ${name}`);
+    console.log(`O141 host preflight refused ${name}${format ? " with JSON-RPC 2.0 replies" : ""}`);
   }
-  responses = baseResponses(); changeTip = false; blockchainCalls = 0;
+  responses = baseResponses(); changeTip = false; blockchainCalls = 0; coreFormat = true;
   writeFileSync(fixtureBinary, "changed-native-bytes\n", { mode: 0o755 });
   const artifactRefused = await run();
   assert.equal(artifactRefused.status, 2);

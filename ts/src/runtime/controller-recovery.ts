@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { SINGLE_USE } from "../http-client.ts";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, fsyncSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -99,7 +100,7 @@ class Rpc {
     if (cookie.length > 4096 || !/^[^:\s]+:[^\s]+$/.test(cookie)) fail("RPC credential shape invalid");
     const id = ++this.n;
     const response = await fetch(this.url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
-      headers: { "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(cookie).toString("base64") },
+      headers: { ...SINGLE_USE, "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(cookie).toString("base64") },
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
     const text = await response.text();
     if (text.length > 16 * 1024 * 1024) fail("RPC response exceeds bounds");
@@ -120,7 +121,7 @@ function rpcAbsent(error: unknown): boolean {
 }
 async function subsRequest(base: string, path: string, body?: unknown, absent = false): Promise<unknown> {
   const response = await fetch(base.replace(/\/$/, "") + path, { method: body === undefined ? "GET" : "POST", redirect: "error",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: body === undefined ? SINGLE_USE : { ...SINGLE_USE, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(30_000) });
   const text = await response.text();
   if (text.length > 4 * 1024 * 1024) fail("subs response exceeds bounds");
@@ -129,7 +130,7 @@ async function subsRequest(base: string, path: string, body?: unknown, absent = 
   return text ? JSON.parse(text) : null;
 }
 async function subsStopped(url: string): Promise<boolean> {
-  try { await fetch(url.replace(/\/$/, "") + "/status", { signal: AbortSignal.timeout(2_000), redirect: "error" }); return false; }
+  try { await fetch(url.replace(/\/$/, "") + "/status", { signal: AbortSignal.timeout(2_000), redirect: "error", headers: SINGLE_USE }); return false; }
   catch (error) { return (error as { cause?: { code?: unknown } }).cause?.code === "ECONNREFUSED"; }
 }
 async function waitSubsReady(url: string, seconds: number): Promise<void> {

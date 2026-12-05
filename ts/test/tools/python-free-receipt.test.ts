@@ -8,7 +8,8 @@ import test from "node:test";
 test("pilot execution credit includes only named cases that ran and passed", (t) => {
   const checkout = resolve(import.meta.dirname, "../../..");
   const root = mkdtempSync(join(tmpdir(), "pilot-receipt-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const outside = mkdtempSync(join(tmpdir(), "pilot-receipt-scratch-"));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
   for (const dir of ["ts/tools", "ts/test/production", "docs/spec", "tools"]) {
     mkdirSync(join(root, dir), { recursive: true });
   }
@@ -35,21 +36,45 @@ if (false) {
 }
 `);
 
-  const revision = "1".repeat(40);
-  const receipt = join(root, "receipt.json");
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "-C", root, ...args], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "fixture");
+  const revision = git("rev-parse", "HEAD");
+  assert.match(revision, /^[0-9a-f]{40}$/);
+
   // Start an independent Node test run with its own TAP reporter.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const run = spawnSync(process.execPath, [generator], {
-    cwd: root, encoding: "utf8",
-    env: { ...env, TMPDIR: root, GITHUB_SHA: revision, SUBSPACE_PYTHON_FREE_RESULT: receipt },
-  });
-  assert.ifError(run.error);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
+  delete env.GITHUB_SHA;
+  const generate = (name: string, extra: Record<string, string> = {}) => {
+    const receipt = join(outside, name);
+    const run = spawnSync(process.execPath, [join(root, generator)], {
+      cwd: root, encoding: "utf8",
+      env: { ...env, TMPDIR: outside, SUBSPACE_PYTHON_FREE_RESULT: receipt, ...extra },
+    });
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    return { run, receipt, value: JSON.parse(readFileSync(receipt, "utf8")) as { revision: string; cases: unknown } };
+  };
+  const { run, receipt, value } = generate("receipt.json");
   assert.match(run.stdout, /^ok \d+ - P2: .*# SKIP\b/m);
   assert.match(run.stdout, /^ok \d+ - P3: .*# TODO\b/m);
   assert.doesNotMatch(run.stdout, /P4:/);
-  assert.deepEqual(JSON.parse(readFileSync(receipt, "utf8")).cases, { [file]: ["P1"] });
+  assert.deepEqual(value.cases, { [file]: ["P1"] });
+  assert.equal(value.revision, revision);
+  assert.equal(generate("matching-ci.json", { GITHUB_SHA: revision }).value.revision, revision);
+  const mismatched = generate("mismatched-ci.json", { GITHUB_SHA: "1".repeat(40) });
+  assert.equal(mismatched.value.revision, "uncommitted");
+  assert.match(mismatched.run.stderr, /GITHUB_SHA differs from HEAD/);
+  writeFileSync(join(root, "ts", file), readFileSync(join(root, "ts", file), "utf8") + "\n");
+  const dirty = generate("dirty.json", { GITHUB_SHA: revision });
+  assert.equal(dirty.value.revision, "uncommitted");
+  assert.match(dirty.run.stderr, /working tree differs from HEAD/);
 
   const gate = spawnSync("python3", [checker, "--release", "pilot",
     "--expected-revision", revision, "--python-free-receipt", receipt], { cwd: root, encoding: "utf8" });

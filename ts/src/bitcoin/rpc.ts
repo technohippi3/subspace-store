@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { SINGLE_USE } from "../http-client.ts";
 import { randomUUID } from "node:crypto";
 import { Data, Effect } from "effect";
 
@@ -41,7 +42,7 @@ export class BitcoinRpc {
       const id = randomUUID();
       const response = await fetch(self.url, { method: "POST", redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(self.config.timeoutMs ?? 10_000)]),
-        headers: { "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(cookie).toString("base64") },
+        headers: { ...SINGLE_USE, "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(cookie).toString("base64") },
         body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
       const maximum = self.config.maximumBytes ?? 16_777_216;
       if (Number(response.headers.get("content-length") ?? 0) > maximum || !response.body) {

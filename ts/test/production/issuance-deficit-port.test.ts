@@ -101,6 +101,7 @@ function unchanged(w: World) {
 }
 
 test("N7: loss of the issuance response and payment holds the original reservation and forbids another send", async (t) => {
+  traceFixtureHttp(t);
   await issuedOrder(t, "lost", async w => {
     w.f.node.outputs.shift();
     assert.equal((await deficit(w, 10_000)).status, "issuing");
@@ -115,6 +116,7 @@ test("N7: loss of the issuance response and payment holds the original reservati
 });
 
 test("N8: a two-confirmation payment retains the mined commitment and both members", async (t) => {
+  traceFixtureHttp(t);
   await issuedOrder(t, "mined", async w => {
     const original = local(w.k.database);
     w.f.node.outputs[0]!.confirmations = 2;
@@ -145,6 +147,7 @@ test("A mined shortfall grants no rollback, replacement or supersession authorit
 });
 
 test("N9: losing a fulfilled payment preserves the buyer's delivery and the price reserve", async (t) => {
+  traceFixtureHttp(t);
   await issuedOrder(t, "fulfilled", async w => {
     const before = (await run(w.store.inspectionOrder("o1"))).fulfillment;
     assert(before);
@@ -157,6 +160,7 @@ test("N9: losing a fulfilled payment preserves the buyer's delivery and the pric
 });
 
 test("N10: the fulfilled deficit clears when the re-mined payment reaches three confirmations", async (t) => {
+  traceFixtureHttp(t);
   await issuedOrder(t, "fulfilled", async w => {
     const original = w.f.node.outputs.shift()!;
     await deficit(w, 10_000);
@@ -172,6 +176,7 @@ test("N10: the fulfilled deficit clears when the re-mined payment reaches three 
 });
 
 test("N11: recording a fulfilled merchant loss clears the reason and survives a store reopen", async (t) => {
+  traceFixtureHttp(t);
   const saved = await issuedOrder(t, "fulfilled", async w => {
     w.f.node.outputs.shift();
     await deficit(w, 10_000);
@@ -190,6 +195,7 @@ test("N11: recording a fulfilled merchant loss clears the reason and survives a 
 });
 
 test("N13: a recorded 8000 loss suppresses repeat alerts and only the additional 2000 is reported", async (t) => {
+  traceFixtureHttp(t);
   await issuedOrder(t, "fulfilled", async w => {
     w.f.node.outputs = w.f.node.outputs.filter(o => o.sats !== 8000);
     await deficit(w, 8000);
