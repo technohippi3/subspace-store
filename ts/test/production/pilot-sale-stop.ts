@@ -1,10 +1,33 @@
 // Stop a disposable controller at a specific production callback, before it can return to its caller.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Effect } from "effect";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { FileControllerJournal } from "../../src/controller/journal.ts";
 import { HttpKernelAdapter } from "../../src/controller/kernel-adapters.ts";
 const stop = () => Effect.sync(() => process.exit(9));
 switch (process.env.PILOT_TEST_STOP) {
+  case "after-arm": {
+    const arm = HttpRegistry.prototype.arm;
+    HttpRegistry.prototype.arm = function (...args) {
+      return arm.apply(this, args).pipe(Effect.tap(stop));
+    }; break;
+  }
+  case "controller-down-after-enter": {
+    const append = FileControllerJournal.prototype.append;
+    let triggered = false;
+    FileControllerJournal.prototype.append = function (value) {
+      if (!triggered && value.state === "issuing") {
+        triggered = true;
+        const cfg = JSON.parse(readFileSync(process.argv[2]!, "utf8")) as {
+          controller: { journalDirectory: string; journalName?: string };
+        };
+        const name = cfg.controller.journalName ?? "controller";
+        writeFileSync(join(cfg.controller.journalDirectory, `${name}.down`), "");
+      }
+      return append.call(this, value);
+    }; break;
+  }
   case "before-send":
   case "after-send": {
     const broadcast = HttpKernelAdapter.prototype.broadcast;

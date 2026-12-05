@@ -1,5 +1,5 @@
 // Controller operations requiring recording release, readback, supersession or rebroadcast ports.
-import { appendFileSync, readFileSync, existsSync } from "node:fs";
+import { appendFileSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
 import { BoundController } from "../../src/controller/issuance.ts";
@@ -7,6 +7,7 @@ import { FileControllerJournal } from "../../src/controller/journal.ts";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
 import { kernelHttpPorts } from "../../src/controller/kernel-adapters.ts";
 import { httpPreparationNative, httpPreparationRegistry, httpChainRoot } from "../../src/controller/preparation-adapters.ts";
+import { Runner } from "../../src/runner.ts";
 import { readNative, saveNative } from "./controller-preparation-native.ts";
 
 const [configFile, op, bid = "b1", extra] = process.argv.slice(2);
@@ -31,8 +32,21 @@ function readChainControl(): ChainControl {
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as ChainControl : {};
 }
 
+const journal = new FileControllerJournal(config.controller.journalDirectory, config.controller.journalName ?? "controller");
+let downOnFirstIssuing = op === "recover-intent-same-process";
+if (downOnFirstIssuing) {
+  const origAppend = journal.append.bind(journal);
+  journal.append = value => {
+    if (downOnFirstIssuing && value.state === "issuing") {
+      downOnFirstIssuing = false;
+      const name = config.controller.journalName ?? "controller";
+      writeFileSync(join(config.controller.journalDirectory, `${name}.down`), "");
+    }
+    return origAppend(value);
+  };
+}
 const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const c = yield* BoundController.open({ database: config.controller.database, makeJournal: () => new FileControllerJournal(config.controller.journalDirectory) }, {
+  const c = yield* BoundController.open({ database: config.controller.database, makeJournal: () => journal }, {
     ...http,
     registry,
     preparation: { registry: httpPreparationRegistry(config.store.url, config.store.operatorTokenPath), native, chainRoot: httpChainRoot(config.chain.url) },
@@ -136,6 +150,34 @@ const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       return yield* c.publish(bid, outstanding);
     }
     case "confirm": return yield* c.confirmFulfillment(bid, extra ?? "o1");
+    case "rollback": return yield* c.rollbackLocal(bid);
+    case "recover-intent-same-process": {
+      const journalName = config.controller.journalName ?? "controller";
+      const downPath = join(config.controller.journalDirectory, `${journalName}.down`);
+      const runner = new Runner(
+        { boundEntries: true, status: () => ({ chain: { network: "regtest", best_block_hash: "b".repeat(64), blocks: 210 } }) },
+        {
+          operatorWallet: "w",
+          capabilities: { attach_txid: true },
+          btc: { call: () => ({}) },
+          spaced: { call: () => ({}) },
+          subs: { get: () => ({}), post: () => ({}) },
+          subsRead: { get: () => ({}), post: () => ({}) },
+          batch: id => Effect.runPromise(c.batch(id)) as unknown as Promise<Record<string, unknown>>,
+          issue: (id, rate) => Effect.runPromise(c.issue(id, rate)).then(b => b.bid),
+          resume: id => Effect.runPromise(c.resume(id)).then(b => b.bid),
+        },
+        { network: "regtest" },
+      );
+      return yield* Effect.promise(async () => {
+        const errors: string[] = [];
+        try { await runner.issue(bid, 1, bid); } catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+        rmSync(downPath, { force: true });
+        const resumed = await runner.resume(bid, bid);
+        try { await runner.resume(bid, bid); } catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+        return { resumed, errors, batch: await Effect.runPromise(c.batch(bid)) };
+      });
+    }
     default: throw Error("unsupported fixture operation");
   }
 })));

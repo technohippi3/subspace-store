@@ -1,10 +1,14 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
+import { proofHash } from "./application/reconciliation-records.ts";
 import { GENESIS } from "./bitcoin/identity.ts";
 import { SINGLE_USE } from "./http-client.ts";
 import { canonicalHandle } from "./recipient.ts";
 import { checkHostConfig, ConfigError, RecoveryInventoryRegistry, type HostConfig } from "./controller/host.ts";
+import { listFilesWithPrefix, parseSnapshotNumber, type SubsProcessControl } from "./controller/recovery-host.ts";
 import { InstallationBusyError, ownConfiguredRunnerInstallation } from "./runtime/installation-fence.ts";
 import { backendReference } from "./storage/ssh-journal.ts";
 
@@ -94,6 +98,9 @@ export interface RunnerStorePeer {
   readonly boundEntries?: boolean;
   readonly offlineRecovery?: boolean;
   readonly inventory?: unknown;
+  readonly dbPath?: string;
+  readonly db?: DatabaseSync;
+  storeIdentity?(): Promise<string | null> | string | null;
   status(): Promise<Record<string, unknown>> | Record<string, unknown>;
   alerts?(): Promise<unknown[]> | unknown[];
   orders?(status: string): Promise<unknown[]> | unknown[];
@@ -112,10 +119,24 @@ export interface RunnerControllerPeer {
   readonly spaced: RpcPeer;
   readonly subs: SubsPeer;
   readonly subsRead: SubsPeer;
+  readonly snapshotDir?: string;
+  readonly subsProcess?: SubsProcessControl;
+  readonly recoveryBackend?: unknown;
   recoveryState?(): Promise<string | null> | string | null;
   restorePending?(): Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
   recoveryReport?(): Promise<Record<string, unknown>> | Record<string, unknown>;
   markRecovered?(): Promise<void> | void;
+  markSubsRestored?(snapshot: string): Promise<void> | void;
+  subsStopped?(): Promise<boolean> | boolean;
+  subsReady?(): Promise<boolean> | boolean;
+  waitSubsReady?(): Promise<void> | void;
+  listRemoteSnapshots?(): Promise<string[]> | string[];
+  materializeRemoteSnapshot?(name: string, destination: string): Promise<{ snapshot?: unknown; kind?: unknown }> | { snapshot?: unknown; kind?: unknown };
+  validateOfflineSnapshot?(snapDir: string, manifest?: unknown): Promise<void> | void;
+  restoreFromJournal?(): Promise<unknown> | unknown;
+  journalEntries?(): Promise<readonly Record<string, unknown>[]> | readonly Record<string, unknown>[];
+  journalPosition?(): Promise<number> | number;
+  journalDown?(): Promise<boolean> | boolean;
   batches?(): Promise<Record<string, unknown>[]> | Record<string, unknown>[];
   alerts?(): Promise<unknown[]> | unknown[];
   batch(bid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
@@ -392,8 +413,26 @@ export class Runner {
     }
   }
 
+  private async readStoreIdentity(): Promise<string | null> {
+    if (this.store.storeIdentity) return await this.store.storeIdentity();
+    if (this.store.db) {
+      const row = this.store.db.prepare("select store from store_meta where id=1").get() as { store?: unknown } | undefined;
+      return typeof row?.store === "string" ? row.store : null;
+    }
+    if (this.store.dbPath && existsSync(this.store.dbPath)) {
+      const db = new DatabaseSync(this.store.dbPath, { readOnly: true });
+      try {
+        const row = db.prepare("select store from store_meta where id=1").get() as { store?: unknown } | undefined;
+        return typeof row?.store === "string" ? row.store : null;
+      } finally {
+        db.close();
+      }
+    }
+    return null;
+  }
+
   async recovery(): Promise<Record<string, unknown>> {
-    if (this.store instanceof RecoveryInventoryRegistry) {
+    if (this.store instanceof RecoveryInventoryRegistry || this.store.offlineRecovery === true) {
       return {
         ready: false,
         waiting: ["store completion required"],
@@ -401,8 +440,67 @@ export class Runner {
         state: (await this.controller.recoveryState?.()) ?? null,
       };
     }
-    const report = { ...(await this.controller.recoveryReport?.()) };
-    report.state = (await this.controller.recoveryState?.()) ?? null;
+    const rawReport = { ...(await this.controller.recoveryReport?.()) };
+    const waiting = Array.isArray(rawReport.waiting) ? [...rawReport.waiting.map(String)] : [];
+    const paused = Array.isArray(rawReport.paused) ? [...rawReport.paused.map(String)] : [];
+    let recState: string | null = null;
+    let recStateUnavailable = false;
+    try {
+      recState = (await this.controller.recoveryState?.()) ?? null;
+    } catch {
+      recStateUnavailable = true;
+    }
+    const report: Record<string, unknown> = {
+      ...rawReport,
+      waiting,
+      paused,
+      state: recState,
+    };
+
+    if (this.store.boundEntries === true) {
+      const status = asObject(await this.store.status());
+      const marker = asObject(status.application_recovery);
+      const isDown = recStateUnavailable || ((await this.controller.journalDown?.()) ?? false);
+      let valid = false;
+      if (marker.version === 2 && marker.required === false && Boolean(status.chain) && !isDown) {
+        const position = marker.controllerSequence;
+        const history = (await this.controller.journalEntries?.()) ?? [];
+        if (exactInt(position) && position >= 1 && position <= history.length) {
+          const proof = asObject(history[position - 1]);
+          const statement = asObject(proof.statement);
+          const identity = await this.readStoreIdentity();
+          valid =
+            proof.kind === "store_reconciliation" &&
+            typeof marker.proofHash === "string" &&
+            proof.proofHash === marker.proofHash &&
+            marker.proofHash === proofHash(statement) &&
+            identity !== null &&
+            statement.store === identity &&
+            statement.sourceSequence === marker.sourceSequence;
+        }
+      }
+      report.store_reconciled = valid;
+      if (!valid) {
+        report.ready = false;
+        waiting.push("store/controller recovery completion is not acknowledged");
+      }
+      if (report.ready && (await this.controller.restorePending?.())) {
+        await this.controller.markRecovered?.();
+      }
+      return report;
+    }
+
+    const status = asObject(await this.store.status());
+    const startup = asObject(status.startup);
+    const hasStartup = Object.keys(startup).length > 0;
+    report.refunds = {
+      reconciled_at_store_start: hasStartup,
+      rebroadcast_at_store_start: startup.rebroadcast,
+    };
+    if (!hasStartup) {
+      report.ready = false;
+      waiting.push("the store hasn't reconciled its refund attempts");
+    }
     if (report.ready && (await this.controller.restorePending?.())) {
       await this.controller.markRecovered?.();
     }
@@ -637,8 +735,135 @@ export class Runner {
   }
 
   async restore(): Promise<Record<string, unknown>> {
-    if (!this.controller.restore) throw new NotConfirmedError("controller restore unavailable");
-    return await this.controller.restore();
+    if (this.controller.restore) {
+      return await this.controller.restore();
+    }
+    const c = this.controller;
+    const state = (await c.recoveryState?.()) ?? null;
+    if (state === null) {
+      const existing = (await c.batches?.()) ?? [];
+      if (existing.length > 0) {
+        throw new NotConfirmedError("the controller's database already holds every journaled batch; a restore never overwrites, nothing was done");
+      }
+      throw new NotConfirmedError("the controller's journal holds no batches: nothing to restore, nothing was done");
+    }
+    const pending = asObject(await c.restorePending?.());
+    const pendingSnap = typeof pending.snapshot === "string" && pending.snapshot ? pending.snapshot : null;
+    const snapshotDir = c.snapshotDir;
+    if (!snapshotDir) throw new NotConfirmedError("controller snapshot directory unavailable");
+
+    let snapshots: string[];
+    if (c.recoveryBackend) {
+      if (!c.listRemoteSnapshots || !c.materializeRemoteSnapshot) {
+        throw new NotConfirmedError("remote recovery backend materialization unavailable");
+      }
+      let names = (await c.listRemoteSnapshots()).filter(name => parseSnapshotNumber(name) >= 0);
+      if (pendingSnap) names = names.filter(name => name === pendingSnap);
+      if (!names.length) throw new NotConfirmedError("no acknowledged coordinated snapshot; nothing was done");
+      const chosen = names.reduce((a, b) => parseSnapshotNumber(a) >= parseSnapshotNumber(b) ? a : b);
+      mkdirSync(snapshotDir, { recursive: true, mode: 0o700 });
+      const stageRoot = mkdtempSync(join(snapshotDir, "restore-"));
+      const snapPath = join(stageRoot, chosen);
+      const res = await c.materializeRemoteSnapshot(chosen, snapPath);
+      if (res.snapshot !== chosen || res.kind !== "checkpoint") {
+        throw new NotConfirmedError("remote coordinated snapshot identity differs");
+      }
+      snapshots = [snapPath];
+    } else {
+      const entries = existsSync(snapshotDir) ? readdirSync(snapshotDir) : [];
+      snapshots = entries
+        .filter(name => parseSnapshotNumber(name) >= 0 && existsSync(join(snapshotDir, name, "manifest.json")))
+        .sort((a, b) => parseSnapshotNumber(a) - parseSnapshotNumber(b))
+        .map(name => join(snapshotDir, name));
+      if (pendingSnap) snapshots = snapshots.filter(p => basename(p) === pendingSnap);
+    }
+
+    if (!snapshots.length) {
+      throw new NotConfirmedError(
+        `no coordinated snapshot in ${snapshotDir}${pendingSnap ? ` named ${pendingSnap}` : ""}; nothing was done`,
+      );
+    }
+    const snap = snapshots[snapshots.length - 1]!;
+    const snapName = basename(snap);
+    const manifest = JSON.parse(readFileSync(join(snap, "manifest.json"), "utf8")) as { files?: Record<string, string> };
+    if (this.store instanceof RecoveryInventoryRegistry || this.store.offlineRecovery === true) {
+      await c.validateOfflineSnapshot?.(snap, manifest);
+    }
+    const rawFiles = manifest.files && typeof manifest.files === "object" && !Array.isArray(manifest.files) ? manifest.files : {};
+    const files: Record<string, string> = {};
+    for (const [rel, digest] of Object.entries(rawFiles)) {
+      if (rel.startsWith("subs/")) files[rel] = digest;
+    }
+    const sha256 = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+    const bad: string[] = [];
+    for (const [rel, digest] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+      const full = join(snap, rel);
+      if (!existsSync(full) || sha256(readFileSync(full)) !== digest) bad.push(rel);
+    }
+    const actualSubs = listFilesWithPrefix(join(snap, "subs"), "subs/");
+    for (const rel of [...actualSubs].sort()) {
+      if (!(rel in files)) bad.push(rel);
+    }
+    if (Object.keys(files).length === 0 || bad.length > 0) {
+      throw new NotConfirmedError(
+        `snapshot ${snapName} doesn't match its manifest (${bad.length ? JSON.stringify(bad) : "no subs files"}); nothing was copied`,
+      );
+    }
+
+    if (!c.subsProcess) throw new NotConfirmedError("subs process control unavailable");
+    const dataDir = c.subsProcess.dataDir;
+    let copied = false;
+    if (!pending.subs_at) {
+      const held = listFilesWithPrefix(dataDir, "subs/");
+      const exact =
+        held.size === Object.keys(files).length &&
+        Object.entries(files).every(([rel, d]) => held.has(rel) && sha256(readFileSync(join(dataDir, rel.slice("subs/".length)))) === d);
+      if (held.size > 0 && !exact) {
+        throw new NotConfirmedError(`subs' data directory ${dataDir} isn't empty; a restore never overwrites, nothing was done`);
+      }
+      await this.requireNetworks(false);
+      await c.subsProcess.stop();
+      if (!(await c.subsStopped?.())) {
+        throw new NotConfirmedError("subs answers or its shutdown isn't established; nothing was copied");
+      }
+      if (!exact) {
+        mkdirSync(dirname(dataDir), { recursive: true, mode: 0o700 });
+        const stage = mkdtempSync(join(dirname(dataDir), `${basename(dataDir)}.restoring-`));
+        for (const rel of Object.keys(files)) {
+          const subRel = rel.slice("subs/".length);
+          const dest = join(stage, subRel);
+          mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+          cpSync(join(snap, rel), dest);
+        }
+        renameSync(stage, dataDir);
+        copied = true;
+      }
+      await c.markSubsRestored?.(snapName);
+      await c.subsProcess.start();
+      await c.waitSubsReady?.();
+    } else {
+      await this.requireNetworks(false);
+      if (!(await c.subsReady?.())) {
+        await c.subsProcess.start();
+        await c.waitSubsReady?.();
+      }
+    }
+    await this.requireNetworks(true);
+    const resumed = asObject(await c.restorePending?.());
+    const log = await c.restoreFromJournal?.();
+    const journalPos = (await c.journalPosition?.()) ?? 0;
+    const allBatches = (await c.batches?.()) ?? [];
+    return {
+      snapshot: snapName,
+      subs_files_checked: Object.keys(files).length,
+      subs_copied: copied,
+      resumed_from: state,
+      replayed: !resumed.replayed_at,
+      controller_journal_entries: journalPos,
+      batches: allBatches.length,
+      log,
+      recovery: await this.recovery(),
+    };
   }
 }
 
@@ -912,6 +1137,12 @@ export async function runRunnerCli(
         break;
       case "certify":
         out = await runner.certify(rest[0]!);
+        break;
+      case "publish":
+        out = await runner.publish(rest[0]!);
+        break;
+      case "cancel":
+        out = await runner.cancel(rest[0]!);
         break;
       case "restore":
         out = await runner.restore();

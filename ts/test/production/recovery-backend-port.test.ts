@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
@@ -20,7 +20,9 @@ import {
 import { FileJournal } from "../../src/storage/journal.ts";
 import { GENESIS, descriptorFingerprint } from "../../src/bitcoin/identity.ts";
 import { proofHash } from "../../src/application/reconciliation-records.ts";
-import { checkHostConfig, openHostController, type HostConfig } from "../../src/controller/host.ts";
+import { checkHostConfig, openHostController, RecoveryInventoryRegistry, type HostConfig } from "../../src/controller/host.ts";
+import { RecoveryHostController } from "../../src/controller/recovery-host.ts";
+import { NotConfirmedError, Runner, type RunnerControllerPeer } from "../../src/runner.ts";
 import { BatchDatabase } from "../../src/controller/database.ts";
 import { BoundController } from "../../src/controller/issuance.ts";
 import { successorDigest } from "../../src/controller/rebuild-records.ts";
@@ -568,4 +570,266 @@ test("O156: ordinary controller checkpoint holds stopped subs until exact copied
   assert.equal(uploadedManifest.store_journal, 1);
   assert.equal(uploadedManifest.controller_journal, 1);
   assert.equal(existsSync(join(f.root, "must-not-create-local-mirror")), false);
+});
+
+test("O157: fresh-host restore materializes remote snapshot into a private stage, preserves foreign quarantine and refuses unknown armed state", async (t) => {
+  const f = await runtimeFixture(t);
+  const subsControl = fileURLToPath(new URL("./subs-control.mjs", import.meta.url));
+  const native = await nativeServer(t, f.root, "http://127.0.0.1:9", "unused-pending-token");
+  const subsDir = join(f.root, "subs-data");
+  const stagingDir = join(f.root, "staging");
+  mkdirSync(subsDir, { recursive: true });
+  mkdirSync(stagingDir, { recursive: true });
+  writeFileSync(join(subsDir, "state"), Buffer.from("actual stopped snapshot fixture"), { mode: 0o600 });
+
+  const storeDbPath = join(f.root, "store-o157.db");
+  const initStore = new DatabaseSync(storeDbPath);
+  initStore.exec("pragma journal_mode=wal");
+  initStore.exec("create table store_meta(id integer,version integer,store text); insert into store_meta values(1,1,'fixture-store');");
+  initStore.exec("create table outbox(seq integer,payload text,acknowledged integer); insert into outbox values(1,'acknowledged-store-record',1);");
+  initStore.close();
+
+  const streams: Record<"store" | "controller", Buffer[]> = {
+    store: [Buffer.from("acknowledged-store-record", "utf8")],
+    controller: [],
+  };
+  const snapshots: Record<string, Record<string, Buffer>> = {};
+  let backendDown = false;
+
+  const walkSnapshot = (dir: string, prefix = ""): Record<string, Buffer> => {
+    const out: Record<string, Buffer> = {};
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) Object.assign(out, walkSnapshot(full, rel));
+      else if (entry.isFile()) out[rel] = readFileSync(full);
+    }
+    return out;
+  };
+
+  const backend = new ControlledCommand(request => {
+    if (backendDown) throw Error("remote backend unavailable");
+    const op = String(request.op);
+    if (op === "journal-read") {
+      const rows = streams[request.stream as "store" | "controller"];
+      const after = Number(request.after);
+      const limit = Number(request.limit);
+      return {
+        head: rows.length,
+        entries: rows.slice(after, after + limit).map((raw, idx) => item(raw, after + idx + 1)),
+      };
+    }
+    if (op === "journal-append") {
+      const rows = streams[request.stream as "store" | "controller"];
+      const idx = Number(request.sequence) - 1;
+      const raw = Buffer.from(String(request.data), "base64");
+      if (idx === rows.length) rows.push(raw);
+      else if (idx > rows.length || !rows[idx]!.equals(raw)) throw Error("immutable conflict");
+      return { sequence: idx + 1, sha256: createHash("sha256").update(raw).digest("hex") };
+    }
+    if (op === "snapshot-list") {
+      return { snapshots: Object.keys(snapshots).sort() };
+    }
+    if (op === "snapshot-put") {
+      const snapName = String(request.snapshot);
+      snapshots[snapName] = walkSnapshot(String(request.directory));
+      return { snapshot: snapName, kind: request.kind };
+    }
+    if (op === "snapshot-get") {
+      const snapName = String(request.snapshot);
+      const dest = String(request.directory);
+      const files = snapshots[snapName];
+      if (!files) throw Error("missing remote snapshot");
+      for (const [rel, data] of Object.entries(files)) {
+        const target = join(dest, rel);
+        mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+        writeFileSync(target, data, { mode: 0o600 });
+      }
+      return { snapshot: snapName, kind: "checkpoint" };
+    }
+    throw Error(`unexpected backend op ${op}`);
+  });
+
+  const controllerDbPath = join(f.root, "controller-serving.db");
+  const committedRoot = "a".repeat(64);
+  const memberScript = scripts(1)[0]!;
+  const delegate = "d".repeat(64) + ":0";
+  const entryKey = "1".repeat(32);
+
+  const nativeState = readNative(f.root);
+  nativeState.spaces["@space"]!.root = committedRoot;
+  nativeState.spaces["@space"]!.idx = 0;
+  nativeState.spaces["@space"]!.pending = true;
+  nativeState.spaces["@space"]!.provingComplete = true;
+  nativeState.spaces["@space"]!.handles = [{
+    name: "n0",
+    script_pubkey: memberScript,
+    status: "committed",
+    parked: false,
+    commitment_root: committedRoot,
+    commitment_idx: 0,
+    publish_status: null,
+  }];
+  saveNative(f.root, nativeState);
+
+  const batchDigest = successorDigest([{ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" }]);
+  const batchDb = new BatchDatabase(controllerDbPath);
+  const frozen = batchDb.freeze("@space", ["o1"], batchDigest, null);
+  const proved = batchDb.patch(frozen.bid, { state: "proved", root: committedRoot });
+  batchDb.close();
+  const servingJournal = new RemoteControllerJournal(backend);
+  servingJournal.append(proved);
+
+  await scoped(Effect.gen(function* () {
+    const { httpPreparationNative } = yield* Effect.promise(() => import("../../src/controller/preparation-adapters.ts"));
+    const prepNative = httpPreparationNative(native.url);
+    const controller = yield* BoundController.open(
+      { database: controllerDbPath, makeJournal: () => new RemoteControllerJournal(backend) },
+      {
+        registry: {
+          boundEntries: true,
+          failing: () => Effect.succeed([]),
+          lookup: () => Effect.succeed({ found: false as const }),
+          enter: () => Effect.die("unused"),
+          arm: () => Effect.die("unused"),
+          close: () => Effect.die("unused"),
+          order: () => Effect.succeed({ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" as const }),
+        },
+        delegate: () => Effect.succeed(delegate),
+        broadcast: () => Effect.die("unused"),
+        capture: () => Effect.succeed(null),
+        height: () => Effect.succeed(100),
+        preparation: {
+          registry: {
+            converted: () => Effect.succeed(["o1"]),
+            inspect: () => Effect.succeed({ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" as const }),
+            batchable: () => Effect.succeed(true),
+            pending: () => Effect.succeed(true),
+          },
+          native: prepNative,
+          chainRoot: () => Effect.succeed(null),
+        },
+        checkpoint: remoteCheckpoint({
+          snapshotDirectory: stagingDir,
+          subsDataDirectory: subsDir,
+          storeDatabase: storeDbPath,
+          controllerDatabase: controllerDbPath,
+          subsUrl: native.url,
+          stopCommand: [process.execPath, subsControl, f.root, native.url, "stop"],
+          startCommand: [process.execPath, subsControl, f.root, native.url, "start"],
+          backend,
+        }),
+      },
+    );
+    yield* controller.checkpoint("b1");
+  }));
+
+  // Record uncertain broadcast on remote journal after the checkpoint, then dispose the serving host.
+  {
+    const db = new BatchDatabase(controllerDbPath);
+    const uncertain = db.patch("b1", {
+      state: "broadcast_uncertain",
+      intent: 1,
+      attempted: 1,
+      delegate_in: delegate,
+      entry_key: entryKey,
+      root: committedRoot,
+    });
+    db.close();
+    servingJournal.append(uncertain);
+  }
+  rmSync(subsDir, { recursive: true, force: true });
+  rmSync(stagingDir, { recursive: true, force: true });
+  mkdirSync(subsDir, { recursive: true });
+  const protectedDir = join(f.root, "subs-data.restoring");
+  mkdirSync(protectedDir, { recursive: true });
+  writeFileSync(join(protectedDir, "foreign"), Buffer.from("preserve ambiguous prior stage"));
+
+  const inventory = {
+    version: 1 as const,
+    store: "fixture-store",
+    sourceSequence: 1,
+    sequence: 1,
+    tipHeight: 10,
+    tipHash: "b".repeat(64),
+    orders: [{ id: "o1", handle: "n0@space", recipient: memberScript, status: "issuing" }],
+    spaces: ["@space"],
+    entries: [{
+      entry: entryKey,
+      root: committedRoot,
+      oids: ["o1"],
+      space: "@space",
+      closed: false,
+      superseded: false,
+      delegate,
+      txid: null,
+      conflictTxid: null,
+      revision: 1,
+    }],
+  };
+  const registry = new RecoveryInventoryRegistry(inventory);
+  let subsRunning = false;
+  const subsPosts: [string, unknown][] = [];
+  const subsPeer = {
+    get: (path: string) => {
+      if (!subsRunning) throw Error("connection refused");
+      if (path === "/status") return { spaces: [] };
+      if (path.endsWith("/commit/status")) return { status: "none" };
+      throw Error(`unexpected subs GET ${path}`);
+    },
+    post: (path: string, body?: unknown) => {
+      subsPosts.push([path, body]);
+      return {};
+    },
+  };
+  const rpcPeer = {
+    call: (method: string) => {
+      if (method === "getrawmempool") return [];
+      if (method === "walletlisttransactions") return [];
+      if (method === "getcommitment") return null;
+      throw Error(`unexpected RPC ${method}`);
+    },
+  };
+  const replacement = new RecoveryHostController({
+    databasePath: join(f.root, "replacement.db"),
+    journal: new RemoteControllerJournal(backend),
+    store: registry,
+    btc: rpcPeer,
+    spaced: rpcPeer,
+    subs: subsPeer,
+    subsRead: subsPeer,
+    subsProcess: {
+      dataDir: subsDir,
+      stop: () => { subsRunning = false; },
+      start: () => { subsRunning = true; },
+    },
+    operatorWallet: "fixture-wallet",
+    snapshotDir: stagingDir,
+    recoveryBackend: backend,
+  });
+  t.after(() => replacement.close());
+
+  const runner = new Runner(registry, replacement as unknown as RunnerControllerPeer, { recoveryOnly: true });
+  const networkChecks: boolean[] = [];
+  runner.requireNetworks = async (subs = true) => { networkChecks.push(subs); };
+
+  const beforeControllerStream = [...streams.controller];
+  backendDown = true;
+  await assert.rejects(runner.restore(), /unavailable/);
+  assert.equal(existsSync(join(subsDir, "state")), false);
+  assert.deepEqual(networkChecks, []);
+
+  backendDown = false;
+  await assert.rejects(runner.restore(), /armed transaction unknown/);
+  assert.equal(readFileSync(join(subsDir, "state"), "utf8"), "actual stopped snapshot fixture");
+  assert.equal(readFileSync(join(protectedDir, "foreign"), "utf8"), "preserve ambiguous prior stage");
+  assert.deepEqual(streams.controller, beforeControllerStream);
+  assert.equal(replacement.batch("b1").state, "broadcast_uncertain");
+  assert.equal(replacement.recoveryState(), "incomplete");
+  assert.equal(replacement.restorePending()?.reconciled_at, null);
+  assert.deepEqual(subsPosts, []);
+  await assert.rejects(
+    runner.issue("b1", 1, "b1"),
+    (err: unknown) => err instanceof NotConfirmedError && /offline recovery cannot prepare, sign or send/.test(err.message),
+  );
 });

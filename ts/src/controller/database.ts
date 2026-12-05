@@ -28,7 +28,8 @@ function definitions(sql: string): string[] {
 function admit(db: DatabaseSync): void {
   const objects = db.prepare("select type,name,tbl_name,sql from sqlite_master").all();
   const tables = objects.filter(row => row.type === "table");
-  if (tables.length && tables.map(row => row.name).sort().join() !== "alerts,batches,recoveries")
+  const tableNames = tables.map(row => row.name).sort().join();
+  if (tables.length && tableNames !== "alerts,batches,recoveries" && tableNames !== "alerts,batches")
     refuse("unsupported controller database; explicit reconciliation required");
   for (const row of objects) {
     if (row.type === "index" && row.name === "sqlite_autoindex_batches_1" && row.tbl_name === "batches" && row.sql === null) continue;
@@ -125,11 +126,15 @@ export class BatchDatabase {
     this.active();
     if (this.pendingRecovery()) refuse("controller recovery is not ready; new commitments are not sent", "restore_required");
   }
-  replay(values: readonly Batch[], recovery: number, evidence: RecoveryJournalEvidence): void {
+  replay(values: readonly Batch[], recovery: number, evidence: RecoveryJournalEvidence, onInserted?: (value: Batch) => void): void {
     if (!validJournalEvidence(evidence)) refuse("invalid controller recovery journal evidence", "invalid");
     this.transaction(() => {
       this.db.prepare("delete from batches").run();
-      for (const value of values) this.insert(batch(value));
+      for (const value of values) {
+        const checked = batch(value);
+        this.insert(checked);
+        onInserted?.(checked);
+      }
       this.db.prepare("update recoveries set replayed_at=?,journal_seq=?,journal_sha256=? where n=?")
         .run(Date.now() / 1000, evidence.sequence, evidence.sha256, recovery);
     });
