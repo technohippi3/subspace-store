@@ -1,11 +1,12 @@
 /** Drive the real product remoteCheckpoint method inside the disposable platform guest. */
-import { Effect } from "effect";
+
 import { closeSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const release = resolve(HERE, "../..");
+const { Effect } = await import(pathToFileURL(join(release, "app/ts/pinned-effect.ts")).href) as typeof import("../../ts/test/fixtures/pinned-effect.ts");
 const { config, jsonFile, paths } = (await import(pathToFileURL(join(release, "native/common.ts")).href)) as {
   config: (path: string) => Record<string, any>;
   jsonFile: (path: string) => Record<string, any>;
@@ -19,7 +20,7 @@ const { remoteCheckpoint } = (await import(pathToFileURL(join(release, "app/ts/s
     snapshot: (
       label: string,
       ctrlJournal: { sequence: number; hash: string | null },
-    ) => Effect.Effect<{
+    ) => import("../../ts/test/fixtures/pinned-effect.ts").Effect.Effect<{
       directory: string;
       objects: number;
       storeJournal: { sequence: number };

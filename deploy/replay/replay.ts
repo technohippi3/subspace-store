@@ -45,6 +45,7 @@ export async function replay(repositoryInput: string): Promise<void> {
       join(repository, "ts/test/production/application-fixture.ts"),
       join(source, "test/production/application-fixture.ts"),
     );
+    copyFileSync(join(repository, "ts/test/fixtures/pinned-effect.ts"), join(source, "pinned-effect.ts"));
     for (const name of ["prepare.ts", "run.ts", "timing.mts", "client-timing.mts"]) {
       copyFileSync(join(HERE, name), join(source, name));
     }

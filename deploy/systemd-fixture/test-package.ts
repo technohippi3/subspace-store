@@ -15,7 +15,7 @@ import {
 import { dirname, extname, join, relative as relativePath, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { build } from "../native/release.ts";
-import { DRAFT, HERE, Hosts, run, write } from "./fixtures.ts";
+import { copyFixtureEffect, DRAFT, HERE, Hosts, run, write } from "./fixtures.ts";
 import { event, withPhase } from "./progress.ts";
 
 function copyFilteredDir(
@@ -222,6 +222,8 @@ async function createPackageEnv(t: TestContext) {
         }
         mkdirSync(join(source, "app/ts"), { recursive: true });
         copyFilteredDir(join(applicationSource, "ts/src"), join(source, "app/ts/src"));
+        copyFixtureEffect(applicationSource, source);
+        copyFileSync(join(applicationSource, "ts/test/fixtures/pinned-effect.ts"), join(source, "app/ts/pinned-effect.ts"));
         copyFileSync(join(applicationSource, "ts/package.json"), join(source, "app/ts/package.json"));
         chmodSync(join(source, "app/ts/package.json"), 0o644);
         mkdirSync(join(source, "app/runner"), { recursive: true });

@@ -236,7 +236,7 @@ establish that phone acceptance or authorize production deployment.
 
 The deployment driver pins
 [2.0.0-beta.86](https://github.com/alchemy-run/alchemy/releases/tag/v2.0.0-beta.86),
-with effect 4.1.4 and @effect/platform-node 4.1.4. The repository-local resource
+with effect 4.2.1 and @effect/platform-node 4.2.1. The repository-local resource
 uses the actual pinned [Provider API](https://github.com/alchemy-run/alchemy/blob/v2.0.0-beta.86/packages/alchemy/src/Provider.ts)
 and [Stack API](https://github.com/alchemy-run/alchemy/blob/v2.0.0-beta.86/packages/alchemy/src/Stack.ts).
 It persists only opaque configuration references, release identity and digest;

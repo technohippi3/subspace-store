@@ -15,7 +15,7 @@ import { describe, test, type TestContext } from "node:test";
 import { generate } from "../native/profile.ts";
 import { build } from "../native/release.ts";
 import { REQUIRED } from "../native/source-provenance.ts";
-import { DRAFT, freePort, HERE, Hosts, run, write } from "./fixtures.ts";
+import { copyFixtureEffect, DRAFT, freePort, HERE, Hosts, run, write } from "./fixtures.ts";
 
 function copyFilteredDir(sourceDir: string, destDir: string, ignore?: (name: string) => boolean): void {
   mkdirSync(destDir, { recursive: true });
@@ -212,6 +212,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       }
       mkdirSync(join(source, "app/ts"), { recursive: true });
       copyFilteredDir(join(applicationSource, "ts/src"), join(source, "app/ts/src"));
+      copyFixtureEffect(applicationSource, source);
       for (const pkgFile of ["package.json", "package-lock.json"]) {
         copyFileSync(join(applicationSource, "ts", pkgFile), join(source, "app/ts", pkgFile));
         chmodSync(join(source, "app/ts", pkgFile), 0o644);

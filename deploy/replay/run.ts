@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Effect, type Scope } from "effect";
+import type { Effect as Fx, Scope } from "../../ts/test/fixtures/pinned-effect.ts";
+const { Effect } = await import(new URL("./pinned-effect.ts", import.meta.url).href) as typeof import("../../ts/test/fixtures/pinned-effect.ts");
 const { restoreApplication } = (await import(new URL("./src/application/recovery.ts", import.meta.url).href)) as {
-  restoreApplication: (opts: Record<string, unknown>) => Effect.Effect<any, Error, Scope.Scope>;
+  restoreApplication: (opts: Record<string, unknown>) => Fx.Effect<any, Error, Scope.Scope>;
 };
 const { RecoveryCommand, SshJournal } = (await import(new URL("./src/storage/ssh-journal.ts", import.meta.url).href)) as {
   RecoveryCommand: new (node: string, client: string, config: string) => { request<T>(req: object): T };
@@ -12,11 +13,11 @@ const { RecoveryCommand, SshJournal } = (await import(new URL("./src/storage/ssh
 };
 const { DurableStore } = (await import(new URL("./src/storage/store.ts", import.meta.url).href)) as {
   DurableStore: {
-    open(opts: Record<string, unknown>): Effect.Effect<
+    open(opts: Record<string, unknown>): Fx.Effect<
       {
-        checkpoint(): Effect.Effect<{ sequence: number }, Error>;
-        status(): Effect.Effect<unknown, Error>;
-        confirm(sequence: number): Effect.Effect<boolean, Error>;
+        checkpoint(): Fx.Effect<{ sequence: number }, Error>;
+        status(): Fx.Effect<unknown, Error>;
+        confirm(sequence: number): Fx.Effect<boolean, Error>;
       },
       Error,
       Scope.Scope

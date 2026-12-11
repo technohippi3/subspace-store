@@ -3,6 +3,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +14,7 @@ import {
 } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { withCommand, withPhase } from "./progress.ts";
@@ -21,6 +22,19 @@ import { Guest } from "./vm.ts";
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const DRAFT = resolve(HERE, "..");
+
+// Mirror the installed release layout. Exclude sources and maps from the small VM images.
+export function copyFixtureEffect(repository: string, source: string): void {
+  const effect = join(repository, "ts/node_modules/effect");
+  const lock = JSON.parse(readFileSync(join(repository, "ts/package-lock.json"), "utf8"));
+  if (JSON.parse(readFileSync(join(effect, "package.json"), "utf8")).version !== lock.packages["node_modules/effect"].version) {
+    throw new Error("fixture Effect version does not match ts/package-lock.json");
+  }
+  cpSync(effect, join(source, "app/ts/node_modules/effect"), {
+    recursive: true,
+    filter: path => !["src", "ai-docs"].includes(basename(path)) && !path.endsWith(".map") && !path.endsWith(".d.ts"),
+  });
+}
 
 export function run(
   args: string[],

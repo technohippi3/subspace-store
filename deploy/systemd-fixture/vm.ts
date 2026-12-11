@@ -1,8 +1,8 @@
 /** A disposable KVM guest with an independently pinned test SSH host key. */
 import { spawn, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, openSync, readdirSync, readFileSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { closeSync, constants, openSync, readdirSync, readFileSync } from "node:fs";
+import { extname, join } from "node:path";
 import { DRAFT, freePort, run, write } from "./fixtures.ts";
 import { guestState, withPhase } from "./progress.ts";
 
@@ -126,16 +126,6 @@ export class Guest {
           g.copyTree(join(DRAFT, "client"), "/bootstrap/client");
           g.copy(process.execPath, "/usr/local/bin/node");
           g.exec(["chmod", "0755", "/usr/local/bin/node"]);
-          const appSource = process.env.SUBSPACE_PACKAGE_APPLICATION_SOURCE ?? resolve(DRAFT, "..");
-          const effectNodeModules = join(appSource, "ts/node_modules");
-          if (existsSync(join(effectNodeModules, "effect"))) {
-            const effectArchive = join(root, "effect-node-modules.tar");
-            run(["tar", "-cf", effectArchive, "-C", effectNodeModules, "effect"]);
-            g.copy(effectArchive, "/tmp/effect-node-modules.tar");
-            g.exec(["mkdir", "-p", "/node_modules"]);
-            g.exec(["tar", "-xf", "/tmp/effect-node-modules.tar", "-C", "/node_modules"]);
-            g.exec(["rm", "-f", "/tmp/effect-node-modules.tar"]);
-          }
         });
         return g;
       } catch (err) {

@@ -334,7 +334,7 @@ Complete final same-payload native/browser and buyer/operator acceptance before
 activation. The controller port follows the first pilot and must preserve the
 specified interrupted-broadcast recovery; the Python controller ships initially.
 
-The runtime dependency is Effect 4.1.4. Development dependencies are
+The runtime dependency is Effect 4.2.1. Development dependencies are
 TypeScript 7.0.2 and full Node types, pinned in `package-lock.json`.
 `.node-version` and CI pin Node 24.14.0; Linux util-linux `/usr/bin/flock`
 is required. Node's SQLite API is marked active development, so runtime

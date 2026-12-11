@@ -5,7 +5,7 @@
  * the stopped guest. Guest maintenance still uses its installed encrypted client.
  * This is lifecycle evidence; the fixture order has no financial history.
  */
-import { Effect } from "effect";
+
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,7 @@ const [releaseDir, configPath] = process.argv.slice(2);
 if (!releaseDir || !configPath) throw Error("usage: fixture-abort.ts <release> <config>");
 
 const appRoot = process.env.SUBSPACE_PACKAGE_APPLICATION_SOURCE ?? resolve(HERE, "../..");
+const { Effect } = await import(pathToFileURL(join(appRoot, "ts/test/fixtures/pinned-effect.ts")).href) as typeof import("../../ts/test/fixtures/pinned-effect.ts");
 const tsSrc = join(appRoot, "ts/src");
 
 const { BatchDatabase } = await import(pathToFileURL(join(tsSrc, "controller/database.ts")).href);
