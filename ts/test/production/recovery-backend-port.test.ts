@@ -436,7 +436,10 @@ test("O156: ordinary controller checkpoint holds stopped subs until exact copied
     }
   };
 
-  const runCheckpoint = (copyOptions?: Parameters<typeof remoteCheckpoint>[0]["copyOptions"]) =>
+  const runCheckpoint = (
+    copyOptions?: Parameters<typeof remoteCheckpoint>[0]["copyOptions"],
+    onSubsStopped?: () => Promise<void> | void,
+  ) =>
     scoped(Effect.gen(function* () {
       const { httpPreparationNative } = yield* Effect.promise(() => import("../../src/controller/preparation-adapters.ts"));
       const prepNative = httpPreparationNative(native.url);
@@ -476,6 +479,7 @@ test("O156: ordinary controller checkpoint holds stopped subs until exact copied
             startCommand: [process.execPath, subsControl, f.root, native.url, "start"],
             backend,
             ...(copyOptions !== undefined ? { copyOptions } : {}),
+            ...(onSubsStopped !== undefined ? { onSubsStopped } : {}),
           }),
         },
       );
@@ -831,5 +835,340 @@ test("O157: fresh-host restore materializes remote snapshot into a private stage
   await assert.rejects(
     runner.issue("b1", 1, "b1"),
     (err: unknown) => err instanceof NotConfirmedError && /offline recovery cannot prepare, sign or send/.test(err.message),
+  );
+});
+
+test("O182: live checkpoint copies retry only pending local acknowledgments and preserve the exact remote prefix", async (t) => {
+  const { spawn, execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const f = await runtimeFixture(t);
+  const subsControl = fileURLToPath(new URL("./subs-control.mjs", import.meta.url));
+  const native = await nativeServer(t, f.root, "http://127.0.0.1:9", "unused-pending-token");
+  const subsDir = join(f.root, "subs-o182");
+  const stagingDir = join(f.root, "staging-o182");
+  mkdirSync(subsDir, { recursive: true });
+  mkdirSync(stagingDir, { recursive: true });
+  writeFileSync(join(subsDir, "state"), Buffer.from("actual stopped snapshot fixture"), { mode: 0o600 });
+
+  const storeDbPath = join(f.root, "store-o182.db");
+  {
+    const initStore = new DatabaseSync(storeDbPath);
+    initStore.exec("pragma journal_mode=wal");
+    initStore.exec("create table store_meta(id integer,version integer,store text); insert into store_meta values(1,1,'fixture-store');");
+    initStore.exec("create table outbox(seq integer,payload text,acknowledged integer); insert into outbox values(1,'acknowledged-store-record',0);");
+    initStore.exec("create table checkpoint_projection(value text); insert into checkpoint_projection values('keep committed projection');");
+    initStore.close();
+  }
+
+  const streams: Record<"store" | "controller", Buffer[]> = {
+    store: [
+      Buffer.from("acknowledged-store-record", "utf8"),
+      Buffer.from("later unrelated acknowledged record", "utf8"),
+    ],
+    controller: [],
+  };
+  const snapshots: Record<string, Record<string, Buffer>> = {};
+  let failRemoteStoreRead = false;
+
+  const walkSnapshot = (dir: string, prefix = ""): Record<string, Buffer> => {
+    const out: Record<string, Buffer> = {};
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) Object.assign(out, walkSnapshot(full, rel));
+      else if (entry.isFile()) out[rel] = readFileSync(full);
+    }
+    return out;
+  };
+
+  const backend = new ControlledCommand(request => {
+    const op = String(request.op);
+    if (op === "journal-read") {
+      if (failRemoteStoreRead && request.stream === "store") {
+        throw Error("remote store read unavailable");
+      }
+      const rows = streams[request.stream as "store" | "controller"];
+      const after = Number(request.after);
+      const limit = Number(request.limit);
+      return {
+        head: rows.length,
+        entries: rows.slice(after, after + limit).map((raw, idx) => item(raw, after + idx + 1)),
+      };
+    }
+    if (op === "journal-append") {
+      const rows = streams[request.stream as "store" | "controller"];
+      const idx = Number(request.sequence) - 1;
+      const raw = Buffer.from(String(request.data), "base64");
+      if (idx === rows.length) rows.push(raw);
+      else if (idx > rows.length || !rows[idx]!.equals(raw)) throw Error("immutable conflict");
+      return { sequence: idx + 1, sha256: createHash("sha256").update(raw).digest("hex") };
+    }
+    if (op === "snapshot-list") {
+      return { snapshots: Object.keys(snapshots).sort() };
+    }
+    if (op === "snapshot-put") {
+      const snapName = String(request.snapshot);
+      snapshots[snapName] = walkSnapshot(String(request.directory));
+      return { snapshot: snapName, kind: request.kind };
+    }
+    throw Error(`unexpected backend op ${op}`);
+  });
+
+  const controllerDbPath = join(f.root, "controller-o182.db");
+  const committedRoot = "a".repeat(64);
+  const memberScript = scripts(1)[0]!;
+  const nativeState = readNative(f.root);
+  nativeState.spaces["@space"]!.root = committedRoot;
+  nativeState.spaces["@space"]!.idx = 0;
+  nativeState.spaces["@space"]!.pending = true;
+  nativeState.spaces["@space"]!.provingComplete = true;
+  nativeState.spaces["@space"]!.handles = [{
+    name: "n0",
+    script_pubkey: memberScript,
+    status: "committed",
+    parked: false,
+    commitment_root: committedRoot,
+    commitment_idx: 0,
+    publish_status: null,
+  }];
+  saveNative(f.root, nativeState);
+
+  const batchDigest = successorDigest([{ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" }]);
+  {
+    const batchDb = new BatchDatabase(controllerDbPath);
+    const frozen = batchDb.freeze("@space", ["o1"], batchDigest, null);
+    const proved = batchDb.patch(frozen.bid, { state: "proved", root: committedRoot });
+    batchDb.close();
+    new RemoteControllerJournal(backend).append(proved);
+  }
+
+  const startSubs = () => promisify(execFile)(process.execPath, [subsControl, f.root, native.url, "start"], { timeout: 8_000 });
+  const isSubsStopped = async () => {
+    try {
+      await fetch(native.url + "/status", { signal: AbortSignal.timeout(1_000) });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const checkBatchState = () => {
+    const db = new BatchDatabase(controllerDbPath);
+    try { return db.get("b1").state; } finally { db.close(); }
+  };
+  const runCheckpoint = (
+    copyOptions?: Parameters<typeof remoteCheckpoint>[0]["copyOptions"],
+    onSubsStopped?: () => Promise<void> | void,
+  ) =>
+    scoped(Effect.gen(function* () {
+      const { httpPreparationNative } = yield* Effect.promise(() => import("../../src/controller/preparation-adapters.ts"));
+      const prepNative = httpPreparationNative(native.url);
+      const controller = yield* BoundController.open(
+        { database: controllerDbPath, makeJournal: () => new RemoteControllerJournal(backend) },
+        {
+          registry: {
+            boundEntries: true,
+            failing: () => Effect.succeed([]),
+            lookup: () => Effect.succeed({ found: false as const }),
+            enter: () => Effect.die("unused"),
+            arm: () => Effect.die("unused"),
+            close: () => Effect.die("unused"),
+            order: () => Effect.succeed({ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" as const }),
+          },
+          delegate: () => Effect.succeed("d".repeat(64) + ":0"),
+          broadcast: () => Effect.die("unused"),
+          capture: () => Effect.succeed(null),
+          height: () => Effect.succeed(100),
+          preparation: {
+            registry: {
+              converted: () => Effect.succeed(["o1"]),
+              inspect: () => Effect.succeed({ oid: "o1", name: "n0@space", recipient_spk: memberScript, status: "converted" as const }),
+              batchable: () => Effect.succeed(true),
+              pending: () => Effect.succeed(true),
+            },
+            native: prepNative,
+            chainRoot: () => Effect.succeed(null),
+          },
+          checkpoint: remoteCheckpoint({
+            snapshotDirectory: stagingDir,
+            subsDataDirectory: subsDir,
+            storeDatabase: storeDbPath,
+            controllerDatabase: controllerDbPath,
+            subsUrl: native.url,
+            stopCommand: [process.execPath, subsControl, f.root, native.url, "stop"],
+            startCommand: [process.execPath, subsControl, f.root, native.url, "start"],
+            backend,
+            ...(copyOptions !== undefined ? { copyOptions } : {}),
+            ...(onSubsStopped !== undefined ? { onSubsStopped } : {}),
+          }),
+        },
+      );
+      return yield* controller.checkpoint("b1");
+    }));
+
+  // 1. Invalid or remote checkpoint proof failures never enter pending-copy retry (1 copy, never 8).
+  for (const failure of ["gap", "flag", "hole", "bytes", "remote", "controller"] as const) {
+    await startSubs();
+    {
+      const db = new DatabaseSync(storeDbPath);
+      db.exec("delete from outbox; insert into outbox values(1,'acknowledged-store-record',1);");
+      if (failure === "gap") db.exec("update outbox set seq=2");
+      else if (failure === "flag") db.exec("update outbox set acknowledged=2");
+      else if (failure === "hole") db.exec("update outbox set acknowledged=0; insert into outbox values(2,'later',1);");
+      else if (failure === "bytes") db.exec("update outbox set payload='unacknowledged replacement'");
+      db.close();
+    }
+    {
+      const cdb = new DatabaseSync(controllerDbPath);
+      cdb.prepare("update batches set digest=?").run(batchDigest);
+      cdb.close();
+    }
+    failRemoteStoreRead = failure === "remote";
+    const beforeDirs = new Set(readdirSync(stagingDir));
+    await assert.rejects(
+      runCheckpoint(
+        { sleepMs: async () => {} },
+        failure === "controller"
+          ? () => {
+              const cdb = new DatabaseSync(controllerDbPath);
+              cdb.prepare("update batches set digest=?").run("f".repeat(64));
+              cdb.close();
+            }
+          : undefined,
+      ),
+      (err: unknown) => !(err instanceof StoreAcknowledgmentsPendingError),
+    );
+    failRemoteStoreRead = false;
+    const newDir = readdirSync(stagingDir).find(d => !beforeDirs.has(d))!;
+    const copiesDir = readdirSync(join(stagingDir, newDir)).find(s => s.startsWith("store-copies-"))!;
+    const dbCopies = readdirSync(join(stagingDir, newDir, copiesDir)).filter(n => n.endsWith(".db"));
+    assert.equal(dbCopies.length, failure === "controller" ? 0 : 1, `expected exact copy count without retry on ${failure}`);
+    assert.equal(checkBatchState(), "proved");
+    assert.equal(await isSubsStopped(), true);
+    assert.deepEqual(snapshots, {});
+  }
+  {
+    const cdb = new DatabaseSync(controllerDbPath);
+    cdb.prepare("update batches set digest=?").run(batchDigest);
+    cdb.close();
+  }
+
+  // 2. Real separate SQLite writer advances acknowledged=1 AFTER initial pending copy 001.db during the SAME checkpoint call.
+  await startSubs();
+  {
+    const db = new DatabaseSync(storeDbPath);
+    db.exec("delete from outbox; insert into outbox values(1,'acknowledged-store-record',0);");
+    db.close();
+  }
+  const signalFile = join(f.root, "pending-copy-observed");
+  const writerScript = [
+    'const fs = require("node:fs");',
+    'const { DatabaseSync } = require("node:sqlite");',
+    "const [source, signal] = process.argv.slice(1);",
+    'process.stdout.write("ready\\n");',
+    "const deadline = performance.now() + 10_000;",
+    "const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);",
+    "while (performance.now() < deadline) {",
+    "  if (fs.existsSync(signal)) {",
+    "    sleep(250);",
+    "    const db = new DatabaseSync(source);",
+    "    try {",
+    '      const row = db.prepare("select acknowledged from outbox where seq=1").get();',
+    '      if (!row || row.acknowledged !== 0) throw new Error("expected pending outbox");',
+    '      db.exec("update outbox set acknowledged=1 where seq=1");',
+    "    } finally { db.close(); }",
+    '    process.stdout.write("acknowledged\\n");',
+    "    process.exit(0);",
+    "  }",
+    "  sleep(5);",
+    "}",
+    'throw new Error("pending checkpoint copy was never observed");',
+  ].join("\n");
+
+  const writerProc = spawn(process.execPath, ["-e", writerScript, storeDbPath, signalFile], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let writerStdout = "";
+  let writerStderr = "";
+  writerProc.stderr.on("data", c => { writerStderr += c.toString("utf8"); });
+  const writerReady = new Promise<void>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error("SQLite writer did not start")), 10_000);
+    writerProc.stdout.on("data", c => {
+      writerStdout += c.toString("utf8");
+      if (writerStdout.startsWith("ready\n")) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+  });
+  const writerDone = new Promise<number | null>(r => writerProc.once("close", code => r(code)));
+
+  const beforeLiveDirs = new Set(readdirSync(stagingDir));
+  let completed: Awaited<ReturnType<typeof runCheckpoint>>;
+  try {
+    await writerReady;
+    completed = await runCheckpoint({
+      onStorePositionCheck: (copied, remote) => {
+        try {
+          return acknowledgedStorePosition(copied, remote, { exactHead: false });
+        } catch (err) {
+          if (err instanceof StoreAcknowledgmentsPendingError) {
+            const rows = (copied.prepare("select seq,payload,acknowledged from outbox").all() as {
+              seq: number; payload: string; acknowledged: number;
+            }[]).map(r => ({ ...r }));
+            assert.deepEqual(rows, [{ seq: 1, payload: "acknowledged-store-record", acknowledged: 0 }]);
+            writeFileSync(signalFile, "observed");
+          }
+          throw err;
+        }
+      },
+    });
+    const code = await writerDone;
+    assert.equal(code, 0, writerStderr);
+    assert.equal(writerStdout, "ready\nacknowledged\n");
+  } finally {
+    if (writerProc.exitCode === null) writerProc.kill("SIGKILL");
+  }
+
+  assert.equal(completed.batch.state, "checkpointed");
+  assert.equal(checkBatchState(), "checkpointed");
+  assert.equal(await isSubsStopped(), false);
+  assert.deepEqual(completed.snapshot.storeJournal, { sequence: 1, hash: null });
+  assert.equal(streams.store.length, 2);
+
+  // Verify the uploaded registry.db has acknowledged=1 and preserved projection, while 001.db retained acknowledged=0.
+  {
+    const copied = new DatabaseSync(join(completed.snapshot.directory, "registry.db"), { readOnly: true });
+    try {
+      assert.deepEqual(
+        (copied.prepare("select seq,payload,acknowledged from outbox").all() as Record<string, unknown>[]).map(r => ({ ...r })),
+        [{ seq: 1, payload: "acknowledged-store-record", acknowledged: 1 }],
+      );
+      assert.deepEqual(
+        { ...(copied.prepare("select value from checkpoint_projection").get() as Record<string, unknown>) },
+        { value: "keep committed projection" },
+      );
+    } finally {
+      copied.close();
+    }
+  }
+  const liveDir = readdirSync(stagingDir).find(d => !beforeLiveDirs.has(d))!;
+  const liveCopiesSub = readdirSync(join(stagingDir, liveDir)).find(s => s.startsWith("store-copies-"))!;
+  const liveCopies = readdirSync(join(stagingDir, liveDir, liveCopiesSub)).filter(n => n.endsWith(".db")).sort();
+  assert.ok(liveCopies.length >= 2, `expected pending 001.db plus acknowledged retry copy, got ${liveCopies.join(",")}`);
+  {
+    const firstPending = new DatabaseSync(join(stagingDir, liveDir, liveCopiesSub, "001.db"), { readOnly: true });
+    try {
+      assert.deepEqual(
+        (firstPending.prepare("select acknowledged from outbox").all() as Record<string, unknown>[]).map(r => ({ ...r })),
+        [{ acknowledged: 0 }],
+      );
+    } finally {
+      firstPending.close();
+    }
+  }
+  assert.deepEqual(Object.keys(snapshots), ["001-b1"]);
+  assert.deepEqual(
+    Object.keys(snapshots["001-b1"]!).sort(),
+    ["controller.db", "manifest.json", "registry.db", "subs/state"],
   );
 });

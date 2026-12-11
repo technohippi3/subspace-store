@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { capturePlatformProgress } from './platform-progress.ts';
@@ -16,20 +16,31 @@ process.once('exit', () => {
   try {
     if (configuredEvidence && existsSync(source)) {
       mkdirSync(configuredEvidence, { recursive: true, mode: 0o700 });
-      for (const name of ['O149-live-replay.json', 'O149-partial-timings.json']) {
+      for (const name of ['O149-live-replay.json', 'O149-partial-timings.json', 'actual-v2-installed-application.json']) {
         if (existsSync(join(source, name))) cpSync(join(source, name), join(configuredEvidence, name));
       }
     }
     retainO149Diagnostic(source, [configuredEvidence, process.env.SUBSPACE_PACKAGE_DIAGNOSTICS_DIRECTORY]);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 });
-const deployment=join(temporary,'deploy'), environment:NodeJS.ProcessEnv={...process.env,SUBSPACE_PACKAGE_APPLICATION_SOURCE:repository,
+const nodeBinDir=dirname(process.execPath);
+const npmBinary=existsSync(join(nodeBinDir,'npm'))?join(nodeBinDir,'npm'):'npm';
+const deployment=join(temporary,'deploy'), environment:NodeJS.ProcessEnv={...process.env,
+  PATH:`${nodeBinDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+  SUBSPACE_PACKAGE_APPLICATION_SOURCE:repository,
   SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY:join(temporary,'evidence')};
 // A nested Node test runner must execute its own files, not inherit the
 // parent runner's internal child context and return without running them.
 delete environment.NODE_TEST_CONTEXT;
 async function run(binary:string,args:string[],cwd=deployment,timeout=600000,extra:NodeJS.ProcessEnv={}){
-  return execute(binary,args,{cwd,env:{...environment,...extra},timeout,maxBuffer:16*1024*1024});
+  try {
+    return await execute(binary,args,{cwd,env:{...environment,...extra},timeout,maxBuffer:16*1024*1024});
+  } catch (error) {
+    const err = error as Error & { stdout?: string; stderr?: string };
+    const detail = [err.stderr, err.stdout].filter(Boolean).join("\n").slice(-8000);
+    if (detail) err.message = `${err.message}\n${detail}`;
+    throw err;
+  }
 }
 async function nodeTests(file:string,minimum:number){
   const result=await run(process.execPath,['--test',join(deployment,file)]);
@@ -42,33 +53,41 @@ function prepare(){return prepared??=(async()=>{
   for(const name of ['native','client','recovery','alchemy','ssh-fixture','systemd-fixture','replay'])cpSync(join(repository,'deploy',name),join(deployment,name),
     {recursive:true,filter:path=>!path.split('/').some(part=>['node_modules','__pycache__','.alchemy','vm-cache','evidence'].includes(part))});
   await Promise.all([run('docker',['build','--tag','subspace-recovery-ssh-fixture:20261112',join(deployment,'ssh-fixture')]),
-    run('npm',['ci','--ignore-scripts','--no-audit','--no-fund'],join(deployment,'alchemy'))]);
+    run(npmBinary,['ci','--ignore-scripts','--no-audit','--no-fund'],join(deployment,'alchemy'))]);
 })();}
 let platform:Promise<void>|undefined;
 function qualifyPlatform(){return platform??=(async()=>{
   await prepare();
   const image=process.env.SUBSPACE_PACKAGE_VM_IMAGE ?? join(temporary,'ubuntu-24.04-minimal-cloudimg-amd64.img');
-  await run('python3',[join(deployment,'systemd-fixture/fetch-vm.py'),'--output',image]);
+  await run(process.execPath,[join(deployment,'systemd-fixture/fetch-vm.ts'),'--output',image]);
   let accelerator=process.env.SUBSPACE_PACKAGE_VM_ACCELERATOR;
   if(!accelerator){try{accessSync('/dev/kvm',constants.R_OK|constants.W_OK);accelerator='kvm';}catch{accelerator='tcg';}}
   Object.assign(environment,{SUBSPACE_PACKAGE_VM_IMAGE:image,SUBSPACE_PACKAGE_VM_ACCELERATOR:accelerator});
   const progress=join(deployment,'evidence','platform-progress.jsonl');
   mkdirSync(join(deployment,'evidence'),{recursive:true,mode:0o700});
   writeFileSync(progress,'',{flag:'wx',mode:0o600});
-  await capturePlatformProgress(()=>run('python3',['-m','unittest','test_package','-v'],
+  await capturePlatformProgress(()=>run(process.execPath,['--test',join(deployment,'systemd-fixture/test-package.ts')],
     join(deployment,'systemd-fixture'),900000,{SUBSPACE_PACKAGE_PROGRESS_FILE:progress}),progress,
     process.env.SUBSPACE_PACKAGE_DIAGNOSTICS_DIRECTORY);
+  await run(process.execPath,['--test',join(deployment,'systemd-fixture/test-application.ts')],
+    join(deployment,'systemd-fixture'),900000);
   const evidence=process.env.SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY;
   if(evidence){mkdirSync(evidence,{recursive:true});cpSync(join(deployment,'evidence'),join(mkdtempSync(join(evidence,'platform-')),'receipts'),{recursive:true});}
 })();}
 let release:Promise<void>|undefined;
-function qualifyRelease(){return release??=(async()=>{await prepare();await run('python3',['-m','unittest','test_release','test_source_provenance','-v'],join(deployment,'native'));})();}
+function qualifyRelease(){return release??=(async()=>{
+  await prepare();
+  await nodeTests('native/test-release.ts',9);
+  await nodeTests('native/test-source-provenance.ts',4);
+})();}
 let ssh:Promise<void>|undefined;
-function qualifySsh(){return ssh??=(async()=>{await prepare();await nodeTests('client/test-ssh.mjs',1);})();}
+function qualifySsh(){return ssh??=(async()=>{await prepare();await nodeTests('client/test-ssh.ts',1);})();}
 let backend:Promise<void>|undefined;
 function qualifyBackend(){return backend??=(async()=>{
-  await prepare();await run('python3',['-m','unittest','test_helper','-v'],join(deployment,'recovery'));
-  await nodeTests('client/test-client.mjs',8);
+  await prepare();
+  await nodeTests('recovery/test-helper.ts',10);
+  await nodeTests('client/test-client.ts',8);
+  await nodeTests('native/test-proxy.ts',1);
 })();}
 // Shared workers execute their real assertions once in this test process.
 // No stored receipt is accepted as a substitute for any execution below.
@@ -113,12 +132,12 @@ test('O149 failure diagnostic is retained in configured output directories after
 test('O140: signed native release rejects corruption and an untrusted signer',async()=>{await qualifyRelease();});
 test('O141: native install and idempotence use the same artifact as Alchemy',async()=>{await qualifyPlatform();});
 test('O142: native update blocks live holds and preserves recorded address and review history',async()=>{
-  await prepare();await run('python3',['-m','unittest','test_preflight','-v'],join(deployment,'native'));await qualifyPlatform();
+  await prepare();await run(process.execPath,['--test',join(repository,'ts/test/production/native-host-preflight.test.ts')],repository);await qualifyPlatform();
 });
 test('O143: real systemd failed update leaves raw starts fenced and paused',async()=>{await qualifyPlatform();});
 test('O144: actual controller snapshot excludes a competing systemd restart through encrypted remote acknowledgment',async()=>{await qualifyPlatform();});
 test('O145: exact scoped host secret retrieval refuses stale fallback and selects attended values explicitly',async()=>{
-  await prepare();await run('python3',['-m','unittest','test_secrets','-v'],join(deployment,'native'));await qualifyPlatform();
+  await prepare();await run(process.execPath,['--test',join(repository,'ts/test/production/native-secret-fetch.test.ts')],repository);await qualifyPlatform();
 });
 test('O146: pinned SSH and actual Alchemy removal preserve the existing host',async()=>{await qualifySsh();await qualifyPlatform();});
 test('O147: immutable encrypted journals and snapshots acknowledge only bounded durable exact bytes',async()=>{await qualifyBackend();});
@@ -127,20 +146,21 @@ test('O181: concurrent store and controller SSH requests wait within the helper 
   await qualifyBackend();await qualifySsh();
 });
 test('O182: live checkpoint copies retry only pending local acknowledgments and preserve the exact remote prefix',async()=>{
-  await run('python3',['-m','unittest','tests.test_recovery_backend','-v'],repository);
+  await run(process.execPath,['--test',join(repository,'ts/test/production/recovery-backend-port.test.ts')],repository);
 });
 test('O183: native subs paths preserve literal space names while snapshot traversal and identifier guards remain strict',async()=>{
   await qualifyBackend();await qualifySsh();
 });
 test('O149: actual current application restores ten thousand validated orders over encrypted SSH within one minute',async()=>{
-  await prepare();await run('python3',[join(deployment,'replay/replay.py'),'--source-root',repository],deployment,600000,{SUBSPACE_PACKAGE_NODE:process.execPath});
+  await prepare();await run(process.execPath,[join(deployment,'replay/replay.ts'),'--source-root',repository],deployment,600000,{SUBSPACE_PACKAGE_NODE:process.execPath});
 });
 test('O150: signed rollback and explicit reviewed admission state survive native maintenance',async()=>{
-  await qualifyRelease();await prepare();await run('docker',['run','--rm','--network','none','--mount',
-    'type=bind,source='+join(deployment,'native')+',target=/code,readonly','--mount',
-    'type=bind,source='+join(repository,'controller')+',target=/application/controller,readonly',
+  await qualifyRelease();await prepare();await run('docker',['run','--rm','--network','none',
+    '--mount','type=bind,source='+join(deployment,'native')+',target=/code,readonly',
+    '--mount','type=bind,source='+join(repository,'ts')+',target=/application/ts,readonly',
+    '--mount','type=bind,source='+process.execPath+',target=/usr/local/bin/node,readonly',
     '--env','SUBSPACE_PACKAGE_APPLICATION_SOURCE=/application','--workdir','/code','subspace-recovery-ssh-fixture:20261112',
-    'python3','-m','unittest','test_profile','test_recover','-v']);await qualifyPlatform();
+    '/usr/local/bin/node','--test','/code/test-profile.ts','/code/test-recover.ts']);await qualifyPlatform();
 });
 test('O184: actual reboot recreates private secret runtime storage and ordinary source restoration preserves the hold',async()=>{
   await qualifyPlatform();

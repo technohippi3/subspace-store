@@ -1,16 +1,22 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
+import { Effect } from "effect";
 import { proofHash } from "./application/reconciliation-records.ts";
 import { GENESIS } from "./bitcoin/identity.ts";
 import { SINGLE_USE } from "./http-client.ts";
 import { canonicalHandle } from "./recipient.ts";
+import { ControllerError } from "./controller/errors.ts";
 import { checkHostConfig, ConfigError, RecoveryInventoryRegistry, type HostConfig } from "./controller/host.ts";
-import { listFilesWithPrefix, parseSnapshotNumber, type SubsProcessControl } from "./controller/recovery-host.ts";
+import { buildHostControllerPorts } from "./controller/host-adapters.ts";
+import { BoundController } from "./controller/issuance.ts";
+import { FileControllerJournal, RemoteControllerJournal, type ControllerJournal } from "./controller/journal.ts";
+import { listFilesWithPrefix, parseSnapshotNumber, RecoveryHostController, type SubsProcessControl } from "./controller/recovery-host.ts";
 import { InstallationBusyError, ownConfiguredRunnerInstallation } from "./runtime/installation-fence.ts";
-import { backendReference } from "./storage/ssh-journal.ts";
+import { backendReference, RecoveryCommand } from "./storage/ssh-journal.ts";
 
 export class NotConfirmedError extends Error {
   constructor(message: string) {
@@ -153,6 +159,7 @@ export interface RunnerControllerPeer {
   abortPreparation?(bid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   recordSupersession?(bid: string, conflictTxid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   prepare?(space: string): Promise<Record<string, unknown>> | Record<string, unknown>;
+  publish?(bid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   restore?(): Promise<Record<string, unknown>> | Record<string, unknown>;
   close?(): void;
 }
@@ -649,7 +656,8 @@ export class Runner {
 
   async publish(bid: string): Promise<Record<string, unknown>> {
     this.requireActive();
-    throw new NotConfirmedError(`publish ${bid} requires configured publisher`);
+    if (!this.controller.publish) throw new NotConfirmedError(`publish ${bid} requires configured publisher`);
+    return await this.controller.publish(bid);
   }
 
   async certify(bid: string): Promise<Record<string, unknown>> {
@@ -921,12 +929,14 @@ class HttpSubsPeer implements SubsPeer {
 
 class HttpStorePeer implements RunnerStorePeer {
   readonly boundEntries: boolean;
+  readonly dbPath: string;
   private readonly origin: string;
   private readonly tokenFile: string;
-  constructor(origin: string, tokenFile: string, boundEntries: boolean) {
+  constructor(origin: string, tokenFile: string, boundEntries: boolean, dbPath: string) {
     this.origin = origin.replace(/\/+$/, "");
     this.tokenFile = tokenFile;
     this.boundEntries = boundEntries;
+    this.dbPath = dbPath;
   }
   private headers(): Record<string, string> {
     const token = readFileSync(this.tokenFile, "utf8").trim();
@@ -939,17 +949,309 @@ class HttpStorePeer implements RunnerStorePeer {
     if (!response.ok) throw Error(`store status HTTP ${response.status}`);
     return asObject(await response.json());
   }
+  async alerts(): Promise<unknown[]> {
+    const response = await fetch(this.origin + "/operator/alerts", {
+      redirect: "error", signal: AbortSignal.timeout(15_000), headers: this.headers(),
+    });
+    if (!response.ok) throw Error(`store alerts HTTP ${response.status}`);
+    const row = asObject(await response.json());
+    return Array.isArray(row.alerts) ? row.alerts : [];
+  }
+  async orders(status: string): Promise<unknown[]> {
+    const response = await fetch(`${this.origin}/operator/orders?status=${encodeURIComponent(status)}`, {
+      redirect: "error", signal: AbortSignal.timeout(15_000), headers: this.headers(),
+    });
+    if (!response.ok) throw Error(`store orders HTTP ${response.status}`);
+    const row = asObject(await response.json());
+    return Array.isArray(row.orders) ? row.orders : [];
+  }
+  async refundGroup(gid: string): Promise<Record<string, unknown>> {
+    const response = await fetch(`${this.origin}/operator/refunds/${encodeURIComponent(gid)}`, {
+      redirect: "error", signal: AbortSignal.timeout(15_000), headers: this.headers(),
+    });
+    if (!response.ok) throw Error(`store refund inspection HTTP ${response.status}`);
+    return asObject(await response.json());
+  }
+  async refund(oid: string, kind: string, cause?: string): Promise<Record<string, unknown>> {
+    const response = await fetch(`${this.origin}/operator/orders/${encodeURIComponent(oid)}/refunds`, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: { ...this.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify(cause ? { kind, cause } : { kind }),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      let msg = `store refund HTTP ${response.status}`;
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (typeof parsed.error === "string") msg = parsed.error;
+      } catch { /* ignore */ }
+      throw new NotConfirmedError(msg);
+    }
+    return asObject(JSON.parse(text));
+  }
   async broadcast(gid: string, txid?: string): Promise<unknown> {
     const response = await fetch(`${this.origin}/operator/refunds/${encodeURIComponent(gid)}/broadcast`, {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
       headers: { ...this.headers(), "Content-Type": "application/json" },
-      body: JSON.stringify(txid ? { txid } : {}),
+      body: JSON.stringify(txid ? { txid, confirm: gid } : {}),
     });
-    if (!response.ok) throw Error(`store refund broadcast HTTP ${response.status}`);
-    return await response.json();
+    const text = await response.text();
+    if (!response.ok) {
+      let msg = `store refund broadcast HTTP ${response.status}`;
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (typeof parsed.error === "string") msg = parsed.error;
+      } catch { /* ignore */ }
+      throw new NotConfirmedError(msg);
+    }
+    return JSON.parse(text) as unknown;
   }
+}
+
+const execFileAsync = promisify(execFile);
+
+function mapControllerError(error: unknown): never {
+  if (error instanceof ControllerError) {
+    if (error.message.includes("controller busy")) {
+      throw new ControllerBusyError(error.message);
+    }
+    throw new NotConfirmedError(error.message);
+  }
+  throw error;
+}
+
+function createLazyHostController(checked: HostConfig, store: RunnerStorePeer): RunnerControllerPeer {
+  const writeUrl = checked.subs.write_url ?? checked.subs.url;
+  const btc = new HttpRpcPeer(checked.bitcoind.url, checked.bitcoind.cookie_file);
+  const spaced = new HttpRpcPeer(checked.spaced.url, checked.spaced.cookie_file);
+  const subs = new HttpSubsPeer(writeUrl);
+  const subsRead = new HttpSubsPeer(checked.subs.url);
+  const snapshotDir = resolve(checked.controller.snapshot_dir ?? join(checked.controller.journal_dir, "snapshots"));
+  const controllerDir = resolve(checked.controller.dir);
+  const controllerDbPath = join(controllerDir, "controller.db");
+  const recoveryRef = checked.recovery_backend ? backendReference(checked.recovery_backend) : undefined;
+  const recoveryCmd = recoveryRef
+    ? new RecoveryCommand(recoveryRef.node, recoveryRef.client, recoveryRef.config)
+    : undefined;
+  const cmdTimeoutMs = Math.round((checked.subs.command_timeout ?? 300) * 1000);
+  const subsProcess: SubsProcessControl = {
+    dataDir: resolve(checked.subs.data_dir),
+    stop: async () => {
+      await execFileAsync(checked.subs.stop_command[0]!, [...checked.subs.stop_command.slice(1)], {
+        timeout: cmdTimeoutMs,
+        maxBuffer: 1024 * 1024,
+      });
+    },
+    start: async () => {
+      await execFileAsync(checked.subs.start_command[0]!, [...checked.subs.start_command.slice(1)], {
+        timeout: cmdTimeoutMs,
+        maxBuffer: 1024 * 1024,
+      });
+    },
+  };
+
+  const makeJournal = (): ControllerJournal => {
+    if (recoveryCmd) return new RemoteControllerJournal(recoveryCmd);
+    mkdirSync(checked.controller.journal_dir, { recursive: true, mode: 0o700 });
+    return new FileControllerJournal(checked.controller.journal_dir, checked.controller.journal_name ?? "runner");
+  };
+
+  let cachedRecovery: RecoveryHostController | null = null;
+  const closeRecovery = () => {
+    if (cachedRecovery) {
+      cachedRecovery.close();
+      cachedRecovery = null;
+    }
+  };
+  const storeDbPath = resolve(checked.store.db);
+  const readStoreOrders = (): Map<string, { name: string; status: string; recipient_spk: string }> => {
+    const map = new Map<string, { name: string; status: string; recipient_spk: string }>();
+    if (!existsSync(storeDbPath)) return map;
+    const db = new DatabaseSync(storeDbPath, { readOnly: true });
+    try {
+      const rows = db.prepare("select key, value from records where kind = 'sales_order'").all() as { key: string; value: string }[];
+      for (const r of rows) {
+        const parsed = JSON.parse(r.value) as { handle?: unknown; name?: unknown; status?: unknown; script?: unknown; recipient?: unknown };
+        map.set(r.key, {
+          name: String(parsed.handle ?? parsed.name ?? ""),
+          status: String(parsed.status ?? "requested"),
+          recipient_spk: String(parsed.script ?? parsed.recipient ?? ""),
+        });
+      }
+    } catch {
+      /* ignore if schema differs */
+    } finally {
+      db.close();
+    }
+    return map;
+  };
+  const openRecovery = (): RecoveryHostController => {
+    if (cachedRecovery) return cachedRecovery;
+    mkdirSync(controllerDir, { recursive: true, mode: 0o700 });
+    try {
+      cachedRecovery = new RecoveryHostController({
+        databasePath: controllerDbPath,
+        journal: makeJournal(),
+        store: {
+          boundEntries: store.boundEntries === true,
+          ordersMap: () => readStoreOrders(),
+          order: oid => {
+            const found = readStoreOrders().get(oid);
+            if (!found) throw new ControllerError({ code: "invalid", message: `missing store order ${oid}` });
+            return found;
+          },
+        },
+        btc,
+        spaced,
+        subs,
+        subsRead,
+        subsProcess,
+        operatorWallet: checked.controller.operator_wallet,
+        capabilities: checked.subs.capabilities,
+        snapshotDir,
+        ...(checked.subs.ready_timeout !== undefined ? { readyTimeoutSeconds: checked.subs.ready_timeout } : {}),
+        network: checked.network,
+        ...(recoveryCmd ? { recoveryBackend: recoveryCmd } : {}),
+      });
+      return cachedRecovery;
+    } catch (err) {
+      return mapControllerError(err);
+    }
+  };
+
+  const withBoundController = async <A>(work: (c: BoundController) => Effect.Effect<A, ControllerError>): Promise<A> => {
+    closeRecovery();
+    mkdirSync(controllerDir, { recursive: true, mode: 0o700 });
+    const ports = buildHostControllerPorts(checked, { btc, spaced, subs, subsRead, recoveryBackend: recoveryCmd });
+    try {
+      return await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const c = yield* BoundController.open(
+              { database: controllerDbPath, makeJournal },
+              ports,
+            );
+            return yield* work(c);
+          }),
+        ),
+      );
+    } catch (err) {
+      return mapControllerError(err);
+    }
+  };
+
+  return {
+    operatorWallet: checked.controller.operator_wallet,
+    capabilities: { attach_txid: checked.subs.capabilities.attach_txid },
+    btc,
+    spaced,
+    subs,
+    subsRead,
+    snapshotDir,
+    subsProcess,
+    ...(recoveryCmd ? { recoveryBackend: recoveryCmd } : {}),
+    recoveryState: () => openRecovery().recoveryState(),
+    restorePending: () => (openRecovery().restorePending() as unknown as Record<string, unknown> | null),
+    recoveryReport: () => openRecovery().recoveryReport(),
+    markRecovered: () => openRecovery().markRecovered(),
+    markSubsRestored: snap => openRecovery().markSubsRestored(snap),
+    subsStopped: () => openRecovery().subsStopped(),
+    subsReady: () => openRecovery().subsReady(),
+    waitSubsReady: () => openRecovery().waitSubsReady(),
+    listRemoteSnapshots: () => openRecovery().listRemoteSnapshots(),
+    materializeRemoteSnapshot: (name, dest) => openRecovery().materializeRemoteSnapshot(name, dest),
+    validateOfflineSnapshot: (dir, manifest) => openRecovery().validateOfflineSnapshot(dir, manifest),
+    restoreFromJournal: () => openRecovery().restoreFromJournal(),
+    journalEntries: () => openRecovery().journalEntries() as unknown as readonly Record<string, unknown>[],
+    journalPosition: () => openRecovery().journalPosition(),
+    journalDown: () => openRecovery().journalDown(),
+    batches: () => openRecovery().batches() as unknown as Record<string, unknown>[],
+    alerts: () => openRecovery().alerts(),
+    batch: bid => {
+      try {
+        return openRecovery().batch(bid) as unknown as Record<string, unknown>;
+      } catch (err) {
+        return mapControllerError(err);
+      }
+    },
+    tip: async () => Number(await btc.call("getblockcount")),
+    prepare: async space =>
+      await withBoundController(c =>
+        Effect.gen(function* () {
+          const result = yield* c.prepare(space);
+          return {
+            bid: result.batch.bid,
+            space: result.batch.space,
+            state: result.batch.state,
+            members: [...result.batch.members],
+            root: result.batch.root,
+            snapshot: {
+              directory: result.snapshot.directory,
+              objects: result.snapshot.objects,
+              storeJournal: result.snapshot.storeJournal,
+              controllerJournal: result.snapshot.controllerJournal,
+            },
+          };
+        }),
+      ),
+    issue: async (bid, feeRate) =>
+      await withBoundController(c =>
+        Effect.gen(function* () {
+          const result = yield* c.issue(bid, feeRate);
+          return result.bid;
+        }),
+      ),
+    resume: async bid =>
+      await withBoundController(c =>
+        Effect.gen(function* () {
+          const result = yield* c.resume(bid);
+          return result.bid;
+        }),
+      ),
+    pauseMissingCommitmentBytes: async bid => {
+      await withBoundController(c => c.pauseMissingCommitmentBytes(bid));
+    },
+    rebroadcastCommitment: async bid =>
+      await withBoundController(c => c.rebroadcastCommitment(bid)),
+    watch: async bid =>
+      await withBoundController(c => c.watch(bid)),
+    certificateStatus: async bid =>
+      await withBoundController(c => c.certificateStatus(bid)),
+    verifyCertificates: async bid =>
+      await withBoundController(c => c.verifyCertificates(bid)) as unknown as Record<string, Record<string, unknown>>,
+    readback: async bid =>
+      await withBoundController(c => c.readback(bid)) as unknown as Record<string, unknown>,
+    attachTxid: async bid =>
+      await withBoundController(c => c.attachTxid(bid)),
+    abortPreparation: async bid =>
+      await withBoundController(c => c.abortPreparation(bid)) as unknown as Record<string, unknown>,
+    recordSupersession: async (bid, conflictTxid) =>
+      await withBoundController(c => c.recordSupersession(bid, conflictTxid)) as unknown as Record<string, unknown>,
+    publish: async bid =>
+      await withBoundController(c =>
+        Effect.gen(function* () {
+          const enrolled = yield* c.enrollPublication(bid);
+          const outstanding = enrolled.rows.filter(r => r.state === "outstanding").map(r => r.oid);
+          const published: unknown[] = [];
+          for (let i = 0; i < outstanding.length; i += 100) {
+            published.push(yield* c.publish(bid, outstanding.slice(i, i + 100)));
+          }
+          const deliveries: Record<string, unknown> = {};
+          const after = yield* c.enrollPublication(bid);
+          for (const row of after.rows) {
+            if (row.state === "published" || row.state === "delivered") {
+              deliveries[row.oid] = yield* c.confirmFulfillment(bid, row.oid);
+            }
+          }
+          return { bid, enrolled: enrolled.added, published, deliveries };
+        }),
+      ),
+    close: () => closeRecovery(),
+  };
 }
 
 function validatePrivateLoopbackUrls(config: HostConfig): void {
@@ -993,20 +1295,10 @@ export function buildRunnerFromHostConfig(
     const bound = (checked.store.implementation ?? "typescript") === "typescript";
     const store = options.openStore
       ? options.openStore(checked)
-      : new HttpStorePeer(checked.store.url, checked.store.operator_token_file, bound);
-    const writeUrl = checked.subs.write_url ?? checked.subs.url;
+      : new HttpStorePeer(checked.store.url, checked.store.operator_token_file, bound, resolve(checked.store.db));
     const controller: RunnerControllerPeer = options.openController
       ? options.openController(checked, store)
-      : {
-          operatorWallet: checked.controller.operator_wallet,
-          capabilities: { attach_txid: checked.subs.capabilities.attach_txid },
-          btc: new HttpRpcPeer(checked.bitcoind.url, checked.bitcoind.cookie_file),
-          spaced: new HttpRpcPeer(checked.spaced.url, checked.spaced.cookie_file),
-          subs: new HttpSubsPeer(writeUrl),
-          subsRead: new HttpSubsPeer(checked.subs.url),
-          batch: () => { throw new NotConfirmedError("host controller database not opened"); },
-          issue: () => { throw new NotConfirmedError("host controller database not opened"); },
-        };
+      : createLazyHostController(checked, store);
     const runner = new Runner(store, controller, {
       ask: options.ask ?? null,
       network: checked.network,

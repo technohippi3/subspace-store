@@ -50,7 +50,7 @@ def generate(source, destination):
     identifier=p['installation'];base=f'/srv/subspace-store/{identifier}';etc=f'/etc/subspace-store/{identifier}'
     current=f'/opt/subspace-store/{identifier}/current';lock=base+'/lifecycle/maintenance.lock';secretRoot=f'/run/subspace-secrets-{identifier}'
     credential=lambda role,name:f'/run/credentials/subspace-{identifier}-{role}.service/{name}'
-    backend=lambda role:{'version':1,'node':current+'/bin/node','client':current+'/client/client.mjs','config':etc+f'/recovery-{role}.json'}
+    backend=lambda role:{'version':1,'node':current+'/bin/node','client':current+'/client/client.ts','config':etc+f'/recovery-{role}.json'}
     ports=p['ports'];origin=p['publicOrigin'].rstrip('/')
     runtime={'version':2,'network':'main' if p['network']=='mainnet' else 'regtest','maintenanceLock':lock,
       'installation':{key:p['core'][key] for key in ('genesis','descriptorHash')},'database':base+'/store/store.db','journalDirectory':base+'/legacy-unused-store-journal',
@@ -68,8 +68,8 @@ def generate(source, destination):
         'operator_wallet':p['spaced']['operatorWallet'],'snapshot_dir':base+'/runtime-checkpoints'},
       'bitcoind':{'url':p['core']['url'],'cookie_file':p['core']['cookiePath']},'spaced':{'url':p['spaced']['url'],'cookie_file':p['spaced']['cookiePath']},
       'subs':{'url':f"http://127.0.0.1:{ports['subs']}",'write_url':f"http://127.0.0.1:{ports['subs']}",'data_dir':base+'/subs',
-        'stop_command':['/usr/bin/python3',current+'/native/subs-fence.py','--config',etc+'/installation.json','stop'],
-        'start_command':['/usr/bin/python3',current+'/native/subs-fence.py','--config',etc+'/installation.json','start'],'command_timeout':40,'ready_timeout':120,'capabilities':{'attach_txid':True}},
+        'stop_command':[current+'/bin/node',current+'/native/subs-fence.ts','--config',etc+'/installation.json','stop'],
+        'start_command':[current+'/bin/node',current+'/native/subs-fence.ts','--config',etc+'/installation.json','start'],'command_timeout':40,'ready_timeout':120,'capabilities':{'attach_txid':True}},
       'relay':{'url':p['relayUrl']},'verifier':current+'/bin/subspace-verifier'}
     if p['network']=='mainnet':runner['public_pilot']={'version':1,'space':p['spaced']['space'],'minimum_fee_rate_sat_vb':p['minimumFeeRateSatVb'],'maximum_fee_rate_sat_vb':p['maximumFeeRateSatVb']}
     roles={'store':['operator-token','registry-token','recovery-ssh-key','recovery-key'],'subs':['registry-token'],'proxy':['tls-cert','tls-key'],
@@ -82,13 +82,13 @@ def generate(source, destination):
       externalCredentials={'core-cookie':p['core']['cookiePath'],'spaced-cookie':p['spaced']['cookiePath']})
     services['subs'].update(command=['bin/node','native/subs-start.ts','--config',etc+'/installation.json'],credentials={'registry-token':'registry-token'},
       externalCredentials={'spaced-cookie':p['spaced']['cookiePath']})
-    services['proxy'].update(command=['bin/node','native/proxy.mjs','--serve',etc+'/installation.json'],credentials={'tls-cert':'tls-cert','tls-key':'tls-key'})
+    services['proxy'].update(command=['bin/node','native/proxy.ts','--serve',etc+'/installation.json'],credentials={'tls-cert':'tls-cert','tls-key':'tls-key'})
     installation={'version':1,'profile':PROFILE,'installation':identifier,'network':p['network'],'baseDirectory':base,'releaseDirectory':f'/opt/subspace-store/{identifier}/releases',
       'currentPath':current,'runtimeDirectory':f'/run/subspace-store-{identifier}','trustKey':etc+'/release-trust.pem','storeConfig':etc+'/store.json','runnerConfig':etc+'/runner.json',
       'secretsConfig':etc+'/secrets.json','recoveryConfig':etc+'/recovery-maintenance.json','walletBackupDirectory':base+'/onboarding','minimumFreeBytes':20*1024**3,
       'services':services,'commands':{'preflight':['bin/node','native/host-preflight.ts','--config','${INSTALLATION_CONFIG}'],
-        **{name:['/usr/bin/python3','${RELEASE}/native/'+file,'--config','${INSTALLATION_CONFIG}'] for name,file in
-        [('reconcile','reconcile.py'),('controllerReadiness','controller-readiness.py')]}},
+        **{name:['bin/node','native/'+file,'--config','${INSTALLATION_CONFIG}'] for name,file in
+        [('reconcile','reconcile.ts'),('controllerReadiness','controller-readiness.ts')]}},
       'operator':{'url':runner['store']['url'],'credentialFile':secretRoot+'/maintenance/operator-token'},'publicOrigin':origin,
       'tls':{'certificateFile':secretRoot+'/proxy/tls-cert','privateKeyFile':secretRoot+'/proxy/tls-key','caFile':p['tlsCAFile'],'listenPort':ports['https'],'listenAddress':'0.0.0.0'},
       'nativeRpc':{'core':{key:p['core'][key] for key in ('url','wallet','cookiePath')},'spaced':{key:p['spaced'][key] for key in ('url','cookiePath')}},'proverUrl':p['proverUrl']}

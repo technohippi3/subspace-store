@@ -54,12 +54,16 @@ It does not backport TypeScript pilot payment rules to the Python store.
 and TypeScript entrypoints as another lifecycle-only safety amendment.
 
 The mixed-language tree using the TypeScript store with the Python controller
-and attended runner is now a behavioral reference only. The corrected pre-pilot
-requirement is that all first-party runtime code and project tooling are
-TypeScript before a pilot release freeze. Temporary Python comparisons may run
-during migration, but they are not a release dependency and the final payload
-must not require Python. [TYPESCRIPT-MIGRATION-INVENTORY.md](../TYPESCRIPT-MIGRATION-INVENTORY.md)
-records the dependency inventory and first porting task.
+and attended runner is now a behavioral reference only. The pre-pilot
+requirement is that all first-party runtime, deployment and qualification
+tooling are TypeScript before a pilot release freeze, while retaining the
+pinned first-party Rust certificate exporter (`native/export`, per
+`NATIVE-EXPORT.md`) and libveritas verifier (`regtest/verifier`) per explicit
+`workspace_owner` direction. Temporary Python comparisons may run during
+migration, but they are not a release dependency and the final payload and
+pilot qualification workflow must not require Python or first-party shell
+wrappers. [TYPESCRIPT-MIGRATION-INVENTORY.md](../TYPESCRIPT-MIGRATION-INVENTORY.md)
+records the dependency inventory, scope amendment and completed port status.
 
 The [controller audit follow-up](../CONTROLLER-AUDIT-2026-11-13.md) takes
 priority over the next controller port increment. It records the selected
@@ -168,11 +172,13 @@ destination. Required restore cases now execute in production coverage.
 Final signed-package/native acceptance and owner phone acceptance remain
 open; passing source tests do not establish those gates.
 
-The owned native exporter builder now runs in TypeScript with Effect at
+The owned native exporter builder runs in TypeScript with Effect at
 `ts/tools/build-native-export.ts`. It retains the offline Rust build, path
 remapping and artifact manifest contract, and pins the complete Cargo lock
-digest. This removes that build tool's Python dependency; the controller,
-runner, reference baseline and remaining tooling still require Python.
+digest. The controller, attended runner, installer, encrypted SSH client,
+remote recovery helper, coverage checker and Core regtest qualification runners
+are now also TypeScript; the Python baseline and comparison suites remain
+development references only.
 
 The bounded TypeScript/Effect controller kernel now freezes, stages and
 verifies one local commitment, in addition to a preexisting checkpointed
@@ -218,9 +224,9 @@ this is not a payment-policy backport or arbitrary-history cutover claim.
 | 3 | Build the native installer, updater and Alchemy existing-host driver. Prepare import/reuse only if existing financial or issuance history requires it. | The same standalone package runs by hand and through Alchemy. Tests cover signature failures, resource deletion doing nothing to host data, host-key mismatch, competing writers, interrupted updates and reconciliation before readiness. |
 | 4 | Rehearse fresh installation and recovery on a disposable host using stage 3's package; exercise history preservation if cutover actually has prior state. | Existing payment addresses and their order attribution, issued handles, certificates, orders, refunds, uncertain attempts, identifiers and journal continuity survive. Host-loss recovery also works from the recovery set. No fresh-wallet shortcut forgets issued names. |
 | 5 | Deliver the pilot's seller CLI: guided setup, price changes, seller reservations and withdrawal, global and per-space pauses, status and recovery diagnostics. | Repeatable commands preview affected invoices and persist accepted changes. Named cases cover reservations, withdrawal/reopening, price changes and restore. A setup wizard calls these same commands rather than maintaining another configuration path. |
-| Public-pilot gate | Release the all-TypeScript implementation only after stages 1–5 and the controller, runner, installer, recovery, fixture and tooling ports. | Production case coverage, the buyer and operator acceptance gates, complete sale and refund, deployed-stack recovery and explicit authorization to open sales. Qualification runs with Python unavailable to project commands. The review pause at ten conversions is implemented. |
+| Public-pilot gate | Release the TypeScript implementation only after stages 1–5 and the controller, runner, installer, recovery, fixture and qualification-tooling ports (retaining the pinned Rust `native/export` and `regtest/verifier` wrappers per `workspace_owner` direction). | Production case coverage, the buyer and operator acceptance gates, complete sale and refund, deployed-stack recovery and explicit authorization to open sales. Qualification runs with Python unavailable to project commands. The review pause at ten conversions is implemented. |
 | 6, after the pilot | Add open catalog, bulk import and space archiving; complete convenient onboarding of additional spaces. | Both catalog modes work per space. Searches create no orders; order creation is bounded separately from holds; issuance availability includes subs, chain and externally issued or in-flight names. |
-| 7, before the pilot freeze | Port the remaining controller, runner, reference-model behavior, installer, recovery, fixtures and tooling, then remove Python as a project dependency. | The independent model, named cases, generated traces, regtest and recovery checks run without Python. Installation, sale, refund and replacement-host recovery pass with Python unavailable to project commands. The replacement controller demonstrates the same broadcast and recovery guarantees. |
+| 7, before the pilot freeze | Port the remaining controller, runner, reference-model behavior, installer, recovery, fixtures and qualification tooling to TypeScript, retaining pinned Rust `native/export` and `regtest/verifier`, then remove Python as a pilot project dependency. | The independent model, named cases, generated traces, regtest and recovery checks run without Python. Installation, sale, refund and replacement-host recovery pass with Python unavailable to project commands. The replacement controller demonstrates the same broadcast and recovery guarantees. |
 
 The Python track runs alongside these stages. Check node readiness when it
 is useful, without waiting for stage 4. Before an owner-only test purchase,
@@ -248,10 +254,11 @@ their implementation and integration tests. Until then, the acceptance
 tasks in this plan remain unverified work. Do not add skipped placeholders,
 temporary exemptions or another case-status system to keep CI green.
 
-`python3 tools/case_coverage.py --release pilot` requires an eligible
+`node ts/tools/case-coverage.ts --release pilot` (and the equivalent Python
+checker `python3 tools/case_coverage.py --release pilot`) requires an eligible
 TypeScript production test for every applicable case and a passing Python-free
 execution receipt for those case/file pairs. The pilot-readiness workflow
-supplies the receipt and expected commit after running the suites.
+invokes the TypeScript checker and supplies the receipt and expected commit after running the suites.
 Publication depends on that result. Model tests, Python controller/runner
 comparisons and baseline vectors supply development evidence. Explicit
 supersession mappings identify replaced baseline cases. See the

@@ -1,14 +1,14 @@
 # Native operator commands
 
 The first profile uses an existing Ubuntu 24.04 amd64/systemd 255 host with
-Python 3.12 and OpenSSL 3. Core 31.2, spaced, the selected wallets, prover and relay
+Node 24.14.0 and OpenSSL 3 (Python is not required on the target host). Core 31.2, spaced, the selected wallets, prover and relay
 must already be ready. The installer owns the store, subs and HTTPS services.
 Use the exact candidate's acceptance record and `NATIVE-PACKAGE.md` alongside
-these commands. Paid admission remains subject to the buyer and operator gates.
+these commands. Paid sales remain closed until both the buyer and operator gates pass and `workspace_owner` authorizes activation.
 
-The target host must provide Python 3.12 at `/usr/bin/python3` and OpenSSL 3
+The target host must provide Node 24.14.0 and OpenSSL 3
 at `/usr/bin/openssl` before invoking the bootstrap installer. The payload
-provides Node 24.14.0.
+also bundles `bin/node` (Node 24.14.0).
 
 ## Prepare the artifact and host
 
@@ -32,10 +32,10 @@ directory outside the checkout, then sign with the independently controlled
 release key. The shell variables below are explicit operator-selected paths.
 
 ```sh
-python3 deploy/native/assemble.py --repository "$store_source" \
+node deploy/native/assemble.ts --repository "$store_source" \
   --packaging-source "$store_source/deploy" --native-profile "$native_inputs" \
   --destination "$candidate_workspace/payload"
-python3 deploy/native/release.py --source "$candidate_workspace/payload" \
+node deploy/native/release.ts --source "$candidate_workspace/payload" \
   --output "$candidate_workspace/release" --release "$release_id" \
   --source-commit "$source_commit" --signing-key "$offline_signing_key"
 "$candidate_workspace/payload/bin/node" "$candidate_workspace/payload/native/profile.ts" --input "$profile_input" --output "$generated_config"
@@ -43,7 +43,7 @@ python3 deploy/native/release.py --source "$candidate_workspace/payload" \
 
 Use `native/profile-input.example.json` as the input shape, replacing every
 network, wallet, origin, endpoint, policy and limit with reviewed values.
-`native/inspect-native.py --help` describes read-only wallet identity inspection.
+`native/inspect-native.ts --help` describes read-only wallet identity inspection.
 For updates, the release builder accepts explicit `--upgrade-from` predecessors
 and `--rollback-to` compatible targets. Matching database DDL alone is insufficient.
 
@@ -62,9 +62,9 @@ The same bootstrap entrypoint verifies and applies the signed artifact for both
 manual and Alchemy installation:
 
 ```sh
-sudo python3 "$bootstrap_installer" --config "$installation_config" apply \
+sudo node "$bootstrap_installer" --config "$installation_config" apply \
   --manifest "$release_manifest" --signature "$release_signature" --artifact "$release_archive"
-sudo python3 "$bootstrap_installer" --config "$installation_config" status
+sudo node "$bootstrap_installer" --config "$installation_config" status
 sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" diagnose
 sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" space add "$space"
 sudo "$current_release/bin/node" "$current_release/native/seller.ts" --config "$installation_config" name list "$handle" "$price_sats"
@@ -100,7 +100,7 @@ bootstrap inventory digest with the candidate's acceptance index. Do not edit
 installed receipts or relax schema checks to make an old bootstrap accept it.
 
 ```sh
-sudo python3 "$bootstrap_installer" --config "$installation_config" apply \
+sudo node "$bootstrap_installer" --config "$installation_config" apply \
   --manifest "$release_manifest" --signature "$release_signature" --artifact "$release_archive" --dry-run
 ```
 
@@ -128,7 +128,7 @@ checks before explicitly resuming admission.
 After restoring original wallet identities and completing rescans, run:
 
 ```sh
-sudo python3 "$bootstrap_installer" --config "$installation_config" recover --confirm "$installation_id"
+sudo node "$bootstrap_installer" --config "$installation_config" recover --confirm "$installation_id"
 ```
 
 If Infisical is unavailable, supply protected attended role files and explicitly

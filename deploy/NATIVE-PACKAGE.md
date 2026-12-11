@@ -6,15 +6,17 @@ fixtures use disposable test keys; their signatures are qualification evidence.
 The production trust key and activation remain operator-controlled inputs.
 
 The first profile is `existing-native-linux-x86_64-systemd255`. Its qualified
-platform is Ubuntu 24.04 amd64 with systemd 255, Python 3.12, OpenSSL 3 and the
-bundled Node 24.14.0. The installer owns the store, subs and HTTPS system units.
+platform is Ubuntu 24.04 amd64 with systemd 255, OpenSSL 3 and the
+bundled Node 24.14.0 (Python is not required on the target host or recovery
+server). The installer owns the store, subs and HTTPS system units.
 Core 31.2, spaced, the explicit payment wallet and the explicit operator wallet
 must already be ready and scanned. The profile also requires explicit prover
 and relay endpoints. The complete payload contains their pinned native tools;
 it does not create, import, unlock or fund wallets. Node indexing and storage
 readiness are measured on the actual host before application maintenance.
-The target host must supply `/usr/bin/python3` 3.12 and `/usr/bin/openssl`
-major version 3 before running the installer or its signature and TLS checks.
+The target host must supply `/usr/bin/openssl` major version 3 and Node 24.14.0
+(or the payload's bundled `bin/node`) before running the bootstrap installer or
+its signature and TLS checks.
 
 `native/profile.ts` generates the installation, runtime, runner, secret-source
 and per-role recovery configurations from explicit inputs. It never chooses a
@@ -25,17 +27,18 @@ installation receipt reports `waitingSellerSetup:true` and
 `productionReady:false` until that setup qualifies. The actual public pilot
 runner gate remains mandatory before sales or issuance.
 
-`native/assemble.py` accepts a complete native artifact profile and reviewed
-source. It copies all application Python and TypeScript source, installs the
-locked production npm dependencies in the new payload, and copies the native
-lifecycle, encrypted client and restricted remote helper. Its required binary
+`native/assemble.ts` accepts a complete native artifact profile and reviewed
+source. It copies the TypeScript application source (`ts/src`), installs the
+locked production npm dependencies in the new payload, and copies the TypeScript
+native lifecycle (`deploy/native`), encrypted client (`deploy/client`) and
+restricted remote helper (`deploy/recovery`). Its required binary
 keys are node, bitcoind, bitcoin-cli, spaced, space-cli, subs, subs-prover,
 certrelay, subspace-verifier and subspace-export. Rebuilt upstream artifacts
 carry their shared source/lock/patch/toolchain manifest. The subs row must bind
-the reviewed loopback, attach-txid and fabric-seed patches. The verifier and
-exporter carry separate owned-build manifests. No record signer is packaged.
+the reviewed loopback, attach-txid and fabric-seed patches. The retained Rust
+verifier and exporter carry separate owned-build manifests. No record signer is packaged.
 
-`native/release.py` builds deterministic archives and signs the exact manifest
+`native/release.ts` builds deterministic archives and signs the exact manifest
 bytes with Ed25519. The wallet host receives only a previously trusted public
 key. It never learns a signing secret and does not acquire trust from the same
 unverified download. The manifest binds the source commit, complete file and
@@ -52,7 +55,7 @@ code. Maintenance checkpoints use the separately reviewed bootstrap's data
 parser, without executing a payload decoder, and retain complete-prefix and
 latest-database agreement checks after abort.
 
-`native/installer.py` is the one manual install/update entrypoint. The Alchemy
+`native/installer.ts` is the one manual install/update entrypoint. The Alchemy
 resource invokes that same entrypoint with the same manifest, signature and
 archive. Bootstrap installer files and the trusted release public key are
 provisioned through an independently reviewed path before the first SSH
@@ -86,7 +89,7 @@ paused. An unchanged reviewed count of ten or more preserves an explicit
 earlier owner resume. A failed update leaves a durable fail-paused latch and
 requires attended reconciliation or an explicitly compatible rollback.
 
-Normal attended controller snapshots use `native/subs-fence.py`. The fixed
+Normal attended controller snapshots use `native/subs-fence.ts`. The fixed
 profile commands call it directly from the controller, without a sudo child.
 It records the root controller module, current package directory, PID, UID,
 boot identity and process-start fingerprint. A persistent subs latch and
@@ -138,7 +141,7 @@ and a read-only mount. An environment variable alone grants no trust. The
 actual bundled Node reader passed in a real LoadCredentialEncrypted unit in
 the disposable KVM guest; the receipt contains only a boolean and digest.
 
-The buyer listener remains loopback. `native/proxy.mjs` supplies the single
+The buyer listener remains loopback. `native/proxy.ts` supplies the single
 configured public HTTPS origin. It validates the certificate hostname, expiry
 and key match. Local health connects to 127.0.0.1 with that hostname and CA
 validation enabled. It rejects duplicate Host and HTTP framing ambiguity,
@@ -150,7 +153,7 @@ Alchemy state. The proxy has no URL or token access log.
 ## One remote recovery boundary
 
 The only backend is a separately hosted POSIX directory behind a restricted,
-pinned OpenSSH forced command. `recovery/helper.py` implements no shell,
+pinned OpenSSH forced command. `recovery/helper.ts` implements no shell,
 overwrite or deletion. Its account owns only an installation-bound mode 0700
 data root. Administrator-owned helper code and forced-command configuration
 are separate from writable data. SSH forwarding, PTYs, password login and

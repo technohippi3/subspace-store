@@ -1,0 +1,202 @@
+/** Bounded immutable storage for the restricted SSH recovery protocol. */
+import { createHash, randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+
+export const MAX_OBJECT = 1024 * 1024;
+export const MAX_REQUEST = 4 * 1024 * 1024;
+export const MAX_SEQUENCE = 1_000_000;
+export const MAX_PAGE = 8192;
+export const SHA = /^[0-9a-f]{64}$/;
+export const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/;
+
+const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+// Linux x86_64 O_NOATIME = 0o1000000 (0x40000)
+const O_NOATIME = (constants as { O_NOATIME?: number }).O_NOATIME ?? 0o1000000;
+
+export const storageOps = {
+  fsync(fd: number): void {
+    fsyncSync(fd);
+  },
+};
+
+export class Refused extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export function requireCondition(condition: unknown, code = "invalid-request"): asserts condition {
+  if (!condition) throw new Refused(code);
+}
+
+export function exact(value: unknown, fields: string): asserts value is Record<string, unknown> {
+  requireCondition(value !== null && typeof value === "object" && !Array.isArray(value));
+  const expected = fields.trim().split(/\s+/).sort().join(",");
+  const actual = Object.keys(value as Record<string, unknown>).sort().join(",");
+  requireCondition(actual === expected);
+}
+
+export function integer(value: unknown, minimum = 0, maximum = MAX_SEQUENCE): number {
+  requireCondition(typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum);
+  return value;
+}
+
+export function digest(value: unknown): string {
+  requireCondition(typeof value === "string" && SHA.test(value));
+  return value;
+}
+
+export function decode(value: unknown, sha: unknown): Buffer {
+  const expected = digest(sha);
+  requireCondition(
+    typeof value === "string" &&
+      value.length <= 4 * Math.floor((MAX_OBJECT + 2) / 3) &&
+      value.length % 4 === 0 &&
+      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value),
+  );
+  const data = Buffer.from(value, "base64");
+  requireCondition(
+    data.length <= MAX_OBJECT && createHash("sha256").update(data).digest("hex") === expected,
+    "digest-mismatch",
+  );
+  return data;
+}
+
+function fdChild(parentFd: number, name: string): string {
+  return `/proc/self/fd/${parentFd}/${name}`;
+}
+
+export function openRoot(path: unknown): number {
+  requireCondition(typeof path === "string" && path.startsWith("/") && !path.includes("\0"));
+  const parts = path.slice(1).split("/");
+  requireCondition(parts.length > 0 && parts.every(p => p.length > 0 && p !== "." && p !== ".."));
+  let fd = openSync("/", DIRECTORY_FLAGS);
+  try {
+    for (const part of parts) {
+      const child = openSync(fdChild(fd, part), DIRECTORY_FLAGS);
+      closeSync(fd);
+      fd = child;
+    }
+    const info = fstatSync(fd);
+    requireCondition(info.uid === (process.geteuid?.() ?? 0) && (info.mode & 0o077) === 0, "unsafe-directory");
+    return fd;
+  } catch (error) {
+    try { closeSync(fd); } catch { /* already closed */ }
+    throw error;
+  }
+}
+
+export function directory(parent: number, name: unknown): number {
+  requireCondition(typeof name === "string" && SAFE_ID.test(name));
+  try {
+    mkdirSync(fdChild(parent, name), { mode: 0o700 });
+    storageOps.fsync(parent);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const fd = openSync(fdChild(parent, name), DIRECTORY_FLAGS);
+  const info = fstatSync(fd);
+  if (info.uid !== (process.geteuid?.() ?? 0) || (info.mode & 0o077) !== 0) {
+    closeSync(fd);
+    throw new Refused("unsafe-directory");
+  }
+  return fd;
+}
+
+export function read(parent: number, name: string, maximum = MAX_OBJECT): Buffer {
+  const baseFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  let fd: number;
+  try {
+    fd = openSync(fdChild(parent, name), baseFlags | O_NOATIME);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    fd = openSync(fdChild(parent, name), baseFlags);
+  }
+  try {
+    const info = fstatSync(fd);
+    requireCondition(
+      info.isFile() &&
+        info.nlink === 1 &&
+        info.uid === (process.geteuid?.() ?? 0) &&
+        (info.mode & 0o077) === 0 &&
+        info.size <= maximum,
+      "unsafe-object",
+    );
+    const targetSize = info.size;
+    const buf = Buffer.allocUnsafe(targetSize + 1);
+    let total = 0;
+    while (total <= targetSize) {
+      const n = readSync(fd, buf, total, buf.length - total, null);
+      if (n === 0) break;
+      total += n;
+      requireCondition(total <= maximum && total <= targetSize, "oversize-object");
+    }
+    storageOps.fsync(fd);
+    return buf.subarray(0, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function publish(parent: number, name: string, data: Buffer): void {
+  const temporary = `.pending-${randomBytes(16).toString("hex")}`;
+  const tempPath = fdChild(parent, temporary);
+  const targetPath = fdChild(parent, name);
+  const fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    let offset = 0;
+    while (offset < data.length) {
+      const written = writeSync(fd, data, offset, data.length - offset, null);
+      requireCondition(written > 0, "storage-unavailable");
+      offset += written;
+    }
+    storageOps.fsync(fd);
+    try {
+      linkSync(tempPath, targetPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      requireCondition(read(parent, name).equals(data), "immutable-conflict");
+    }
+  } finally {
+    closeSync(fd);
+    try { unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
+  }
+  storageOps.fsync(parent);
+  requireCondition(read(parent, name).equals(data), "readback-mismatch");
+}
+
+export function entries(parent: number): string[] {
+  const values: string[] = [];
+  for (const item of readdirSync(`/proc/self/fd/${parent}`, { withFileTypes: true })) {
+    if (item.name.startsWith(".pending-")) continue;
+    requireCondition(
+      values.length < MAX_SEQUENCE &&
+        /^[0-9]{16}\.json$/.test(item.name) &&
+        item.isFile() &&
+        !item.isSymbolicLink(),
+      "journal-corrupt",
+    );
+    values.push(item.name);
+  }
+  values.sort();
+  requireCondition(values.every((name, i) => name === filename(i + 1)), "journal-gap");
+  return values;
+}
+
+export function filename(sequence: number): string {
+  return `${String(sequence).padStart(16, "0")}.json`;
+}

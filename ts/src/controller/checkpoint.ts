@@ -174,6 +174,7 @@ export interface RemoteCheckpointConfig {
   readonly commandTimeoutMilliseconds?: number;
   readonly readyTimeoutMilliseconds?: number;
   readonly copyOptions?: Parameters<typeof copyAcknowledgedStore>[3];
+  readonly onSubsStopped?: () => Promise<void> | void;
 }
 
 async function makeRemoteSnapshot(config: RemoteCheckpointConfig, label: string, controllerJournal: Json): Promise<CheckpointSnapshot> {
@@ -201,6 +202,7 @@ async function makeRemoteSnapshot(config: RemoteCheckpointConfig, label: string,
   mkdirSync(dest, { mode: 0o700 });
   await runControl(config.stopCommand, commandTimeout);
   if (await subsAnswers(checkUrl)) throw Error("subs shutdown is not established; nothing was copied");
+  if (config.onSubsStopped) await config.onSubsStopped();
   copyTree(subsSource, join(dest, "subs"));
   const storeSequence = await copyAcknowledgedStore(
     resolve(config.storeDatabase),

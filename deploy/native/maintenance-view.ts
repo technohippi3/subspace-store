@@ -99,7 +99,7 @@ export function maintenanceView(config: Record<string, unknown>, release: string
     recoveryRecord.encryptionKeyFile = join(role, "recovery-key");
     const recoveryFile = join(directory, "recovery.json");
     atomicJson(recoveryFile, recoveryRecord);
-    const backend = { version: 1, node: join(release, "bin/node"), client: join(release, "client/client.mjs"), config: recoveryFile };
+    const backend = { version: 1, node: join(release, "bin/node"), client: join(release, "client/client.ts"), config: recoveryFile };
     runtimeRecord.recoveryBackend = backend;
     runnerRecord.recovery_backend = backend;
     const storeFile = join(directory, "store.json");

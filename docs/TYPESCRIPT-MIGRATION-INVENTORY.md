@@ -1,11 +1,50 @@
 # TypeScript migration inventory
 
-This inventory records the workspace_owner's corrected pre-pilot requirement:
-all first-party runtime code and project tooling must be TypeScript before a
-pilot release freeze. `ca28ea19ecd91333e0f515103590603ffa1f4f0a` is a behavioral
-reference, not a proposed release freeze, because its pilot still depends on
-Python and project-owned Rust. This document authorizes no deployment, wallet
-action, mainnet transaction or opening of sales.
+This inventory records the `workspace_owner` pre-pilot requirement:
+first-party pilot runtime, controller, runner, installer, client and remote
+recovery helper code must be TypeScript with Python unavailable during pilot
+qualification, while retaining the pinned first-party Rust certificate exporter
+(`native/export`) and libveritas verifier (`regtest/verifier`) per explicit
+`workspace_owner` direction. `ca28ea19ecd91333e0f515103590603ffa1f4f0a` remains
+a behavioral reference because its pilot still depended on Python. This document
+authorizes no deployment, wallet action, mainnet transaction or opening of
+sales. Paid sales remain closed.
+
+## All-TypeScript port status, 2026-12-05
+
+- **Production case discovery and sandbox manifest (`447/447`)**: Both
+  `node ts/tools/case-coverage.ts --check` and `python3 tools/case_coverage.py --check`
+  report `459/459` fixed-price development cases and `447/447` applicable pilot
+  production cases (`without production tests: 0`) across the 85-file
+  Python-free manifest (`ts/test/python-free-manifest.json`).
+- **Controller, attended runner and host lifecycle**: `ts/src/runner.ts` and
+  `ts/src/controller/host-adapters.ts` wire the default production host
+  controller (`BoundController` + `RecoveryHostController` + `HttpStorePeer` +
+  upstream RPC/HTTP/checkpoint adapters) without test overrides. All first-party
+  deployment, client, proxy, fence, recovery helper, VM fixture and replay
+  modules (`deploy/native/*.ts`, `deploy/client/*.ts`, `deploy/recovery/*.ts`,
+  `deploy/systemd-fixture/*.ts`, `deploy/replay/*.ts`) are TypeScript and
+  checked under `ts/tsconfig.json`.
+- **Retained references vs pilot qualification**: `.github/workflows/pilot-release.yml`
+  runs without Python or first-party shell scripts, executing `ts/tools/build-native-export.ts`,
+  `tsc`, the independent TypeScript model suite, the 85-file Python-free
+  production manifest, `ts/tools/fetch-bitcoin.ts`, isolated Bitcoin Core 31.2
+  regtest qualification (`ts/tools/run-core-regtest.ts --ci`) and
+  `node ts/tools/case-coverage.ts --release pilot`. Python baseline suites
+  (`tests/`) and non-manifest Python-comparison tests in `ts/test/production/`
+  (such as `storage.test.ts` and `controller-cases.test.ts`) remain in
+  `.github/workflows/model.yml` as behavioral comparisons per `AGENTS.md`.
+- **Remaining external gates before opening sales (paid sales remain closed)**:
+  1. Journal-host `O149` sync and 10,000-order replay measurement on the
+     intended production recovery filesystem (`docs/RECOVERY-SYNC-MEASUREMENT.md`).
+  2. Buyer-gate acceptance on an identified Nacho build supporting `.spacecert`
+     or `.spacemsg` through Downloads and QR (`docs/NACHO-COMPATIBILITY-REPORT.md`).
+  3. All four launch demonstrations (buyer control, service sale and refund,
+     bounded attended space with ten-conversion review pause, and replacement-host
+     recovery followed by issuance) bound to one signed release candidate.
+  4. Reviewed commercial settings (`seller.ts` preview/apply plus host-profile
+     `riskBudgetSats`, `refundPolicy` and issuance fee bounds) and separate
+     `workspace_owner` authorization to open sales.
 
 The target does not require rewriting upstream Bitcoin Core, `spaced`, `subs`,
 `subs-prover`, the certificate relay or libveritas cryptography. Those are
@@ -117,7 +156,7 @@ commands. Client compatibility work can proceed alongside the port.
 2. Finish the installed path and its external contracts. Port the
    installer, release signing, checkpointing, recovery helpers, coverage
    checker and remaining qualification tooling. Replace first-party
-   JavaScript, shell and Rust used in the pilot payload and qualification path. Review the pinned U1(b) `subs` patch or
+   JavaScript and shell wrappers used in the pilot payload and qualification path, while retaining pinned Rust `native/export` and `regtest/verifier` per `workspace_owner` direction. Review the pinned U1(b) `subs` patch or
    an equivalent recovery procedure. The upstream submission is an unsent
    draft. The pinned prover lacks duplicate suppression. Qualify how the
    deployed adapter records an ambiguous submission, prevents a repeat and
@@ -277,29 +316,28 @@ the current workflows invoke Python unittest and Python coverage commands.
 
 ## First-party JavaScript and shell tooling
 
-Several project source files are JavaScript rather than TypeScript, including
-`deploy/native/proxy.mjs`, `deploy/native/fence.mjs`, client/recovery JavaScript
-and their tests. Port the first-party implementation and tests to TypeScript.
-Run those versions in the pilot package and its qualification jobs.
+First-party deployment, client, proxy, fence and replay JavaScript modules
+(`deploy/native/*.ts`, `deploy/client/*.ts`, `deploy/replay/*.ts`) and their
+tests are now TypeScript and type-checked under `ts/tsconfig.json`.
 
-The shell scripts under `regtest/` and any shell build or fixture orchestration
-are project tooling. They can remain temporarily as compatibility launchers,
-but the pilot toolchain needs TypeScript entrypoints that own argument
-validation, process control, evidence paths and failure reporting. CI and
-operator documentation must invoke those entrypoints.
+The shell scripts under `regtest/` remain only as local compatibility launchers;
+TypeScript entrypoints (`ts/tools/fetch-bitcoin.ts` and
+`ts/tools/run-core-regtest.ts`) own Bitcoin Core binary verification, network
+namespace isolation and test execution for `npm run test:core`,
+`npm run test:core:ci` and `.github/workflows/pilot-release.yml`.
 
 ## Project-owned Rust
 
-`native/export/src/main.rs` is project-owned Rust exporter source. It builds or
-wraps the native certificate export formats. `regtest/verifier/src/lib.rs`,
-`regtest/verifier/src/main.rs` and `regtest/verifier/src/bin/records.rs` are
-project-owned verifier tooling. Generated Cargo build output under target
-directories is not source, but the Rust source is in scope.
+`native/export/src/main.rs` is project-owned Rust exporter source wrapping
+pinned `libveritas` 0.4.4, `spaces_nums` 0.4.2 and `qrcode` 0.14.1 per
+`docs/spec/NATIVE-EXPORT.md` (which forbids custom JavaScript Borsh or proof
+reconstruction). `regtest/verifier/src/lib.rs`, `regtest/verifier/src/main.rs`
+and `regtest/verifier/src/bin/records.rs` are project-owned verifier tooling
+over the same pinned `libveritas` crates.
 
-The replacement should use reviewed TypeScript bindings to the official
-libveritas package where possible, with exact artifact and verification vectors
-retained. Removing Python while leaving these Rust components would still
-violate the corrected all-TypeScript first-party requirement.
+Per explicit `workspace_owner` direction, both pinned Rust crates are retained,
+and `ts/tools/build-native-export.ts` builds `native/export` offline against the
+SHA-256-pinned `Cargo.lock` with Rust 1.94.1.
 
 ## External dependencies retained
 
@@ -343,7 +381,7 @@ The certificate suite now includes SHA-256-pinned initial and later
 regtest messages under `ts/test`, with the corresponding anchors and
 verification records. The runner copies the built exporter and its
 artifact manifest into the scratch directory using the existing bubblewrap
-mounts. The first-party Rust implementation still needs migration.
+mounts; per `workspace_owner` direction, the pinned Rust exporter is retained.
 
 The 67-file manifest passed in one run on the detached PR25 candidate with
 PR30 test infrastructure. Its uncommitted receipt contains 295 distinct
@@ -418,9 +456,10 @@ not absorb or hide that provider-ownership work.
 
 A new release freeze may be proposed only after installation, sale, refund and
 replacement-host recovery pass on isolated regtest with Python unavailable to
-project commands. Every first-party implementation and tool used to build,
-install, operate or qualify the pilot must use TypeScript. For any retained
-historical reference, document how the release and qualification paths
+project commands. Apart from the retained pinned Rust `native/export` and
+`regtest/verifier` wrappers authorized by the `workspace_owner`, every
+first-party implementation and tool used to build, install, operate or qualify
+the pilot must use TypeScript. For any retained historical reference, document how the release and qualification paths
 exclude it. The signed artifact must be produced from that successor revision. Receipts from
 `ca28ea1`, `c63e96b` or the later dormant-journal research head do not carry
 forward.

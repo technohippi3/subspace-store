@@ -62,7 +62,7 @@ function localEndpoint(url: string): void {
   require(parsed.protocol === "http:" && (hostname === "127.0.0.1" || hostname === "::1") && !parsed.username && !parsed.password && !parsed.search && !parsed.hash);
 }
 
-async function rpc(url: string, cookie: string, method: string, parameters?: unknown[], wallet?: string): Promise<any> {
+export async function rpc(url: string, cookie: string, method: string, parameters?: unknown[], wallet?: string): Promise<any> {
   localEndpoint(url);
   const token = protectedFile(cookie, 4096);
   require(token.length >= 1 && token.length <= 4096);

@@ -433,7 +433,7 @@ export function generate(source: string, destinationInput: string): Record<strin
   const identifier = p.installation, base = `/srv/subspace-store/${identifier}`, etc = `/etc/subspace-store/${identifier}`;
   const current = `/opt/subspace-store/${identifier}/current`, lock = `${base}/lifecycle/maintenance.lock`, secretRoot = `/run/subspace-secrets-${identifier}`;
   const credential = (role: string, name: string) => `/run/credentials/subspace-${identifier}-${role}.service/${name}`;
-  const backend = (role: string) => ({ version: 1, node: `${current}/bin/node`, client: `${current}/client/client.mjs`, config: `${etc}/recovery-${role}.json` });
+  const backend = (role: string) => ({ version: 1, node: `${current}/bin/node`, client: `${current}/client/client.ts`, config: `${etc}/recovery-${role}.json` });
   const ports = p.ports, origin = p.publicOrigin.replace(/\/$/, "");
   const portNumber = (name: "operator" | "subs") => Number(ports[name].integerValue);
   const runtime = { version: 2, network: p.network === "mainnet" ? "main" : "regtest", maintenanceLock: lock,
@@ -452,8 +452,8 @@ export function generate(source: string, destinationInput: string): Record<strin
       operator_wallet: p.spaced.operatorWallet, snapshot_dir: `${base}/runtime-checkpoints` },
     bitcoind: { url: p.core.url, cookie_file: p.core.cookiePath }, spaced: { url: p.spaced.url, cookie_file: p.spaced.cookiePath },
     subs: { url: `http://127.0.0.1:${portNumber("subs")}`, write_url: `http://127.0.0.1:${portNumber("subs")}`, data_dir: `${base}/subs`,
-      stop_command: ["/usr/bin/python3", `${current}/native/subs-fence.py`, "--config", `${etc}/installation.json`, "stop"],
-      start_command: ["/usr/bin/python3", `${current}/native/subs-fence.py`, "--config", `${etc}/installation.json`, "start"], command_timeout: 40, ready_timeout: 120, capabilities: { attach_txid: true } },
+      stop_command: [`${current}/bin/node`, `${current}/native/subs-fence.ts`, "--config", `${etc}/installation.json`, "stop"],
+      start_command: [`${current}/bin/node`, `${current}/native/subs-fence.ts`, "--config", `${etc}/installation.json`, "start"], command_timeout: 40, ready_timeout: 120, capabilities: { attach_txid: true } },
     relay: { url: p.relayUrl }, verifier: `${current}/bin/subspace-verifier` };
   if (p.network === "mainnet") runner.public_pilot = { version: 1, space: p.spaced.space,
     minimum_fee_rate_sat_vb: p.minimumFeeRateSatVb, maximum_fee_rate_sat_vb: p.maximumFeeRateSatVb };
@@ -468,13 +468,13 @@ export function generate(source: string, destinationInput: string): Record<strin
     externalCredentials: { "core-cookie": p.core.cookiePath, "spaced-cookie": p.spaced.cookiePath } });
   Object.assign(services.subs, { command: ["bin/node", "native/subs-start.ts", "--config", `${etc}/installation.json`], credentials: { "registry-token": "registry-token" },
     externalCredentials: { "spaced-cookie": p.spaced.cookiePath } });
-  Object.assign(services.proxy, { command: ["bin/node", "native/proxy.mjs", "--serve", `${etc}/installation.json`], credentials: { "tls-cert": "tls-cert", "tls-key": "tls-key" } });
+  Object.assign(services.proxy, { command: ["bin/node", "native/proxy.ts", "--serve", `${etc}/installation.json`], credentials: { "tls-cert": "tls-cert", "tls-key": "tls-key" } });
   const installation = { version: 1, profile: PROFILE, installation: identifier, network: p.network, baseDirectory: base, releaseDirectory: `/opt/subspace-store/${identifier}/releases`,
     currentPath: current, runtimeDirectory: `/run/subspace-store-${identifier}`, trustKey: `${etc}/release-trust.pem`, storeConfig: `${etc}/store.json`, runnerConfig: `${etc}/runner.json`,
     secretsConfig: `${etc}/secrets.json`, recoveryConfig: `${etc}/recovery-maintenance.json`, walletBackupDirectory: `${base}/onboarding`, minimumFreeBytes: 20 * 1024 ** 3,
     services, commands: { preflight: ["bin/node", "native/host-preflight.ts", "--config", "${INSTALLATION_CONFIG}"],
-      ...Object.fromEntries([["reconcile", "reconcile.py"], ["controllerReadiness", "controller-readiness.py"]].map(([name, file]) =>
-        [name, ["/usr/bin/python3", "${RELEASE}/native/" + file, "--config", "${INSTALLATION_CONFIG}"]])) },
+      ...Object.fromEntries([["reconcile", "reconcile.ts"], ["controllerReadiness", "controller-readiness.ts"]].map(([name, file]) =>
+        [name, ["bin/node", "native/" + file, "--config", "${INSTALLATION_CONFIG}"]])) },
     operator: { url: runner.store.url, credentialFile: `${secretRoot}/maintenance/operator-token` }, publicOrigin: origin,
     tls: { certificateFile: `${secretRoot}/proxy/tls-cert`, privateKeyFile: `${secretRoot}/proxy/tls-key`, caFile: p.tlsCAFile, listenPort: ports.https, listenAddress: "0.0.0.0" },
     nativeRpc: { core: { url: p.core.url, wallet: p.core.wallet, cookiePath: p.core.cookiePath }, spaced: { url: p.spaced.url, cookiePath: p.spaced.cookiePath } }, proverUrl: p.proverUrl };

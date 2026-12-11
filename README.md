@@ -12,30 +12,37 @@ budget. The specification in [docs/spec/](docs/spec/) is authoritative.
 
 ## Current migration state
 
-The pilot store is TypeScript with Effect and explicit state machines. The
-corrected release requirement is an all-TypeScript first-party implementation
-with Python unavailable during pilot qualification. The Python controller,
-attended runner, installer tooling and project-owned Rust exporter/verifier are
-behavioral references and migration inputs, not release dependencies. The
-[port plan](docs/spec/PORT-PLAN.md) records that requirement, and the
-[migration inventory and readiness review](docs/TYPESCRIPT-MIGRATION-INVENTORY.md#pilot-readiness-review-2026-12-02)
-records the remaining work and test evidence. There is currently no qualified
-pilot release candidate.
+The pilot store, issuance controller, attended runner, native installer,
+encrypted SSH client and restricted remote recovery helper are TypeScript with
+Effect and explicit state machines. Per `workspace_owner` direction, the pinned
+Rust certificate exporter (`native/export`) and libveritas verifier
+(`regtest/verifier`) are retained, while Python is eliminated from the pilot
+runtime, deployment payload and pilot release readiness workflow. The Python
+baseline (`model/`, `service/`, `controller/`, `runner/`, `tests/`) and retained
+comparison tests remain as behavioral references for development checks, not
+pilot runtime dependencies. The [port plan](docs/spec/PORT-PLAN.md) and the
+[migration inventory and readiness review](docs/TYPESCRIPT-MIGRATION-INVENTORY.md)
+record the completed port and remaining external launch gates.
 
-The final pilot production gate requires executable TypeScript coverage for every applicable
-case. The corrected discovery gate currently blocks release because the Python-covered controller and runner cases do not yet have TypeScript replacements. Source tests cover the shipped store/controller combination, recovery,
+All 447 applicable pilot production cases have eligible TypeScript production
+tests in the 85-file Python-free manifest (`ts/test/python-free-manifest.json`),
+enforced without Python by `node ts/tools/case-coverage.ts --release pilot`.
+Source tests cover the shipped store, controller, attended runner CLI, recovery,
 seller operations, browser transport and native packaging. Isolated regtest
 runs also exercise real Core, Spaces, subs, libveritas and a local relay; their
-scope and limitations are in [regtest/REPORT.md](regtest/REPORT.md). Source
-coverage and those historical runs do not establish final package acceptance.
+scope and limitations are in [regtest/REPORT.md](regtest/REPORT.md). Sandbox
+execution and recorded-RPC VM fixtures do not substitute for journal-host
+storage measurements, signed-candidate regtest rehearsals or phone acceptance.
 
-The installed version 2 VM fixture exercises actual systemd 255, HTTPS,
-Infisical retrieval, encrypted SSH, update and service recovery with recorded
-upstream RPC facts. A candidate also requires separate real-native and browser
-receipts against its exact signed payload. The candidate acceptance index binds
+The installed version 2 VM fixtures exercise actual systemd 255, HTTPS,
+Infisical retrieval, encrypted SSH, shipped `runner.ts` preparation/issuance,
+update and host-loss service recovery with Python absent inside the guest and
+recovery container. A release candidate still requires separate real-native,
+journal-host (`docs/RECOVERY-SYNC-MEASUREMENT.md`) and browser/device receipts
+against its exact signed payload. The candidate acceptance index binds
 those results to its source and artifact hashes. Development candidate
-signatures use disposable test keys. The supported host profile is Ubuntu 24.04 x86_64 with systemd 255; it requires existing ready
-Core/spaced wallets and explicit prover and relay endpoints. See
+signatures use disposable test keys. The supported host profile is Ubuntu 24.04 x86_64 with systemd 255 and OpenSSL 3; it requires existing ready
+Core/spaced wallets and explicit prover and relay endpoints, and does not require Python on the target host. See
 [deploy/NATIVE-PACKAGE.md](deploy/NATIVE-PACKAGE.md) for the package boundary and
 [deploy/OPERATIONS.md](deploy/OPERATIONS.md) for its commands.
 
@@ -55,21 +62,20 @@ authorizes no production deployment, mainnet transaction or wallet action.
 
 ## Code and entrypoints
 
-[ts/src/](ts/src/) owns the pilot store: application records and serialized
-commands, SQLite and acknowledged journals, Core observations/refunds, browser
-checkout, seller operations and runtime ownership. `ts/src/main.ts` is the raw
-runtime/maintenance entrypoint; `ts/src/seller.ts` uses the authenticated
-operator API. Version 1 configuration is regtest-only. Version 2 binds an
+[ts/src/](ts/src/) owns the pilot store, issuance controller and attended runner:
+application records and serialized commands, SQLite and acknowledged journals,
+Core observations/refunds, browser checkout, seller operations, bound batch
+issuance/recovery (`ts/src/controller/`) and runtime ownership. `ts/src/main.ts`
+is the raw runtime/maintenance entrypoint; `ts/src/seller.ts` uses the
+authenticated operator API; `ts/src/runner.ts` is the shipped attended operator
+runner CLI. Version 1 configuration is regtest-only. Version 2 binds an
 explicit network and wallet identity and starts paused. Installed operators
 use the generated configuration and native wrapper commands, rather than the
 legacy example files.
 
-[controller/](controller/) is the Python behavioral reference for issuance
-intents, bound batches, broadcasts, commitment/certificate verification and
-coordinated snapshots. [runner/](runner/) is the Python attended-runner
-reference. Their TypeScript replacements must preserve the same uncertainty
-and recovery guarantees before a release freeze can be proposed. Runtime
-polling and status reads never authorize an unattended refund send.
+[controller/](controller/) and [runner/](runner/) retain the frozen Python
+behavioral references used by development baseline and differential comparison
+tests. Runtime polling and status reads never authorize an unattended refund send.
 
 [deploy/](deploy/) owns signed assembly, installation/update/recovery, systemd
 ownership, scoped secret retrieval, HTTPS, the encrypted recovery client and
@@ -87,9 +93,11 @@ pinned native harness, upstream patches and run reports.
 
 ## Development checks
 
-Run tooling from this checkout. During migration use Node 24.14.0, Python 3.12
-and Rust 1.94.1; the release target must not depend on Python or project-owned
-Rust tooling.
+Run tooling from this checkout with Node 24.14.0 and Rust 1.94.1 (plus Python
+3.12 when running the retained Python baseline and differential comparison
+checks). Pilot runtime operation and `.github/workflows/pilot-release.yml` run
+without Python; the pinned Rust exporter and verifier are retained per
+`workspace_owner` direction.
 The default TypeScript suite also executes native-package fixtures: it needs
 Linux `flock` and bubblewrap, a working Docker daemon, QEMU, `genisoimage`, OpenSSH, `gpgv` and
 the Ubuntu cloud image keyring. CI's exact prerequisites and pinned native
@@ -118,11 +126,14 @@ same native artifact manifest. From the repository root, after installing the
 TypeScript dependencies, its direct command is
 `node ts/tools/build-native-export.ts --fetch`.
 
-`python3 tools/case_coverage.py --release pilot` is the production discovery
-gate; the corresponding suites must execute successfully as well. The
-[pilot readiness workflow](.github/workflows/pilot-release.yml) also runs the
-isolated Core qualification. A model pass, named-test discovery or simulated
-RPC result alone is not real-chain, installed-package or buyer acceptance.
+`node ts/tools/case-coverage.ts --release pilot` (and the equivalent Python
+checker `python3 tools/case_coverage.py --release pilot`) enforces both 447/447
+eligible TypeScript production test discovery and a clean-commit Python-free
+execution receipt (`ts/tools/run-python-free-tests.ts`). The
+[pilot readiness workflow](.github/workflows/pilot-release.yml) runs without
+Python and also executes the isolated Core qualification. A model pass,
+named-test discovery or simulated RPC result alone is not real-chain,
+journal-host or buyer acceptance. Paid sales remain closed.
 
 ## Licence
 

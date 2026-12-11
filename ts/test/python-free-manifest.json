@@ -82,5 +82,6 @@
   "test/production/recovery-backend-port.test.ts",
   "test/production/runner-network-cases.test.ts",
   "test/production/controller-supersession-cases.test.ts",
-  "test/production/controller-recovery-cases.test.ts"
+  "test/production/controller-recovery-cases.test.ts",
+  "test/production/native-package.test.ts"
 ]

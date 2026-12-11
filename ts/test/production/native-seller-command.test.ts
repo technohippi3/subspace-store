@@ -86,7 +86,7 @@ function prepareLayout(): Layout {
   copyFileSync(join(repository, "ts/package.json"), join(release, "app/ts/package.json"));
   const moduleTarget = process.env.SUBSPACE_PYTHON_FREE ? "/workspace/ts/node_modules" : join(repository, "ts/node_modules");
   symlinkSync(moduleTarget, join(release, "app/ts/node_modules"), "dir");
-  writeFileSync(join(release, "client/client.mjs"), "export {}\n", { mode: 0o644 });
+  writeFileSync(join(release, "client/client.ts"), "export {}\n", { mode: 0o644 });
   symlinkSync(release, current, "dir");
   const coreCookie = join(credentials, "core-cookie"), spacedCookie = join(credentials, "spaced-cookie");
   writeFileSync(coreCookie, "fixture:core-cookie\n", { mode: 0o600 }); chmodSync(coreCookie, 0o600);
@@ -108,7 +108,7 @@ function prepareLayout(): Layout {
   write(join(etc, "recovery-maintenance.json"), { version: 1, identityFile: join(credentials, "old-identity"), encryptionKeyFile: join(credentials, "old-key") }, 0o600);
   write(join(etc, "runner.json"), {
     bitcoind: { cookie_file: coreCookie }, spaced: { cookie_file: spacedCookie }, store: { operator_token_file: join(credentials, "old-operator") },
-    recovery_backend: { version: 1, node: join(release, "bin/node"), client: join(release, "client/client.mjs"), config: join(etc, "old-recovery.json") },
+    recovery_backend: { version: 1, node: join(release, "bin/node"), client: join(release, "client/client.ts"), config: join(etc, "old-recovery.json") },
   }, 0o600);
   const systemctl = join(installation, "fixture-systemctl"), systemctlLog = join(installation, "systemctl.log");
   writeFileSync(systemctl, `#!${node}\nconst fs=require('node:fs');\nfs.appendFileSync(process.env.FIXTURE_SYSTEMCTL_LOG,JSON.stringify(process.argv.slice(2))+'\\n');\nif(process.env.FIXTURE_SYSTEMCTL_MODE==='fail')process.exit(1);\n`, { mode: 0o755 });
@@ -129,7 +129,7 @@ function writeStoreConfig(layout: Layout, operatorPort: number): void {
     riskBudgetSats: 1000000, refundPolicy, merchantDestinations: [], pollMilliseconds: 2000,
     maintenanceLock: join(base, "lifecycle/maintenance.lock"),
     installation: { genesis: "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206", descriptorHash: "0".repeat(64) },
-    recoveryBackend: { version: 1, node: join(release, "bin/node"), client: join(release, "client/client.mjs"), config: join(installation, "etc/old-recovery.json") },
+    recoveryBackend: { version: 1, node: join(release, "bin/node"), client: join(release, "client/client.ts"), config: join(installation, "etc/old-recovery.json") },
   }, 0o600);
 }
 

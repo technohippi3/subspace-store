@@ -1,12 +1,12 @@
 // Loaded only by the O149 fixture's local recovery-client children.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
+import { pathToFileURL } from "node:url";
 
 const directory = process.env.SUBSPACE_PACKAGE_CLIENT_DIRECTORY!;
-if (process.argv[1] === join(directory, "client.mjs")) {
-  const { RecoveryClient } = await import(pathToFileURL(join(directory, "transport.mjs")).href);
+if (process.argv[1] === join(directory, "client.ts")) {
+  const { RecoveryClient } = await import(pathToFileURL(join(directory, "transport.ts")).href);
   const originalRequest = RecoveryClient.prototype.request;
   const originalDecrypt = RecoveryClient.prototype.decrypt;
   const pages: object[] = [];
@@ -20,7 +20,6 @@ if (process.argv[1] === join(directory, "client.mjs")) {
       const began = performance.now();
       const child = execute(...args);
       sshMs = performance.now() - began;
-      // The diagnostic helper can emit its component timings on stderr.
       const line = child.stderr?.toString().split("\n").find((row: string) => row.startsWith("HELPER_TIMING "));
       if (line) helper = JSON.parse(line.slice("HELPER_TIMING ".length));
       return child;
@@ -39,9 +38,15 @@ if (process.argv[1] === join(directory, "client.mjs")) {
   };
   RecoveryClient.prototype.decrypt = function (...args: unknown[]) {
     const began = performance.now();
-    try { return originalDecrypt.apply(this, args); }
-    finally { decryptMs += performance.now() - began; }
+    try {
+      return originalDecrypt.apply(this, args);
+    } finally {
+      decryptMs += performance.now() - began;
+    }
   };
-  process.on("exit", () => appendFileSync(process.env.SUBSPACE_REPLAY_CLIENT_TIMES!,
-    JSON.stringify({ pages, decryptMs, otherSshMs }) + "\n", { mode: 0o600 }));
+  process.on("exit", () =>
+    appendFileSync(process.env.SUBSPACE_REPLAY_CLIENT_TIMES!, JSON.stringify({ pages, decryptMs, otherSshMs }) + "\n", {
+      mode: 0o600,
+    }),
+  );
 }

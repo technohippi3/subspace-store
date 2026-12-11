@@ -46,6 +46,8 @@ export async function nativeServer(t: TestContext, root: string, pendingUrl: str
       saveNative(root, state); return { success: true, pulled, staged, errors: [] };
     }
     if (parsed.pathname === "/status") return { ok: true, spaces: Object.keys(state.spaces).length };
+    if (parsed.pathname === "/rpc/endpoints") return { wallet: "made-up-wallet" };
+    if (parsed.pathname === "/rpc/spaced") return { result: { network: "regtest", tip: { hash: "d".repeat(64), height: 210 } } };
     if (parsed.pathname === "/chain/tip") return { height: 210, hash: "b".repeat(64) };
     if (parsed.pathname === "/chain/spaced-tip") return { hash: "b".repeat(64) };
     if (parsed.pathname === "/chain/newest-root-anchor") return { height: 210 };

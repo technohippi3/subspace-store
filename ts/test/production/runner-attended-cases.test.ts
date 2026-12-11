@@ -354,3 +354,208 @@ test("A11: resume and rebroadcast validate batch state before prompting and requ
   await makeRunner(() => "b2\n").rebroadcast("b2");
   assert.deepEqual(sent, [["resume", "b1"], ["rebroadcast", "b2"]]);
 });
+
+test("shipped runner CLI executes status, prepare, issue, refund, broadcast-refund, and fresh-host restore through default host adapters", async t => {
+  const { createServer } = await import("node:http");
+  const { mkdirSync, rmSync } = await import("node:fs");
+  const { readNative } = await import("./controller-preparation-native.ts");
+  const { scripts } = await import("./controller-rebuild-fixture.ts");
+  const { payment } = await import("./application-fixture.ts");
+  const { tipHash } = await import("./refund-sending-fixture.ts");
+
+  await sale(t, async w => {
+    w.f.adapters.chainStatus = Effect.succeed({ network: "regtest" as const, blocks: w.f.node.tip, best_block_hash: tipHash });
+    const rpcCookie = join(w.f.root, "rpc.cookie");
+    writeFileSync(rpcCookie, "fixture:made-up-rpc-cookie\n", { mode: 0o600 });
+    const delegateTxid = "d".repeat(64);
+    const rpcServer = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.from(c));
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: unknown; method: string; params?: unknown[] };
+      const nativeState = readNative(w.f.root);
+      const spState = nativeState.spaces["@space"]!;
+      let result: unknown = null;
+      let error: unknown = null;
+      switch (body.method) {
+        case "getblockchaininfo":
+          result = { chain: "regtest", blocks: w.f.node.tip, headers: w.f.node.tip, bestblockhash: tipHash, initialblockdownload: false };
+          break;
+        case "getblockheader":
+          result = { hash: body.params?.[0], height: w.f.node.tip, confirmations: 1 };
+          break;
+        case "getblockcount":
+          result = w.f.node.tip;
+          break;
+        case "getserverinfo":
+          result = { network: "regtest", tip: { hash: tipHash, height: w.f.node.tip } };
+          break;
+        case "getdelegation":
+          result = "num-delegate-1";
+          break;
+        case "getnum":
+          result = { txid: delegateTxid, n: 0, spent: null };
+          break;
+        case "getcommitment":
+          result = null;
+          break;
+        case "getrawmempool":
+          result = spState.txid ? [spState.txid] : [];
+          break;
+        case "getrawtransaction": {
+          const txid = String(body.params?.[0] ?? "");
+          const verbose = Boolean(body.params?.[1]);
+          if (txid === spState.txid && spState.raw) {
+            result = verbose
+              ? {
+                  txid,
+                  hex: spState.raw,
+                  vin: [{ txid: delegateTxid, vout: 0 }],
+                  vout: spState.root ? [{ n: 0, value: 0, scriptPubKey: { hex: "6a5220" + spState.root } }] : [],
+                }
+              : spState.raw;
+          } else if (txid === delegateTxid && verbose) {
+            result = { txid: delegateTxid, hex: "02" + delegateTxid, blockhash: tipHash, confirmations: 6, vin: [], vout: [] };
+          } else {
+            error = { code: -5, message: "No such mempool or blockchain transaction" };
+          }
+          break;
+        }
+        default:
+          error = { code: -32601, message: `unsupported method ${body.method}` };
+      }
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 1, result, error }));
+    });
+    await new Promise<void>(r => rpcServer.listen(0, "127.0.0.1", () => r()));
+    t.after(() => new Promise<void>(r => { rpcServer.closeAllConnections(); rpcServer.close(() => r()); }));
+    const addr = rpcServer.address();
+    assert(addr && typeof addr === "object");
+    const rpcUrl = `http://127.0.0.1:${addr.port}`;
+
+    const ctrlDir = join(w.f.root, "real-runner-controller");
+    const ctrlJournalDir = join(w.f.root, "real-runner-journal");
+    const snapDir = join(w.f.root, "real-runner-snapshots");
+    const tokenFile = join(w.f.root, "real-runner-operator-token");
+    writeFileSync(tokenFile, credential, { mode: 0o600 });
+    const subsControl = fileURLToPath(new URL("./subs-control.mjs", import.meta.url));
+    const runnerEntry = fileURLToPath(new URL("../../src/runner.ts", import.meta.url));
+    mkdirSync(join(w.f.root, "lifecycle"), { recursive: true, mode: 0o755 });
+    const maintLock = join(w.f.root, "lifecycle/maintenance.lock");
+    writeFileSync(maintLock, "", { mode: 0o644 });
+    const runnerCfgPath = join(w.f.root, "real-runner.json");
+    writeFileSync(
+      runnerCfgPath,
+      JSON.stringify({
+        version: 2,
+        network: "regtest",
+        maintenance_lock: maintLock,
+        store: {
+          implementation: "typescript",
+          url: w.proxy.url,
+          operator_token_file: tokenFile,
+          db: w.f.config.database,
+          journal_dir: w.f.config.journalDirectory,
+        },
+        controller: {
+          dir: ctrlDir,
+          journal_dir: ctrlJournalDir,
+          journal_name: "runner",
+          operator_wallet: "made-up-wallet",
+          snapshot_dir: snapDir,
+        },
+        bitcoind: { url: rpcUrl, cookie_file: rpcCookie },
+        spaced: { url: rpcUrl, cookie_file: rpcCookie },
+        subs: {
+          url: w.native.url,
+          write_url: w.native.url,
+          data_dir: join(w.f.root, "subs-data"),
+          stop_command: [process.execPath, subsControl, w.f.root, w.native.url, "stop"],
+          start_command: [process.execPath, subsControl, w.f.root, w.native.url, "start"],
+          command_timeout: 10,
+          ready_timeout: 10,
+          capabilities: { attach_txid: true },
+        },
+        relay: { url: w.native.url },
+        verifier: "/bin/false",
+      }),
+      { mode: 0o600 },
+    );
+
+    const runCli = async (args: string[], expectCode = 0) => {
+      try {
+        const { stdout } = await promisify(execFile)(process.execPath, [runnerEntry, runnerCfgPath, ...args], { timeout: 30_000 });
+        assert.equal(expectCode, 0, stdout);
+        return JSON.parse(stdout) as Record<string, any>;
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string };
+        assert.equal(e.code, expectCode, `unexpected exit ${e.code}: ${e.stdout ?? ""} ${e.stderr ?? ""}`);
+        return JSON.parse(e.stdout ?? "{}") as Record<string, any>;
+      }
+    };
+
+    // 1. Normal CLI status
+    const initialStatus = await runCli(["status"]);
+    assert.equal(initialStatus.networks.ok, true);
+    assert.deepEqual(initialStatus.orders.converted, ["o1", "o2"]);
+
+    // 2. Normal CLI prepare @space -> checkpointed
+    const prepared = await runCli(["prepare", "@space"]);
+    assert.equal(prepared.bid, "b1");
+    assert.equal(prepared.state, "checkpointed");
+    assert.deepEqual(prepared.members, ["o1", "o2"]);
+
+    // 3. Normal CLI issue b1 --fee-rate 2 --confirm b1 -> broadcast
+    const issued = await runCli(["issue", "b1", "--fee-rate", "2", "--confirm", "b1"]);
+    assert.equal(issued.bid, "b1");
+    assert.equal(issued.state, "broadcast");
+    assert.ok(typeof issued.txid === "string" && issued.txid.length === 64);
+    assert.deepEqual(w.native.control.broadcastRates, [2]);
+
+    // 4. Normal CLI refund + broadcast-refund on a cancelled paid order o3
+    const [, , thirdKey] = scripts(3);
+    const o3 = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* w.store.listName("n2@space", 10_000);
+        const req = yield* w.store.request({ handle: "n2@space", script_pubkey: thirdKey! });
+        yield* w.store.quote(req.token);
+        w.f.node.outputs = [...w.f.node.outputs, { ...payment(3, 10_000, 6), outpoint: "3".padStart(64, "0") + ":0" }];
+        yield* w.store.observe();
+        yield* w.store.setRefundDestination(req.token, "buyer-refund-dest");
+        yield* w.store.cancel(req.token);
+        return req;
+      }),
+    );
+    assert.ok(o3.token);
+    const refundPrepared = await runCli(["refund", "o3", "--kind", "cancellation", "--cause", "buyer"]);
+    assert.equal(refundPrepared.oid, "o3");
+    assert.ok(typeof refundPrepared.gid === "string" && typeof refundPrepared.txid === "string");
+    const refundBroadcast = await runCli([
+      "broadcast-refund",
+      String(refundPrepared.gid),
+      "--txid",
+      String(refundPrepared.txid),
+      "--confirm",
+      String(refundPrepared.gid),
+    ]);
+    assert.equal(refundBroadcast.txid, refundPrepared.txid);
+    assert.equal(w.f.sent.length, 1);
+
+    // 5. Simulate replacement-host loss of controller.db + subs-data, verify guard, then run normal CLI restore
+    rmSync(ctrlDir, { recursive: true, force: true });
+    rmSync(join(w.f.root, "subs-data"), { recursive: true, force: true });
+
+    const refusedBeforeRestore = await runCli(["issue", "b1", "--fee-rate", "2", "--confirm", "b1"], 3);
+    assert.match(String(refusedBeforeRestore.refused), /run restore first/);
+
+    const restored = await runCli(["restore"]);
+    assert.equal(restored.subs_copied, true);
+    assert.equal(restored.batches, 1);
+    assert.equal(restored.recovery.state, "reconciling");
+
+    const postRestoreStatus = await runCli(["status"]);
+    assert.equal(postRestoreStatus.batches.length, 1);
+    assert.equal(postRestoreStatus.batches[0].bid, "b1");
+    assert.equal(postRestoreStatus.batches[0].state, "broadcast");
+    assert.equal(postRestoreStatus.batches[0].txid, issued.txid);
+  });
+});

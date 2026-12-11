@@ -11,14 +11,11 @@ permissions:
 jobs:
   readiness:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version-file: ts/.node-version
@@ -53,17 +50,18 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Fetch exact native crates and build the owned exporter offline
         run: node ts/tools/build-native-export.ts --fetch
-      - name: Python baseline and shipped controller tests
-        run: python3 -m unittest discover -s tests -t .
-      - name: Type check the model and production code
+      - name: Type check the model, production runtime, and deployment tooling
         working-directory: ts
         run: npm run check
-      - name: Execute mapped controller evidence with Python unavailable
+      - name: Execute independent TypeScript model tests with Python unavailable
+        working-directory: ts
+        run: node tools/run-python-free-tests.ts --output "${{ runner.temp }}/python-free-model-result.json" test/model/*.test.ts
+      - name: Execute full pilot production manifest with Python unavailable
         working-directory: ts
         run: npm run test:python-free
         env:
           SUBSPACE_PYTHON_FREE_RESULT: ${{ runner.temp }}/python-free-controller-result.json
-      - name: Retain Python-free controller evidence
+      - name: Retain Python-free pilot execution receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -71,13 +69,10 @@ jobs:
           path: ${{ runner.temp }}/python-free-controller-result.json
           if-no-files-found: error
           retention-days: 30
-      - name: Execute TypeScript model and production tests
-        working-directory: ts
-        run: npm test
       - name: Fetch the checksum-pinned Bitcoin Core binary
-        run: regtest/fetch-bitcoin.sh
+        run: node ts/tools/fetch-bitcoin.ts
       - name: Qualify payment observations against real Core in isolation
         working-directory: ts
         run: npm run test:core:ci
-      - name: Require production coverage for the pilot
-        run: python3 tools/case_coverage.py --release pilot --python-free-receipt "${{ runner.temp }}/python-free-controller-result.json" --expected-revision "${{ github.sha }}"
+      - name: Require production coverage for the pilot without Python
+        run: node ts/tools/case-coverage.ts --release pilot --python-free-receipt "${{ runner.temp }}/python-free-controller-result.json" --expected-revision "${{ github.sha }}"

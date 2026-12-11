@@ -40,7 +40,7 @@ function fsyncDirectory(path: string): void {
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-function prepareConfig(storeConfig: string, proverUrl: unknown, dataDirectory: string, credentialDirectory: string): void {
+export function prepareConfig(storeConfig: string, proverUrl: unknown, dataDirectory: string, credentialDirectory: string): void {
   const token = protectedFile(join(credentialDirectory, "registry-token"), 256);
   require(token.length >= 32 && token.length <= 256);
   const runtime: unknown = readJsonFile(storeConfig);

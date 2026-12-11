@@ -17,7 +17,7 @@ function rows(directory: string): Record<string, { mode: number; bytes: string }
 test("O141: native profile generation matches the Python reference byte-for-byte with Python unavailable", (t) => {
   const repository = resolve(import.meta.dirname, "../../..");
   const referenceBytes = readFileSync(new URL("../fixtures/native-profile-reference.json", import.meta.url));
-  assert.equal(createHash("sha256").update(referenceBytes).digest("hex"), "fc325deb832f3b13e91551af852cecf491aec1badd7d6a16a0c69942bbd653d4");
+  assert.equal(createHash("sha256").update(referenceBytes).digest("hex"), "a8216cc6b5b26cd822214c3fdd7830b0be75b31b92994a51e6b94c54d50960da");
   const reference = JSON.parse(referenceBytes.toString("utf8")) as {
     inputs: Record<string, string>;
     outputs: Record<string, ReturnType<typeof rows>>;
@@ -50,6 +50,8 @@ test("O141: native profile generation matches the Python reference byte-for-byte
     if (fixture === "regtest") {
       const installation = JSON.parse(readFileSync(join(output, "installation.json"), "utf8")) as Record<string, any>;
       assert.deepEqual(installation.commands.preflight, ["bin/node", "native/host-preflight.ts", "--config", "${INSTALLATION_CONFIG}"]);
+      assert.deepEqual(installation.commands.reconcile, ["bin/node", "native/reconcile.ts", "--config", "${INSTALLATION_CONFIG}"]);
+      assert.deepEqual(installation.commands.controllerReadiness, ["bin/node", "native/controller-readiness.ts", "--config", "${INSTALLATION_CONFIG}"]);
     }
     if (fixture === "big-integer") {
       const admission = readFileSync(join(output, "admission-input.json"), "utf8");
