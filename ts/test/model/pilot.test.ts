@@ -37,6 +37,23 @@ test("K1: rolling ration of two holds, with exact expiry boundaries", () => {
   assert.equal(store.quote("n0@space").payFirst, false);
 });
 
+test("C11: a competing hold closes a pay-first request until release inside the original window", () => {
+  const store = shop();
+  fullHolds(store);
+  const first = store.quote("n10@space"), other = store.quote("n10@space");
+  assert(store.paymentRequestOpen(first.id));
+  store.observe(1, 1, [payment(other.id, 1000, 1)]);
+  assert(!store.paymentRequestOpen(first.id));
+  store.cancel(other.id);
+  assert(store.paymentRequestOpen(first.id));
+  const detected = Pilot.restore(store.snapshot());
+  detected.observe(2, 1, [payment(first.id, 1, 0)]);
+  detected.observe(3, 2, []);
+  assert(!detected.paymentRequestOpen(first.id));
+  store.observe(900, 2, []);
+  assert(!store.paymentRequestOpen(first.id));
+});
+
 test("K2: mempool extends a hold but does not exempt its ration", () => {
   const store = shop(); const first = store.quote("n0@space");
   store.observe(100, 0, [payment(first.id, 1, 0)]);

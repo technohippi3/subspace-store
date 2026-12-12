@@ -172,6 +172,7 @@ export class SalesStore {
       const cancelled = order.status === "cancelled";
       const final = cancelled && acknowledged?.status === "cancelled";
       const hold = active(state, order) ? order.grants.at(-1)! : null;
+      const windowOpen = order.quotedAt !== null && state.settings.lastTime < order.quotedAt + 900;
       const rejected = postIssuance(order) ? recipientBlock(state, order) !== null : state.orders.some(o => o.destination?.script === order.recipient ||
         (o.handle !== order.handle && claims(o) && o.recipient === order.recipient));
       const account = yield* self.storage.acknowledged("refund_account", order.id);
@@ -192,9 +193,12 @@ export class SalesStore {
         recipient_rejected: rejected,
         acknowledged: !!acknowledged?.destination,
         pay_first: order.payFirst,
+        quote_window_open: windowOpen,
+        // An unheld pay-first invoice cannot take a name another order holds or
+        // has claimed, so it stops asking for as long as that is the case.
         payment_request_open: order.status === "quoted" && order.paymentHistory === "none" && total(state, order, 0) === 0 &&
-          order.quotedAt !== null && state.settings.lastTime < order.quotedAt + 900 && (order.payFirst || hold !== null) &&
-          !invoiceRestricted(state,order,hold!==null) && (hold!==null || !unavailable(state,order,true)),
+          windowOpen && (order.payFirst || hold !== null) &&
+          !invoiceRestricted(state,order,hold!==null) && (hold!==null || (!unavailable(state,order,true) && !owner(state, order.handle))),
         payment_warning: order.payFirst ? "This invoice does not reserve the name. Another buyer may pay first; if that happens, your payment is refunded less the refund fee." : null,
         quote_expires_at: order.quotedAt === null ? null : order.quotedAt + 900,
         hold_expires_at: hold?.until ?? null,

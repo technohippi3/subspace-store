@@ -1,7 +1,7 @@
 import {test,type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {createServer} from 'node:http';
+import {createServer,get} from 'node:http';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -13,7 +13,7 @@ import {DurableStore} from '../../src/storage/store.ts';
 import {FileJournal} from '../../src/storage/journal.ts';
 import {SalesStore} from '../../src/application/store.ts';
 import {serve} from '../../src/application/http.ts';
-import {fixture,payment,type Fixture} from './application-fixture.ts';
+import {fixture,payment,script,type Fixture} from './application-fixture.ts';
 import {NativeArtifacts,CertificateExports,ExportError,externalOrigin,digest} from '../../src/application/certificate-export.ts';
 import {exportBrowserRoute} from '../../src/application/certificate-export-http.ts';
 const run=<A,E>(e:Effect.Effect<A,E>)=>Effect.runPromise(e);
@@ -25,7 +25,7 @@ assert.equal(digest(message), '4a5594d12688904c57ff21cf8e16c8ce593c96f8a4f04a3ac
 const rootZone=proof.zones.find(z=>z.handle==='@test10000')!,zone=proof.zones.find(z=>z.handle==='five@test10000')!;
 const entry={entry:'1'.repeat(32),root:rootZone.commitment_root,oids:['o1']},arm={...entry,delegate:'d'.repeat(64)+':0'};
 function expectedError(code:number){return (error:unknown)=>error instanceof ExportError&&error.code===code;}
-interface World {f:Fixture;store:SalesStore;token:string;clock:{now:number};artifacts:NativeArtifacts;service:CertificateExports;options:ConstructorParameters<typeof CertificateExports>[0];url:string;packet:(revision?:number)=>unknown;facts:(height?:number,rootHeight?:number|null)=>{txid:string;tipHeight:number;tipHash:string;minedHeight:number;rootHeight:number|null;anchorHeight:number};reopen:()=>CertificateExports}
+interface World {buyerUrl:string;f:Fixture;store:SalesStore;token:string;clock:{now:number};artifacts:NativeArtifacts;service:CertificateExports;options:ConstructorParameters<typeof CertificateExports>[0];url:string;packet:(revision?:number)=>unknown;facts:(height?:number,rootHeight?:number|null)=>{txid:string;tipHeight:number;tipHash:string;minedHeight:number;rootHeight:number|null;anchorHeight:number};reopen:()=>CertificateExports}
 async function world<A>(t:TestContext,callback:(w:World)=>Promise<A>){
  const f=fixture(t);f.node.tip=4680;const tipHash=anchors[0].block.hash;
  f.adapters.snapshot=()=>Effect.succeed({tip:f.node.tip,tipHash,outputs:structuredClone(f.node.outputs)});f.adapters.certificateChain=()=>Effect.succeed(true);
@@ -40,7 +40,7 @@ async function world<A>(t:TestContext,callback:(w:World)=>Promise<A>){
   const buyer=yield*serve(store,0,service);
   const server=createServer(async(req,res)=>{if(await exportBrowserRoute(service,req,res))return;const upstream=await fetch(buyer.url+req.url,{...(req.method?{method:req.method}:{}),redirect:'manual'});res.writeHead(upstream.status,Object.fromEntries(upstream.headers));res.end(Buffer.from(await upstream.arrayBuffer()));});
   yield*Effect.promise(()=>new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve)));t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();}));const address=server.address();if(!address||typeof address==='string')throw Error('no listener');const url='http://127.0.0.1:'+address.port;
-  return yield*Effect.promise(()=>callback({f,store,token:link.token,clock,artifacts,get service(){return service;},options,url,packet,facts,reopen(){service=new CertificateExports(options);return service;}}));
+  return yield*Effect.promise(()=>callback({buyerUrl:buyer.url,f,store,token:link.token,clock,artifacts,get service(){return service;},options,url,packet,facts,reopen(){service=new CertificateExports(options);return service;}}));
  })));
 }
 function privateHeaders(response:Response){assert.equal(response.headers.get('cache-control'),'no-store');assert.equal(response.headers.get('referrer-policy'),'no-referrer');assert.match(response.headers.get('content-security-policy')!,/script-src 'none'/);assert.match(response.headers.get('content-security-policy')!,/frame-ancestors 'none'/);}
@@ -79,13 +79,26 @@ test('O163: finality loss withdraws current exports and a new verification revis
  const fresh=await w.service.issue(w.token,'spacecert-v1');assert((await w.service.download(fresh.token,'spacecert-v1')).bytes.length>0);
 }));
 test('O164: configured trusted origin controls QR URLs despite malicious Host and forwarding headers',async (t)=>world(t,async w=>{
+ const handle='extra@test10000';
+ await run(w.store.listName(handle,10000));
+ const requested=await run(w.store.request({handle,script_pubkey:script}));
+ const path='/o/'+requested.token;
+ const html=await new Promise<string>((resolve,reject)=>{
+  get(w.buyerUrl+path,{headers:{Host:'attacker.example','X-Forwarded-Host':'attacker.example','X-Forwarded-Proto':'http'}},res=>{
+   let body='';res.on('data',chunk=>{body+=chunk;});res.on('end',()=>resolve(body));
+  }).on('error',reject);
+ });
+ const trusted=w.options.origin+path;
+ assert(html.includes('id="order_link" href="'+trusted+'">'+trusted+'</a>'));
+ assert.doesNotMatch(html,/attacker\.example/);
  const cap=await w.service.issue(w.token,'spacemsg-0.4.4');const response=await fetch(w.url+'/c/'+cap.token+'/manifest.json',{headers:{Host:'attacker.example','X-Forwarded-Host':'attacker.example','X-Forwarded-Proto':'http',Forwarded:'host=attacker.example;proto=http'}});privateHeaders(response);const manifest=await response.json() as {url:string};assert.equal(manifest.url,'https://certificates.example.test/c/'+cap.token+'/certificate.spacemsg');assert(!JSON.stringify(manifest).includes(w.token));
  const qr=await w.service.qr(cap.token);assert.match(qr,/<svg/);assert.doesNotMatch(qr,/<script|<image|href=|attacker.example/);
  for(const origin of ['', 'http://public.example','https://user:pass@example.test','https://example.test/path','https://example.test/?x=1','https://example.test/#fragment','javascript:alert(1)'])assert.throws(()=>externalOrigin(origin),expectedError(503));
  assert.equal(externalOrigin('http://127.0.0.1:1234',{allowLoopbackHttp:true}),'http://127.0.0.1:1234');
 }));
 test('O165: browser form creates a bounded certificate-only QR view while preserving the binary order route',async (t)=>world(t,async w=>{
- const order=await fetch(w.url+'/o/'+w.token);assert.match(await order.text(),/id="native-exports"/);
+ const order=await fetch(w.url+'/o/'+w.token);
+ assert.match(await order.text(),/class="btn" id="native-exports".*<details id="advanced-certificate">.*id="certificate"/);
  const choose=await fetch(w.url+'/o/'+w.token+'/exports');assert.equal(choose.status,200);privateHeaders(choose);
  const created=await fetch(w.url+'/o/'+w.token+'/exports',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'profile=spacecert-v1'});assert.equal(created.status,303);privateHeaders(created);assert.match(created.headers.get('location')!,/^\/c\/[A-Za-z0-9_-]{43}\/view$/);
  const view=await fetch(w.url+created.headers.get('location')!);assert.equal(view.status,200);assert(!((await view.text()).includes(w.token)));

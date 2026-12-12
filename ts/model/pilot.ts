@@ -3,7 +3,7 @@
 export type State = "quoted" | "converted" | "issuing" | "cancelled" | "refund_due";
 export interface Order {
   id: number; sequence: number; handle: string; quotedPrice: number; price: number; quotedAt: number;
-  payFirst: boolean; state: State; seenHeight: number | null;
+  payFirst: boolean; detected: boolean; state: State; seenHeight: number | null;
   acquiredHeight: number | null; everConverted: boolean; released: boolean;
 }
 export interface Payment { id: string; order: number; sats: number; confirmations: number }
@@ -64,6 +64,12 @@ export class Pilot {
     return this.data.orders.find(o => o.handle === handle &&
       (o.state === "converted" || o.state === "issuing" || this.active(o)));
   }
+  // Pilot quotes here are acknowledged and the catalog has no withdrawal policy.
+  paymentRequestOpen(id: number): boolean {
+    const order = this.mutable(id);
+    if (order.state !== "quoted" || order.detected || this.data.now >= order.quotedAt + 900) return false;
+    return this.active(order) || (order.payFirst && !this.owner(order.handle));
+  }
   exposure(): number {
     const confirmed = this.data.payments.filter(p => p.confirmations >= 1)
       .reduce((sum, p) => sum + p.sats, 0) - Object.values(this.data.refunded).reduce((sum, value) => sum + value, 0);
@@ -85,7 +91,7 @@ export class Pilot {
     const open = this.data.orders.filter(o => this.active(o)).length;
     const payFirst = ration >= 2 || open >= 10 || this.exposure() + price > this.data.limit;
     const order: Order = { id: this.data.nextId++, sequence: creationSequence, handle, quotedPrice: price, price,
-      quotedAt: this.data.now, payFirst, state: "quoted", seenHeight: null,
+      quotedAt: this.data.now, payFirst, detected: false, state: "quoted", seenHeight: null,
       acquiredHeight: null, everConverted: false, released: payFirst };
     this.data.orders.push(order);
     if (!payFirst) this.data.holds.push({ order: order.id, at: this.data.now, converted: false });
@@ -115,6 +121,7 @@ export class Pilot {
     this.data.tip = tip;
     this.data.payments = copy(payments);
     for (const order of this.data.orders) {
+      if (this.sum(order, 0) > 0) order.detected = true;
       if (!order.payFirst && order.state === "quoted" && order.seenHeight === null &&
           now < order.quotedAt + 900 && this.sum(order, 0) > 0) order.seenHeight = tip;
       if (order.state === "quoted" && !this.active(order)) order.released = true;

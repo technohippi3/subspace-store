@@ -64,7 +64,8 @@ export function serve(store: SalesStore, port = 0, certificateExports?:Certifica
         try {
           const path = request.url ?? "", method = request.method;
           if(certificateExports&&await exportBrowserRoute(certificateExports,request,response))return;
-          const checkout = checkoutRoute(store, request,certificateExports!==undefined);
+          const checkout = checkoutRoute(store, request, certificateExports !== undefined,
+            certificateExports ? { origin: certificateExports.origin } : {});
           if (checkout) {
             sendCheckout(response, await Effect.runPromise(checkout, { signal: controller.signal }));
             return;
