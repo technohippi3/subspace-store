@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { fixture } from "./application-fixture.ts";
 import { FileControllerJournal, RemoteControllerJournal } from "../../src/controller/journal.ts";
-import { submitProof } from "../../src/controller/prover.ts";
+import { pollProver, retrieveProverReceipt, submitProof } from "../../src/controller/prover.ts";
 
 const exec = promisify(execFile), jobId = "11111111-2222-4333-8444-555555555555", jobId2 = "22222222-3333-4444-8555-666666666666";
 function child(root: string, mode: string, origin: string, kind = "step") {
@@ -581,4 +581,74 @@ test("TypeScript prover expired ownership precedes submission journal inspection
   assert.equal(existsSync(path) ? readFileSync(path, "utf8") : "", before); assert.equal(server.submissions, 0);
   const result = await submitProof(journal, port, identity, input, lock, { active: () => true });
   assert.equal(result.jobId, jobId); assert.equal(server.submissions, 1);
+});
+
+test("prover rejects mismatched status evidence before reporting it or collecting a receipt", async t => {
+  const f = fixture(t), seed = writeLegacy(f.root, "http://127.0.0.1:1", true);
+  const identity = { ...seed.identity, kind: "step" as const };
+  const journal = new FileControllerJournal(join(f.root, "prover-journal"), "prover");
+  let pulls = 0;
+  for (const change of [{ job_id: jobId2 }, { job_type: "fold" }, { status: "unknown" }, { error: 1 }]) {
+    const port = {
+      async submit() { throw Error("unexpected submission"); },
+      async job() { return { job_id: jobId, job_type: "step", status: "complete", ...change }; },
+      async receipt() { pulls++; return null; },
+    };
+    await assert.rejects(pollProver(journal, port, identity), /invalid prover job status/);
+    await assert.rejects(retrieveProverReceipt(journal, port, identity, join(f.root, "lock")), /invalid prover job status/);
+  }
+  assert.equal(pulls, 0);
+  assert.equal(journal.entries().length, 3);
+});
+
+test("prover requires its own durable dispatch and receipt claims before irreversible calls", async t => {
+  const f = fixture(t), seed = writeLegacy(f.root, "http://127.0.0.1:1", false, "full", false);
+  const identity = { ...seed.identity, kind: "step" as const };
+  const dir = join(f.root, "prover-journal"), lock = join(f.root, "lock");
+  let submits = 0, pulls = 0;
+  const port = {
+    async submit() { submits++; return jobId; },
+    async job() { return { job_id: jobId, job_type: "step", status: "complete" }; },
+    async receipt() { pulls++; return Buffer.from("opaque fixture receipt"); },
+  };
+  const journal = new FileControllerJournal(dir, "prover");
+  // Simulate a journal that acknowledges a claim but loses it before readback.
+  journal.appendEvent = () => {};
+  const input = Buffer.from("fixture proof input");
+  await assert.rejects(submitProof(journal, port, identity, input, lock), /dispatch claim was not confirmed/);
+  assert.equal(submits, 0);
+  const reopened = new FileControllerJournal(dir, "prover");
+  await submitProof(reopened, port, identity, input, lock);
+  await assert.rejects(retrieveProverReceipt(journal, port, identity, lock), /receipt claim was not confirmed/);
+  assert.equal(pulls, 0);
+  const append = reopened.appendEvents.bind(reopened);
+  reopened.appendEvents = events => {
+    if (!events.some(event => event.kind === "prover_receipt")) append(events);
+  };
+  await assert.rejects(retrieveProverReceipt(reopened, port, identity, lock), /receipt was not confirmed/);
+  const after = await retrieveProverReceipt(new FileControllerJournal(dir, "prover"), port, identity, lock);
+  assert.equal(after.ready, false);
+  assert.equal(after.state.receiptUncertain, true);
+  assert.equal(submits, 1);
+  assert.equal(pulls, 1);
+});
+
+test("a completed lookup cannot authorize the pull of a different restored job", async t => {
+  const f = fixture(t), seed = writeLegacy(f.root, "http://127.0.0.1:1", true);
+  const journal = new FileControllerJournal(join(f.root, "prover-journal"), "prover");
+  const original = journal.entries();
+  let pulls = 0;
+  const port = {
+    async submit() { throw Error("unexpected submission"); },
+    async job(id: string) {
+      assert.equal(id, jobId);
+      journal.entries = () => original.map(row => row.kind === "prover_acceptance" ? { ...row, job_id: jobId2 } : row);
+      return { job_id: id, job_type: "step", status: "complete" };
+    },
+    async receipt() { pulls++; return null; },
+  };
+  await assert.rejects(retrieveProverReceipt(journal, port, { ...seed.identity, kind: "step" }, join(f.root, "lock")),
+    /prover job changed during status lookup/);
+  assert.equal(journal.entries().length, 3);
+  assert.equal(pulls, 0);
 });

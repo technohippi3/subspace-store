@@ -1,9 +1,9 @@
 # Prover recovery task
 
 This is the separate prover-ownership task required before the TypeScript
-controller can replace the Python reference. It is a task definition and
-provider evidence assessment, not an implemented capability and not permission
-to submit, repeat or bill proving work.
+controller can replace the Python reference. The local fixtures cover
+submission ownership and receipt recovery. This assessment grants no
+permission to submit, repeat or bill proving work.
 
 ## Provider evidence at the pinned build
 
@@ -36,6 +36,37 @@ after provider restart or after receipt collection.
 The pipeline's `proving_job_active` flag is a local `subs` cache fact. It is
 not provider acceptance evidence and cannot resolve a lost submission reply.
 
+### Local source and patch review
+
+At the pinned revision, `prover/src/server.rs` sets a 512 MiB request
+body limit and can require bearer authentication on every route, including
+health. It assigns a fresh UUID to each accepted step or fold job. Neither
+the deployment endpoint's authentication nor proxy limits follow from this
+source. The attended runner limits submitted input to 16 MiB and receipt
+recovery to 32 MiB independently. A larger destructive response can leave
+a receipt claim unresolved.
+
+In `subs/src/routes/proving.rs`, `push_to_prover` stores the returned ID
+after the response. In `subs/src/background.rs`, `poll_job` drops that key
+on a 404. Treat the controller journal as the source of submission ownership.
+Restoring that journal intact is a prerequisite. If it is missing or rolled
+back, stop and reconcile with the provider. An empty history cannot prove
+that the provider never accepted a job.
+
+The U1(b), fabric seed and loopback patches applied together to a disposable
+copy of the pin. With Rust 1.94.1 the locked `subs-core` library run of
+`attach::tests` passed all seven tests. The patch adds
+`POST /spaces/{space}/commit/txid`. Repeating the stored ID succeeds and
+a different stored ID conflicts. For a new attachment, `core/src/attach.rs`
+requires a synced chain view, the matching local root and height, and a
+unique transaction committing that space and root in the indexed block.
+Conflicting wallet evidence refuses attachment. This checks the decision
+function only. The six locked `subs-prover` progress tests passed locally.
+They cover progress accounting and provide no evidence of job persistence.
+Deployment still requires review of U1(b), an approved
+build and recovery against the intended nodes. None of these patches
+changes job durability or receipt consumption.
+
 ## TypeScript implementation status
 
 `ts/src/controller/prover.ts` implements the journal-backed ownership kernel
@@ -64,6 +95,14 @@ nor a known job ID permits another submission. Provider acceptance and journal
 acknowledgment are separate outcomes: a durable acceptance recovers by job ID
 even if its journal reply was lost, while a dispatch without durable acceptance
 continues to block replacement.
+
+The runner validates the returned ID, job type and status on ordinary
+polls and before collecting receipts. A changed job during lookup stops
+collection. Submission and collection each require readback of the exact
+claim just written. A completed receipt must read back with the expected
+job, claim, length and digest before the runner reports it ready. A missing
+completion after a pull leaves a surviving claim uncertain. Fixture tests
+drop acknowledged writes and check the provider call counts on reopen.
 
 The kernel also has a narrow destructive receipt-retrieval slice. It first
 uses the known job ID for a non-destructive status lookup and does not create

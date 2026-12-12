@@ -243,9 +243,11 @@ export async function submitProof(journal: ControllerJournal, provider: ProverPr
     if (current.jobId || current.uncertain || current.dispatch) return { current, acquired: false };
     const recorded = current.operation ?? operation;
     if (!current.operation) journal.appendEvent("prover_operation", { version: 1, operation, identity: identity as unknown as Json });
-    journal.appendEvent("prover_dispatch", { version: 1, operation: recorded, claimant,
-      dispatch: sha256(`${recorded}:${claimant}:dispatch`) });
+    const dispatch = sha256(`${recorded}:${claimant}:dispatch`);
+    journal.appendEvent("prover_dispatch", { version: 1, operation: recorded, claimant, dispatch });
     current = inspectProver(journal, identity);
+    if (current.operation !== recorded || current.dispatch !== dispatch || current.jobId)
+      refuse("prover dispatch claim was not confirmed", "unavailable");
     return { current, acquired: true };
   });
   if (!state.acquired) return state.current;
@@ -274,10 +276,12 @@ export async function pollProver(journal: ControllerJournal, provider: ProverPro
   requireOwnership(ownership);
   try { value = await provider.job(state.jobId, proofIdentity(identity)); }
   catch { return { state, known: true as const, missing: false as const, lookupUnavailable: true as const }; }
-  return value === null ? { state, known: true as const, missing: true as const } :
-    { state, known: true as const, missing: false as const, value };
+  requireOwnership(ownership);
+  if (value === null) return { state, known: true as const, missing: true as const };
+  validatedJobStatus(value, state.jobId, identity);
+  return { state, known: true as const, missing: false as const, value };
 }
-function completeJobStatus(value: unknown, jobId: string, identity: ProofIdentity): string {
+function validatedJobStatus(value: unknown, jobId: string, identity: ProofIdentity): string {
   if (!value || typeof value !== "object" || Array.isArray(value)) refuse("invalid prover job status", "invalid");
   const row = value as Record<string, unknown>;
   if (row.job_id !== jobId || row.job_type !== identity.kind || typeof row.status !== "string" ||
@@ -314,20 +318,24 @@ export async function retrieveProverReceipt(journal: ControllerJournal, provider
   catch { return receiptResult(initial, false, null, { lookupUnavailable: true }); }
   requireOwnership(ownership);
   if (value === null) return receiptResult(initial, false, null, { missing: true });
-  const status = completeJobStatus(value, initial.jobId, identity);
+  const status = validatedJobStatus(value, initial.jobId, identity);
   if (status !== "complete") return receiptResult(initial, false, status);
   const claimant = randomUUID().replaceAll("-", "");
   const claim = withClaimLock(lockPath, () => {
     requireOwnership(ownership);
     let current = inspectProver(journal, identity);
+    if (current.operation !== initial.operation || current.dispatch !== initial.dispatch || current.jobId !== initial.jobId)
+      refuse("prover job changed during status lookup", "unavailable");
     if (!current.jobId || current.receipt || current.receiptClaim || current.receiptUncertain) return { current, acquired: false };
     const recorded = current.operation;
     if (!recorded) refuse("missing prover operation history", "invalid");
     if (!journal.canAppendEvents(receiptCapacityEvents(recorded, current.jobId, claimant)))
       refuse("insufficient controller journal capacity for prover receipt", "unavailable");
-    journal.appendEvent("prover_receipt_claim", { version: 1, operation: recorded, job_id: current.jobId, claimant,
-      claim: sha256(`${recorded}:${current.jobId}:${claimant}:receipt`) });
+    const expected = sha256(`${recorded}:${current.jobId}:${claimant}:receipt`);
+    journal.appendEvent("prover_receipt_claim", { version: 1, operation: recorded, job_id: current.jobId, claimant, claim: expected });
     current = inspectProver(journal, identity);
+    if (current.receiptClaim !== expected || current.jobId !== initial.jobId || current.receipt)
+      refuse("prover receipt claim was not confirmed", "unavailable");
     return { current, acquired: true };
   });
   if (!claim.acquired) return receiptResult(claim.current, !!claim.current.receipt, status);
@@ -365,5 +373,9 @@ export async function retrieveProverReceipt(journal: ControllerJournal, provider
     if (!latest.receiptClaim || latest.receiptClaim !== current.receiptClaim) refuse("missing prover receipt claim history", "invalid");
     journal.appendEvents(events);
   });
-  return receiptResult(inspectProver(journal, identity), true, status);
+  const saved = inspectProver(journal, identity);
+  if (saved.receiptClaim !== current.receiptClaim || saved.receipt?.jobId !== jobId ||
+      saved.receipt.bytes !== bytes.length || saved.receipt.digest !== sha256(bytes))
+    refuse("prover receipt was not confirmed", "unavailable");
+  return receiptResult(saved, true, status);
 }
