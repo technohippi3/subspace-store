@@ -1,3 +1,4 @@
+import { type RpcClientPeer, HttpRpcPeer, captureTransaction, coreTransactionAbsent, delegateSpend, spacedCommitment, transactionBlock } from "../controller/chain-rpc.ts";
 import { execFile } from "node:child_process";
 import { SINGLE_USE } from "../http-client.ts";
 import { createHash } from "node:crypto";
@@ -13,7 +14,6 @@ import { RecoveryCommand, backendReference, sameBackend, type RecoveryBackendRef
 import type { Json } from "../storage/codec.ts";
 import type { RecoveryInventory, RecoveryStatement } from "../application/reconciliation-records.ts";
 import { proofHash } from "../application/reconciliation-records.ts";
-import { carriesCommitmentRoot } from "../bitcoin/commitment.ts";
 import type { RuntimeConfig } from "./config.ts";
 
 const executeFile = promisify(execFile);
@@ -43,9 +43,7 @@ function required(value: unknown, message: string): Record<string, unknown> {
   const row = object(value, message); return row;
 }
 
-export interface RpcClientPeer {
-  call(method: string, ...params: unknown[]): Promise<unknown> | unknown;
-}
+export type { RpcClientPeer } from "../controller/chain-rpc.ts";
 
 export interface SubsClientPeer {
   get(path: string): Promise<unknown> | unknown;
@@ -101,34 +99,6 @@ function readHost(file: string, runtime: RuntimeConfig): RunnerHost {
   return backend ? { ...host, recovery_backend: backend } : host;
 }
 
-class Rpc {
-  private n = 0;
-  private readonly url: string; private readonly cookiePath: string;
-  constructor(url: string, cookiePath: string) { this.url = url; this.cookiePath = cookiePath; }
-  async call(method: string, ...params: unknown[]): Promise<unknown> {
-    const cookie = readFileSync(this.cookiePath, "utf8").trim();
-    if (cookie.length > 4096 || !/^[^:\s]+:[^\s]+$/.test(cookie)) fail("RPC credential shape invalid");
-    const id = ++this.n;
-    const response = await fetch(this.url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
-      headers: { ...SINGLE_USE, "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(cookie).toString("base64") },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
-    const text = await response.text();
-    if (text.length > 16 * 1024 * 1024) fail("RPC response exceeds bounds");
-    const row = object(JSON.parse(text), "invalid RPC response") as { id?: unknown; result?: unknown; error?: unknown };
-    if (row.id !== id) fail("RPC response identity differs");
-    if (row.error !== null && row.error !== undefined) {
-      const error = object(row.error), code = error.code, message = error.message;
-      const failure = new Error(`RPC ${method} rejected`) as Error & { rpcCode?: unknown; rpcMessage?: unknown };
-      failure.rpcCode = code; failure.rpcMessage = message; throw failure;
-    }
-    if (!response.ok || !("result" in row)) fail("RPC response invalid");
-    return row.result;
-  }
-}
-function rpcAbsent(error: unknown): boolean {
-  const row = error as { rpcCode?: unknown; rpcMessage?: unknown };
-  return row.rpcCode === -5 && typeof row.rpcMessage === "string" && row.rpcMessage.startsWith("No such mempool or blockchain transaction");
-}
 async function subsRequest(base: string, path: string, body?: unknown, absent = false): Promise<unknown> {
   const response = await fetch(base.replace(/\/$/, "") + path, { method: body === undefined ? "GET" : "POST", redirect: "error",
     headers: body === undefined ? SINGLE_USE : { ...SINGLE_USE, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -299,12 +269,12 @@ async function selectSnapshot(host: RunnerHost, pendingSnapshot: string | null, 
   return { directory, validated: validateSnapshot(directory, inventory, controllerPosition) };
 }
 
-async function onBestChain(core: Rpc, hash: unknown): Promise<boolean> {
+async function onBestChain(core: HttpRpcPeer, hash: unknown): Promise<boolean> {
   if (!hex(hash)) return false;
   try { const header = object(await core.call("getblockheader", hash)); return integer(header.confirmations) && header.confirmations >= 1; }
   catch { return false; }
 }
-async function requireNetworks(host: RunnerHost, inventory: RecoveryInventory, subs: boolean, clients: { core: Rpc; spaced: Rpc }): Promise<void> {
+async function requireNetworks(host: RunnerHost, inventory: RecoveryInventory, subs: boolean, clients: { core: HttpRpcPeer; spaced: HttpRpcPeer }): Promise<void> {
   const btc = object(await clients.core.call("getblockchaininfo")), sp = object(await clients.spaced.call("getserverinfo"));
   const want = host.network === "mainnet" ? "main" : "regtest";
   if (btc.chain !== want) fail("bitcoind is on another network");
@@ -323,20 +293,6 @@ async function requireNetworks(host: RunnerHost, inventory: RecoveryInventory, s
   }
 }
 
-function positiveTransaction(raw: unknown, candidate: string, delegate: string, root: string): boolean {
-  const tx = object(raw), [txid, vout] = delegate.split(":"), inputs = tx.vin, outputs = tx.vout;
-  if (tx.txid !== candidate || !Array.isArray(inputs) || !Array.isArray(outputs)) fail("invalid broadcast readback evidence");
-  const spends = (inputs as unknown[]).map(value => {
-    const input = object(value, "invalid transaction input");
-    if (!hex(input.txid) || !integer(input.vout)) fail("invalid transaction input");
-    return input.txid === txid && input.vout === Number(vout);
-  }).some(Boolean);
-  for (const outputValue of outputs as unknown[]) {
-    const output = object(outputValue, "invalid transaction output"), script = object(output.scriptPubKey, "invalid transaction output script").hex;
-    if (typeof script !== "string" || !/^(?:[0-9a-f]{2})*$/.test(script)) fail("invalid transaction output script");
-  }
-  return spends && carriesCommitmentRoot(tx, root);
-}
 async function activeTransaction(core: RpcClientPeer, tx: Record<string, unknown>, candidate: string): Promise<boolean> {
   if (tx.blockhash !== undefined) {
     if (!hex(tx.blockhash)) fail("invalid transaction block identity");
@@ -353,7 +309,7 @@ async function mempoolPositive(core: RpcClientPeer, delegate: string, root: stri
   for (const candidate of pool as unknown[]) {
     if (!hex(candidate)) fail("invalid mempool transaction identity");
     const tx = await core.call("getrawtransaction", candidate, true);
-    if (positiveTransaction(tx, candidate as string, delegate, root)) positive.add(candidate as string);
+    if (delegateSpend(tx, candidate as string, delegate, root)) positive.add(candidate as string);
   }
   return positive;
 }
@@ -364,50 +320,19 @@ async function walletPositive(core: RpcClientPeer, spaced: RpcClientPeer, wallet
     if (!Array.isArray(rows)) fail("operator wallet history is malformed");
     for (const rowValue of rows as unknown[]) {
       const row = object(rowValue); if (!hex(row.txid)) fail("operator wallet history is malformed");
-      try {
-        const raw = await core.call("getrawtransaction", row.txid, true);
-        if (positiveTransaction(raw, row.txid as string, delegate, root) && await activeTransaction(core, object(raw), row.txid as string)) positive.add(row.txid as string);
-      } catch (error) { if (!rpcAbsent(error)) throw error; }
+      let raw: unknown;
+      try { raw = await core.call("getrawtransaction", row.txid, true); }
+      catch (error) { if (coreTransactionAbsent(error)) continue; throw error; }
+      if (delegateSpend(raw, row.txid as string, delegate, root) && await activeTransaction(core, object(raw), row.txid as string)) positive.add(row.txid as string);
     }
     if ((rows as unknown[]).length < 100) return positive;
   }
   return fail("operator wallet history exceeds recovery inspection limit");
 }
-async function captureSigned(core: RpcClientPeer, db: BatchDatabase, journal: ControllerJournal, b: Batch, required = false): Promise<Batch> {
+async function captureSigned(core: RpcClientPeer, db: BatchDatabase, journal: ControllerJournal, b: Batch): Promise<Batch> {
   if (!b.txid || (b.raw && b.ancestors)) return b;
-  let raw: unknown = b.raw;
-  if (!raw) {
-    try { raw = await core.call("getrawtransaction", b.txid, false); }
-    catch (error) { if (rpcAbsent(error)) { if (required) fail("captured commitment bytes unavailable"); return b; } throw error; }
-  }
-  if (typeof raw !== "string" || !/^(?:[0-9a-f]{2})+$/.test(raw)) fail("captured commitment bytes invalid");
-  const ancestors: [string, string][] = [], seen = new Set<string>();
-  const visit = async (child: string): Promise<void> => {
-    const tx = object(await core.call("getrawtransaction", child, true));
-    if (!Array.isArray(tx.vin)) fail("invalid transaction inputs");
-    for (const inputValue of tx.vin as unknown[]) {
-      const input = object(inputValue), parentValue = input.txid;
-      if (!hex(parentValue) || !integer(input.vout)) fail("invalid transaction input");
-      const parent = parentValue as string;
-      if (seen.has(parent)) continue;
-      seen.add(parent);
-      let parentTx: Record<string, unknown>;
-      try { parentTx = object(await core.call("getrawtransaction", parent, true)); }
-      catch (error) { if (rpcAbsent(error)) { if (required) fail("commitment ancestor bytes unavailable"); continue; } throw error; }
-      if (typeof parentTx.blockhash === "string") {
-        if (!await activeTransaction(core, parentTx, parent)) {
-          if (required) fail("commitment ancestor chain status unavailable");
-          continue;
-        }
-        continue;
-      }
-      await visit(parent);
-      if (typeof parentTx.hex !== "string" || !/^(?:[0-9a-f]{2})+$/.test(parentTx.hex)) fail("invalid ancestor bytes");
-      ancestors.push([parent, parentTx.hex as string]);
-    }
-  };
-  await visit(b.txid);
-  const value = db.patch(b.bid, { raw: raw as string, ancestors: JSON.stringify(ancestors) });
+  const captured = await captureTransaction(core, b.txid, b.raw) ?? fail("captured commitment bytes unavailable");
+  const value = db.patch(b.bid, { raw: captured.raw, ancestors: JSON.stringify(captured.ancestors) });
   journal.append(value);
   return value;
 }
@@ -416,7 +341,7 @@ async function positiveBroadcastEvidence(core: RpcClientPeer, spaced: RpcClientP
   // These reads preserve the reference evidence boundary. Only positive
   // delegate+root spends below authorize adoption; absence never does.
   const root = b.root as string, delegate = b.delegate_in as string;
-  await Promise.resolve().then(() => spaced.call("getcommitment", b.space, root)).catch(error => { if (!rpcAbsent(error)) throw error; return null; });
+  await spacedCommitment(spaced, b.space, root);
   await hostSubsGet(host, `/spaces/${encodeURIComponent(b.space)}/commit/status`).catch(() => null);
   const positives = await mempoolPositive(core, delegate, root);
   for (const txid of await walletPositive(core, spaced, host.controller.operator_wallet, delegate, root)) positives.add(txid);
@@ -435,7 +360,7 @@ function recordBroadcastAdoption(db: BatchDatabase, journal: ControllerJournal, 
 async function adoptBroadcast(core: RpcClientPeer, spaced: RpcClientPeer, db: BatchDatabase, journal: ControllerJournal, host: RunnerHost, b: Batch): Promise<string | null> {
   const txid = await positiveBroadcastEvidence(core, spaced, host, b);
   if (!txid) return null;
-  await captureSigned(core, db, journal, recordBroadcastAdoption(db, journal, b, txid), true);
+  await captureSigned(core, db, journal, recordBroadcastAdoption(db, journal, b, txid));
   return txid;
 }
 async function subsHolds(host: RunnerHost, inventory: RecoveryInventory, b: Batch): Promise<boolean> {
@@ -472,7 +397,7 @@ export async function reconcileBound(host: RunnerHost, inventory: RecoveryInvent
           const positive = await positiveBroadcastEvidence(clients.core, clients.spaced, host, b);
           if (positive !== known) fail(positive ? "conflicting positive broadcast readback evidence" : "adopted transaction evidence unavailable");
           if (!b.txid) b = recordBroadcastAdoption(db, journal, b, known);
-          if (!b.raw || !b.ancestors) await captureSigned(clients.core, db, journal, b, true);
+          if (!b.raw || !b.ancestors) await captureSigned(clients.core, db, journal, b);
         }
         if (!known) fail("armed transaction unknown; readback/manual recovery required");
         b = db.get(b.bid);
@@ -493,13 +418,8 @@ export async function reconcileBound(host: RunnerHost, inventory: RecoveryInvent
 }
 
 async function transactionPosition(core: RpcClientPeer, txid: string): Promise<{ height: number; depth: number } | null> {
-  let tx: Record<string, unknown>;
-  try { tx = object(await core.call("getrawtransaction", txid, true)); }
-  catch (error) { if (rpcAbsent(error)) return null; throw error; }
-  if (typeof tx.blockhash !== "string") return null;
-  if (!hex(tx.blockhash)) fail("invalid transaction block identity");
-  const header = object(await core.call("getblockheader", tx.blockhash));
-  if (!integer(header.height) || !integer(header.confirmations) || header.confirmations < 1) fail("original transaction is not active; locks retained");
+  const header = await transactionBlock(core, txid);
+  if (!header) return null;
   const chain = object(await core.call("getblockchaininfo"));
   if (!integer(chain.blocks) || (chain.blocks as number) < (header.height as number)) fail("impossible transaction position");
   return { height: header.height as number, depth: (chain.blocks as number) - (header.height as number) };
@@ -544,7 +464,7 @@ async function commitmentFacts(inventory: RecoveryInventory, clients: { core: Rp
     if (spacedTip.hash !== start.bestblockhash) continue;
     const position = await transactionPosition(clients.core, b.txid as string);
     if (position === null) await clients.core.call("getmempoolentry", b.txid);
-    const root = await Promise.resolve().then(() => clients.spaced.call("getcommitment", b.space, b.root as string)).catch(error => { if (!rpcAbsent(error)) throw error; return null; });
+    const root = await spacedCommitment(clients.spaced, b.space, b.root as string);
     const anchor = await newestAnchor(clients.spaced);
     const end = object(await clients.core.call("getblockchaininfo")), spacedEnd = object(await clients.spaced.call("getserverinfo")), endSpacedTip = object(spacedEnd.tip);
     if (end.blocks !== start.blocks || end.bestblockhash !== start.bestblockhash || endSpacedTip.hash !== start.bestblockhash) continue;
@@ -600,7 +520,7 @@ export async function boundStatement(
   const spaces: RecoveryStatement["spaces"] = [];
   for (const space of inventory.spaces) {
     const pipe = object(await hostSubsGet(host, `/spaces/${encodeURIComponent(space)}/pipeline`));
-    const chainValue = await Promise.resolve().then(() => clients.spaced.call("getcommitment", space)).catch(error => { if (!rpcAbsent(error)) throw error; return null; });
+    const chainValue = await spacedCommitment(clients.spaced, space);
     const chain = chainValue === null ? null : object(chainValue), chainRoot = chain && hex(chain.state_root) ? chain.state_root : null;
     const rootValue = pipe.root === null || pipe.root === undefined ? null : pipe.root, subsTxidValue = pipe.txid === null || pipe.txid === undefined ? null : pipe.txid;
     if (rootValue !== null && !hex(rootValue)) fail("invalid restored subs root");
@@ -637,7 +557,7 @@ export async function boundStatement(
     tipHeight: inventory.tipHeight, tipHash: inventory.tipHash, entries: rows, spaces };
 }
 
-async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, command: RecoveryCommand | undefined, clients: { core: Rpc; spaced: Rpc }): Promise<void> {
+async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, command: RecoveryCommand | undefined, clients: { core: HttpRpcPeer; spaced: HttpRpcPeer }): Promise<void> {
   const pendingValue = db.pendingRecovery();
   if (!pendingValue) fail("controller recovery was not established");
   const pending = pendingValue!;
@@ -687,7 +607,7 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
       db.beginRecovery(journalEvidence(initialEntries));
       pending = db.pendingRecovery();
     }
-    const clients = { core: new Rpc(host.bitcoind.url, host.bitcoind.cookie_file), spaced: new Rpc(host.spaced.url, host.spaced.cookie_file) };
+    const clients = { core: new HttpRpcPeer(host.bitcoind.url, host.bitcoind.cookie_file), spaced: new HttpRpcPeer(host.spaced.url, host.spaced.cookie_file) };
     if (pending) {
       await restoreSubs(host, inventory, db, journal, command, clients);
       if (!(pending.replayed_at && pending.reconciled_at)) restoreControllerJournalOwned(db, journal);

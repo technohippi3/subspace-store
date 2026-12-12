@@ -29,7 +29,9 @@ import { ControllerError } from "../../src/controller/errors.ts";
 import { RecoveryInventoryRegistry } from "../../src/controller/host.ts";
 import { BoundController } from "../../src/controller/issuance.ts";
 import { FileControllerJournal, latest } from "../../src/controller/journal.ts";
-import type { CapturedTransaction, ControllerPorts } from "../../src/controller/ports.ts";
+import { HttpRpcPeer, type RpcClientPeer } from "../../src/controller/chain-rpc.ts";
+import { buildHostControllerPorts } from "../../src/controller/host-adapters.ts";
+import type { ControllerPorts } from "../../src/controller/ports.ts";
 import { batch as validBatch, type Batch } from "../../src/controller/records.ts";
 import {
   RecoveryHostController,
@@ -53,6 +55,92 @@ const executeFile = promisify(execFile);
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 const scoped = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
+
+const absentMessage = "No such mempool or blockchain transaction";
+const absentTransaction = () => Object.assign(Error("RPC getrawtransaction rejected"), { rpcCode: -5, rpcMessage: absentMessage });
+
+function recoveryPorts(root: string, peer: RpcClientPeer) {
+  const url = "http://127.0.0.1:1";
+  const node = { url, cookie_file: join(root, "cookie") };
+  const subs = { get: () => { throw Error("unused"); }, post: () => { throw Error("unused"); } };
+  return buildHostControllerPorts({
+    store: { url, operator_token_file: join(root, "token"), db: join(root, "store"), journal_dir: root },
+    controller: { dir: root, journal_dir: root, operator_wallet: "fixture", snapshot_dir: join(root, "snapshots") },
+    bitcoind: node, spaced: node, relay: { url }, verifier: "/bin/false",
+    subs: { url, data_dir: root, start_command: ["/bin/false"], stop_command: ["/bin/false"], capabilities: { attach_txid: true } },
+  }, { btc: peer, spaced: peer, subs, subsRead: subs });
+}
+
+test("O98: host readback binds the candidate, delegate outpoint and encoded commitment root", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "controller-readback-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = "a".repeat(64), input = "b".repeat(64), commitment = "c".repeat(64);
+  let script = "6a5220" + commitment, txid = id;
+  const readback = recoveryPorts(root, {
+    call(method) {
+      if (method === "getrawmempool") return [id];
+      if (method === "walletlisttransactions") return [{ txid: id }];
+      assert.equal(method, "getrawtransaction");
+      return { txid, vin: [{ txid: input, vout: 2 }], vout: [{ scriptPubKey: { hex: script } }] };
+    },
+  }).readback!;
+  const mempool = () => run(readback.mempoolSpendWithRoot(input + ":2", commitment));
+  const wallet = () => run(readback.walletSpendWithRoot(input + ":2", commitment));
+  assert.deepEqual(await mempool(), { txid: id, location: "mempool" });
+  assert.equal((await wallet())[0]?.rootSeen, true);
+  assert.equal(await run(readback.mempoolSpendWithRoot(input + ":1", commitment)), null);
+  script = "6a20" + commitment;
+  assert.equal((await mempool())?.location, "mempool_spend_without_root");
+  assert.equal((await wallet())[0]?.rootSeen, false);
+  txid = input;
+  await assert.rejects(mempool(), /invalid broadcast readback evidence/);
+  await assert.rejects(wallet(), /invalid broadcast readback evidence/);
+});
+
+test("A15: host readback distinguishes typed Core absence from index, transport and spaced errors", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "controller-rpc-"));
+  const cookie = join(root, "cookie");
+  writeFileSync(cookie, "fixture:local");
+  let code = -5, message = absentMessage, wrongId = false, oversized = false, empty = false;
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { id } = JSON.parse(body);
+    if (oversized) res.setHeader("content-length", 16 * 1024 * 1024 + 1);
+    res.end(JSON.stringify({ id: wrongId ? id + 1 : id, ...(empty ? { result: null } : { error: { code, message } }) }));
+  });
+  t.after(() => { server.close(); server.closeAllConnections(); rmSync(root, { recursive: true, force: true }); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const peer = new HttpRpcPeer("http://127.0.0.1:" + address.port, cookie);
+  const ports = recoveryPorts(root, peer);
+  const position = () => run(ports.rebroadcast!.transactionPosition("a".repeat(64)));
+  const commitment = () => run(ports.readback!.onchainCommitment("@a", "e".repeat(64)));
+  await assert.rejects(peer.call("getrawtransaction"), { rpcCode: -5, rpcMessage: absentMessage });
+  assert.equal(await position(), null);
+  await assert.rejects(commitment(), /RPC getcommitment rejected/);
+  empty = true;
+  assert.equal(await commitment(), null);
+  await assert.rejects(position(), /invalid RPC response/);
+  empty = false;
+  for (message of ["Block not found", "No such mempool transaction. Use -txindex or provide a block hash",
+    "No such mempool transaction. Blockchain transactions are still in the process of being indexed"]) {
+    await assert.rejects(position(), /RPC getrawtransaction rejected/);
+  }
+  message = absentMessage + ". Use gettransaction for wallet transactions.";
+  assert.equal(await position(), null);
+  code = -1;
+  await assert.rejects(position(), /RPC getrawtransaction rejected/);
+  code = -5;
+  wrongId = true;
+  await assert.rejects(position(), /identity differs/);
+  wrongId = false;
+  oversized = true;
+  await assert.rejects(position(), /byte bound/);
+  const untyped = recoveryPorts(root, { call: () => { throw Error(absentMessage); } });
+  await assert.rejects(run(untyped.rebroadcast!.transactionPosition("a".repeat(64))), /No such mempool/);
+});
 
 test("A15: unconfirmed commitment ancestors are journaled parents-first and rebroadcast before the commitment", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "controller-recovery-a15-"));
@@ -98,23 +186,32 @@ test("A15: unconfirmed commitment ancestors are journaled parents-first and rebr
   const raws: Record<string, string> = { [t0]: "02" + t0, [t2]: raw2, [t3]: raw3, [t4]: raw4 };
   const sentRaw: string[] = [];
 
-  const computeAncestors = (txid: string): [string, string][] => {
-    const out: [string, string][] = [];
-    const seen = new Set<string>();
-    const visit = (cur: string) => {
-      for (const parent of vins[cur] ?? []) {
-        if (seen.has(parent)) continue;
-        seen.add(parent);
-        if (!(parent in txs)) continue;
-        const height = txs[parent];
-        if (typeof height === "number" && height > 0) continue;
-        visit(parent);
-        out.push([parent, raws[parent]!]);
+  let fault = "";
+  const host = recoveryPorts(root, {
+    call(method, ...params) {
+      const id = String(params[0]);
+      if (method === "getrawmempool") return Object.keys(txs).filter(key => txs[key] === null);
+      if (method === "sendrawtransaction") {
+        sentRaw.push(id);
+        txs[id.slice(2)] = null;
+        return id.slice(2);
       }
-    };
-    visit(txid);
-    return out;
-  };
+      if (method === "getblockheader") return { hash: id, height: 400, confirmations: 101 };
+      assert.equal(method, "getrawtransaction");
+      if (!(id in txs) || (id === t2 && fault === "absent")) throw absentTransaction();
+      if (id === t2 && fault === "transport") throw Error("lost parent read");
+      if (!params[1]) return raws[id];
+      if (id === t0) return { txid: id, blockhash: "f".repeat(64), confirmations: fault === "missing" ? undefined : 101 };
+      return {
+        txid: id === t2 && fault === "wrong" ? t3 : id,
+        hex: id === t2 && fault === "bytes" ? "a" : raws[id],
+        vin: (vins[id] ?? []).map(txid => ({
+          txid: fault === "cycle" && id === t2 ? t4 : txid,
+          vout: fault === "outpoint" ? 2 ** 32 : 0,
+        })),
+      };
+    },
+  });
 
   const runController = <A>(work: (c: BoundController) => Effect.Effect<A, unknown>): Promise<A> => {
     const ports: ControllerPorts = {
@@ -138,28 +235,9 @@ test("A15: unconfirmed commitment ancestors are journaled parents-first and rebr
       },
       delegate: () => Effect.succeed(delegate),
       broadcast: () => Effect.die("unused"),
-      capture: batch => Effect.sync((): CapturedTransaction | null => {
-        if (!batch.txid || !(batch.txid in txs)) return null;
-        return {
-          txid: batch.txid,
-          raw: raws[batch.txid]!,
-          ancestors: computeAncestors(batch.txid),
-        };
-      }),
+      capture: host.capture,
       height: () => Effect.succeed(500),
-      rebroadcast: {
-        rawMempool: () => Effect.sync(() => Object.entries(txs).filter(([, h]) => h === null).map(([id]) => id)),
-        transactionPosition: id => Effect.sync(() => {
-          const h = txs[id];
-          return typeof h === "number" ? { height: h, depth: 500 - h } : null;
-        }),
-        sendRawTransaction: rawHex => Effect.sync(() => {
-          sentRaw.push(rawHex);
-          const id = rawHex.slice(2);
-          txs[id] = null;
-          return id;
-        }),
-      },
+      rebroadcast: host.rebroadcast!,
     };
     return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const c = yield* BoundController.open(
@@ -170,6 +248,19 @@ test("A15: unconfirmed commitment ancestors are journaled parents-first and rebr
     })));
   };
 
+  for (fault of ["transport", "absent", "missing", "wrong", "bytes", "cycle", "outpoint"]) {
+    await assert.rejects(runController(c => c.captureBytes("b4")), /commitment capture unavailable/);
+    const db = new BatchDatabase(dbPath);
+    const saved = db.get("b4");
+    db.close();
+    for (const row of [saved, latest(journal.entries()).get("b4")!]) {
+      assert.equal(row.txid, t4);
+      assert.equal(row.raw, null);
+      assert.equal(row.ancestors, null);
+    }
+    assert.deepEqual(sentRaw, []);
+  }
+  fault = "";
   assert.equal(await runController(c => c.captureBytes("b4")), true);
   const journaled = latest(new FileControllerJournal(journalDir, "runner").entries()).get("b4")!;
   assert.deepEqual(JSON.parse(journaled.ancestors!), [[t2, raw2], [t3, raw3]]);
@@ -250,7 +341,7 @@ function makeBatchRow(
     answer: null,
     raw: opts.raw ?? null,
     recovery_paused: 0,
-    ancestors: null,
+    ancestors: opts.raw ? "[]" : null,
     entry_key: null,
     release_failed: null,
   });
@@ -332,7 +423,7 @@ function makeRunnerWorld(t: TestContext) {
       if (method === "getrawtransaction") {
         const txid = String(params[0]);
         const verbose = Boolean(params[1]);
-        if (!(txid in txs)) throw Error("No such mempool or blockchain transaction");
+        if (!(txid in txs)) throw absentTransaction();
         if (!verbose) return "02" + txid;
         const h = txs[txid]!;
         return {
@@ -340,13 +431,13 @@ function makeRunnerWorld(t: TestContext) {
           hex: "02" + txid,
           vout: [],
           vin: (vins[txid] ?? []).map(p => ({ txid: p, vout: 0 })),
-          ...(h !== null ? { blockhash: `block-${h}` } : {}),
+          ...(h !== null ? { blockhash: h.toString(16).padStart(64, "0"), confirmations: tip - h + 1 } : {}),
         };
       }
       if (method === "getblockheader") {
         const blockHash = String(params[0]);
-        const h = Number(blockHash.split("-")[1]);
-        return { height: h, confirmations: tip - h + 1 };
+        const h = parseInt(blockHash, 16);
+        return { hash: blockHash, height: h, confirmations: tip - h + 1 };
       }
       if (method === "getblockcount") return tip;
       if (method === "sendrawtransaction") {
@@ -492,6 +583,7 @@ function makeRunnerWorld(t: TestContext) {
     };
     chain = { "@a": ROOT_B1 };
     txs = { [TXID_1]: 100 };
+    vins[TXID_3] = [TXID_1];
   };
 
   return {
@@ -966,6 +1058,7 @@ test("A18: a controller database from the earlier schema without ancestors or re
   w.txs[TXID_3] = null;
   w.txs[TXID_4] = null;
   w.vins[TXID_4] = [TXID_3, t0];
+  w.vins[TXID_3] = [t0];
   assert.equal(await c.captureBytes("b1"), true);
   assert.deepEqual(JSON.parse(c.acknowledged("b1")!.ancestors!), [[TXID_3, "02" + TXID_3]]);
 
@@ -1057,10 +1150,11 @@ function makeBoundRecoveryWorld(t: TestContext) {
       if (method === "getrawtransaction") {
         const verbose = Boolean(args[1]);
         if (!verbose) return "02" + txid;
+        if (args[0] === "d".repeat(64)) return { txid: args[0], blockhash: "e".repeat(64), confirmations: 151 };
         return {
           txid,
           hex: "02" + txid,
-          blockhash: "e".repeat(64),
+          blockhash: "e".repeat(64), confirmations: 151,
           vin: [{ txid: "d".repeat(64), vout: 0 }],
           vout: [{ scriptPubKey: { hex: "6a5220" + rootHash } }],
         };
@@ -1410,7 +1504,10 @@ async function restoreBoundaryTs(
         break;
       case "getrawtransaction": {
         const verbose = Boolean((parsed.params as unknown[] | undefined)?.[1]);
-        result = verbose ? txObj : txHex;
+        const requested = (parsed.params as unknown[])[0];
+        result = requested === delegate.split(":")[0]
+          ? { txid: requested, blockhash: "b".repeat(64), confirmations: 1 }
+          : verbose ? txObj : txHex;
         break;
       }
       case "decoderawtransaction":

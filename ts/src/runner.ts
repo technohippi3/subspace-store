@@ -1,3 +1,4 @@
+import { HttpRpcPeer } from "./controller/chain-rpc.ts";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from "node:fs";
@@ -872,34 +873,6 @@ export class Runner {
       log,
       recovery: await this.recovery(),
     };
-  }
-}
-
-class HttpRpcPeer implements RpcPeer {
-  private n = 0;
-  private readonly url: string;
-  private readonly cookieFile: string;
-  constructor(url: string, cookieFile: string) {
-    this.url = url;
-    this.cookieFile = cookieFile;
-  }
-  async call(method: string, ...params: unknown[]): Promise<unknown> {
-    const cookie = readFileSync(this.cookieFile, "utf8").trim();
-    const id = ++this.n;
-    const response = await fetch(this.url, {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-      headers: {
-        ...SINGLE_USE,
-        "Content-Type": "application/json",
-        Authorization: "Basic " + Buffer.from(cookie).toString("base64"),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-    });
-    const row = JSON.parse(await response.text()) as { result?: unknown; error?: unknown };
-    if (row.error !== null && row.error !== undefined) throw Error(`RPC ${method} failed`);
-    return row.result;
   }
 }
 

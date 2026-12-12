@@ -4,11 +4,11 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
-import { carriesCommitmentRoot } from "../bitcoin/commitment.ts";
 import { SINGLE_USE } from "../http-client.ts";
 import { queryRootAnchors, type RpcClientPeer, type SubsClientPeer } from "../runtime/controller-recovery.ts";
 import type { Json } from "../storage/codec.ts";
 import type { RecoveryCommand } from "../storage/ssh-journal.ts";
+import { captureTransaction, delegateSpend, mempoolIds, spacedCommitment, transactionBlock } from "./chain-rpc.ts";
 import { localCheckpoint, remoteCheckpoint } from "./checkpoint.ts";
 import { ControllerError, refuse } from "./errors.ts";
 import { boundedResponseBody } from "./http.ts";
@@ -75,18 +75,6 @@ function asRecord(value: unknown, message = "invalid upstream response"): Record
   return value as Record<string, unknown>;
 }
 
-function isAbsentRpcError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const row = error as { rpcCode?: unknown; rpcMessage?: unknown; message?: unknown };
-  const msg = typeof row.rpcMessage === "string" ? row.rpcMessage : typeof row.message === "string" ? row.message : "";
-  return (
-    row.rpcCode === -5 ||
-    msg.includes("No such mempool or blockchain transaction") ||
-    msg.includes("not found") ||
-    msg.includes("does not exist")
-  );
-}
-
 const tryEffect = <A>(label: string, fn: () => Promise<A>): Result<A> =>
   Effect.tryPromise({
     try: fn,
@@ -148,18 +136,7 @@ export function buildHostControllerPorts(
   const readNative = httpPreparationNative(readOrigin);
   const writeNative = writeOrigin === readOrigin ? readNative : httpPreparationNative(writeOrigin);
 
-  const queryOnchainCommitment = async (space: string, root?: string): Promise<Record<string, unknown> | null> => {
-    try {
-      const res = root !== undefined
-        ? await spaced.call("getcommitment", space, root)
-        : await spaced.call("getcommitment", space);
-      if (res === null || res === undefined) return null;
-      return asRecord(res, "invalid spaced commitment");
-    } catch (err) {
-      if (isAbsentRpcError(err)) return null;
-      throw err;
-    }
-  };
+  const queryOnchainCommitment = (space: string, root?: string) => spacedCommitment(spaced, space, root);
 
   const queryLiveDelegate = async (space: string): Promise<{ num: string; outpoint: string; spent: unknown } | null> => {
     const num = await spaced.call("getdelegation", space);
@@ -173,22 +150,11 @@ export function buildHostControllerPorts(
   };
 
   const queryTxPosition = async (txid: string): Promise<{ height: number; depth: number } | null> => {
-    let tx: Record<string, unknown>;
-    try {
-      tx = asRecord(await btc.call("getrawtransaction", txid, true));
-    } catch (err) {
-      if (isAbsentRpcError(err)) return null;
-      throw err;
-    }
-    if (typeof tx.blockhash !== "string" || !hash(tx.blockhash)) return null;
-    const header = asRecord(await btc.call("getblockheader", tx.blockhash));
-    const confirmations = Number(header.confirmations ?? 0);
-    if (confirmations < 1) return null;
-    const height = Number(header.height);
-    const tip = Number(await btc.call("getblockcount"));
-    if (!Number.isSafeInteger(height) || height < 0 || !Number.isSafeInteger(tip) || tip < height) {
-      invalid("invalid chain block height");
-    }
+    const block = await transactionBlock(btc, txid);
+    if (!block) return null;
+    const { height } = block;
+    const tip = await btc.call("getblockcount");
+    if (typeof tip !== "number" || !Number.isSafeInteger(tip) || tip < height) invalid("invalid chain block height");
     return { height, depth: tip - height };
   };
 
@@ -213,38 +179,8 @@ export function buildHostControllerPorts(
     });
 
   const capture = (batch: Batch): Result<CapturedTransaction | null> =>
-    tryEffect("commitment capture unavailable", async () => {
-      if (!batch.txid) return null;
-      let rawHex: unknown;
-      try {
-        rawHex = await btc.call("getrawtransaction", batch.txid);
-      } catch {
-        return null;
-      }
-      if (typeof rawHex !== "string" || !/^[0-9a-f]+$/i.test(rawHex)) return null;
-      const ancestors: [string, string][] = [];
-      const seen = new Set<string>();
-      const visit = async (txid: string): Promise<void> => {
-        const decoded = asRecord(await btc.call("getrawtransaction", txid, true));
-        const vin = Array.isArray(decoded.vin) ? decoded.vin : [];
-        for (const input of vin) {
-          const parent = typeof (input as any)?.txid === "string" ? String((input as any).txid) : "";
-          if (!parent || seen.has(parent)) continue;
-          seen.add(parent);
-          let ptx: Record<string, unknown>;
-          try {
-            ptx = asRecord(await btc.call("getrawtransaction", parent, true));
-          } catch {
-            continue;
-          }
-          if (ptx.blockhash && Number(ptx.confirmations ?? 1) > 0) continue;
-          await visit(parent);
-          if (typeof ptx.hex === "string") ancestors.push([parent, ptx.hex.toLowerCase()]);
-        }
-      };
-      await visit(batch.txid);
-      return { txid: batch.txid, raw: rawHex.toLowerCase(), ancestors };
-    });
+    tryEffect("commitment capture unavailable", async () =>
+      batch.txid ? captureTransaction(btc, batch.txid, batch.raw) : null);
 
   const height = (): Result<number> =>
     tryEffect("Core height unavailable", async (): Promise<number> => {
@@ -260,41 +196,32 @@ export function buildHostControllerPorts(
       tryEffect("spaced delegation readback unavailable", async () => (await queryLiveDelegate(space)) as unknown as Json),
     mempoolSpendWithRoot: (delegateOutpoint, root) =>
       tryEffect("Core mempool readback unavailable", async (): Promise<MempoolSpendReadback | null> => {
-        const [dTxid, dVoutRaw] = delegateOutpoint.split(":");
-        const dVout = Number(dVoutRaw);
-        const mempool = await btc.call("getrawmempool");
-        if (!Array.isArray(mempool)) invalid("invalid raw mempool response");
-        for (const candidate of mempool) {
-          if (typeof candidate !== "string") continue;
-          const tx = asRecord(await btc.call("getrawtransaction", candidate, true));
-          const vin = Array.isArray(tx.vin) ? tx.vin : [];
-          if (vin.some((i: any) => i?.txid === dTxid && Number(i?.vout) === dVout)) {
-            const vout = Array.isArray(tx.vout) ? tx.vout : [];
-            const hasRoot = Boolean(root && carriesCommitmentRoot(vout as any, root));
-            return { txid: candidate, location: hasRoot ? "mempool" : "mempool_spend_without_root" };
-          }
+        let match: MempoolSpendReadback | null = null;
+        for (const candidate of await mempoolIds(btc)) {
+          const tx = await btc.call("getrawtransaction", candidate, true);
+          const seen = delegateSpend(tx, candidate, delegateOutpoint, root);
+          if (seen === null) continue;
+          if (match && match.txid !== candidate) invalid("conflicting mempool delegate spends");
+          match = { txid: candidate, location: seen ? "mempool" : "mempool_spend_without_root" };
         }
-        return null;
+        return match;
       }),
     walletSpendWithRoot: (delegateOutpoint, root) =>
       tryEffect("spaced wallet readback unavailable", async (): Promise<readonly WalletSpendReadback[]> => {
-        const [dTxid, dVoutRaw] = delegateOutpoint.split(":");
-        const dVout = Number(dVoutRaw);
         const list = await spaced.call("walletlisttransactions", config.controller.operator_wallet, 50, 0);
         if (!Array.isArray(list)) invalid("invalid wallet transaction list");
         const found: WalletSpendReadback[] = [];
         for (const item of list) {
           const rec = asRecord(item);
-          const txid = String(rec.txid ?? "");
-          if (!hash(txid)) continue;
-          const raw = asRecord(await btc.call("getrawtransaction", txid, true));
-          const vin = Array.isArray(raw.vin) ? raw.vin : [];
-          if (vin.some((i: any) => i?.txid === dTxid && Number(i?.vout) === dVout)) {
-            const vout = Array.isArray(raw.vout) ? raw.vout : [];
+          const txid = rec.txid;
+          if (!hash(txid)) invalid("invalid wallet transaction identity");
+          const raw = await btc.call("getrawtransaction", txid, true);
+          const rootSeen = delegateSpend(raw, txid, delegateOutpoint, root);
+          if (rootSeen !== null) {
             found.push({
               txid,
               blockHeight: typeof rec.block_height === "number" ? rec.block_height : null,
-              rootSeen: Boolean(root && carriesCommitmentRoot(vout as any, root)),
+              rootSeen,
               events: (rec.events ?? null) as Json,
             });
           }
@@ -428,11 +355,7 @@ export function buildHostControllerPorts(
 
   const rebroadcast: RebroadcastPorts = {
     rawMempool: () =>
-      tryEffect("getrawmempool unavailable", async () => {
-        const list = await btc.call("getrawmempool");
-        if (!Array.isArray(list)) invalid("invalid mempool list");
-        return list.map(String);
-      }),
+      tryEffect("getrawmempool unavailable", () => mempoolIds(btc)),
     transactionPosition: txid => tryEffect("transactionPosition unavailable", () => queryTxPosition(txid)),
     sendRawTransaction: rawHex =>
       tryEffect("sendrawtransaction unavailable", async () => String(await btc.call("sendrawtransaction", rawHex))),

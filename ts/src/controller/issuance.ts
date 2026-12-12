@@ -814,12 +814,12 @@ export class BoundController {
   }
   private captureSigned(b: Batch): Result<Batch> {
     const self = this; return Effect.gen(function* () {
-      if (b.raw || !b.txid) return b;
+      if (!b.txid || (b.raw && b.ancestors)) return b;
       const captured = yield* self.ports.capture(b);
       if (!captured) return b;
       return yield* checked("record signed bytes", () => {
-        if (captured.txid !== b.txid || !/^(?:[0-9a-f]{2})+$/.test(captured.raw) ||
-            captured.ancestors.some(pair => pair.length !== 2 || !hash(pair[0]) || !/^(?:[0-9a-f]{2})+$/.test(pair[1])) ||
+        if (captured.txid !== b.txid || (b.raw !== null && captured.raw !== b.raw) || !/^(?:[0-9a-f]{2})+$/.test(captured.raw) ||
+            captured.ancestors.some(pair => pair.length !== 2 || pair[0] === b.txid || !hash(pair[0]) || !/^(?:[0-9a-f]{2})+$/.test(pair[1])) ||
             new Set(captured.ancestors.map(pair => pair[0])).size !== captured.ancestors.length)
           refuse("captured controller transaction identity differs", "invalid");
         const value = self.db.patch(b.bid, { raw: captured.raw, ancestors: JSON.stringify(captured.ancestors) });
@@ -917,9 +917,9 @@ export class BoundController {
     const self = this;
     return this.queue.withPermit(Effect.gen(function* () {
       const b = yield* self.batch(bid);
-      if (b.raw || !b.txid) return Boolean(b.raw);
+      if (!b.txid || (b.raw && b.ancestors)) return Boolean(b.raw && b.ancestors);
       const updated = yield* self.captureSigned(b);
-      return Boolean(updated.raw);
+      return Boolean(updated.raw && updated.ancestors);
     }));
   }
   pauseMissingCommitmentBytes(bid: string): Result<Batch> {
@@ -957,7 +957,7 @@ export class BoundController {
         return yield* Effect.fail(new ControllerError({ code: "refused", message: "the commitment is still on the chain or in the mempool" }));
       }
       const acked = current.get(bid);
-      if (!b.raw || !acked || acked.raw !== b.raw) {
+      if (!b.raw || !b.ancestors || !acked || acked.txid !== b.txid || acked.raw !== b.raw) {
         yield* checked("pause unjournaled commitment bytes", () => {
           const updated = self.db.pauseMissingCommitmentBytes(bid);
           appendIfAvailable(self.journal, updated);
@@ -984,7 +984,7 @@ export class BoundController {
       if ((acked.ancestors ?? null) !== (b.ancestors ?? null)) {
         return yield* Effect.fail(new ControllerError({ code: "refused", message: "the ancestors' bytes aren't the journaled ones; nothing sent" }));
       }
-      const ancestors = b.ancestors ? JSON.parse(b.ancestors) as [string, string][] : [];
+      const ancestors = JSON.parse(b.ancestors) as [string, string][];
       for (const [atxid, araw] of ancestors) {
         if (pool.has(atxid) || (yield* rebroadcast.transactionPosition(atxid)) !== null) continue;
         yield* rebroadcast.sendRawTransaction(araw);

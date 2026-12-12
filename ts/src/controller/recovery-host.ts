@@ -1,3 +1,4 @@
+import { captureTransaction, delegateSpend, mempoolIds, spacedCommitment, transactionBlock } from "./chain-rpc.ts";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -443,25 +444,14 @@ export class RecoveryHostController {
   }
 
   async txPosition(txid: string): Promise<{ height: number; confirmations: number } | null> {
-    try {
-      const tx = await this.btc.call("getrawtransaction", txid, true) as { blockhash?: unknown } | null;
-      if (!tx || typeof tx.blockhash !== "string") return null;
-      const header = await this.btc.call("getblockheader", tx.blockhash) as { height?: unknown; confirmations?: unknown } | null;
-      if (!header || typeof header.height !== "number" || typeof header.confirmations !== "number" || header.confirmations < 1) {
-        return null;
-      }
-      return { height: header.height, confirmations: header.confirmations };
-    } catch {
-      return null;
-    }
+    return transactionBlock(this.btc, txid);
   }
 
   async commitmentSeen(bid: string): Promise<boolean> {
     const b = this.batch(bid);
     if (!b.txid) return false;
     if (await this.txPosition(b.txid)) return true;
-    const pool = await this.btc.call("getrawmempool");
-    return Array.isArray(pool) && pool.includes(b.txid);
+    return (await mempoolIds(this.btc)).includes(b.txid);
   }
 
   async captureBytes(bid: string): Promise<boolean> {
@@ -471,35 +461,10 @@ export class RecoveryHostController {
 
   private async captureBytesInternal(bid: string): Promise<boolean> {
     const b = this.batch(bid);
-    if (b.raw || !b.txid) return Boolean(b.raw);
-    let raw: unknown;
-    try {
-      raw = await this.btc.call("getrawtransaction", b.txid, false);
-    } catch {
-      return false;
-    }
-    if (typeof raw !== "string") return false;
-    const ancestors: [string, string][] = [];
-    const seen = new Set<string>();
-    const visit = async (cur: string): Promise<void> => {
-      const tx = await this.btc.call("getrawtransaction", cur, true) as { vin?: { txid?: string }[] };
-      for (const vin of tx.vin ?? []) {
-        const parent = vin.txid;
-        if (!parent || seen.has(parent)) continue;
-        seen.add(parent);
-        let ptx: { blockhash?: string; confirmations?: number; hex?: string };
-        try {
-          ptx = await this.btc.call("getrawtransaction", parent, true) as typeof ptx;
-        } catch {
-          continue;
-        }
-        if (ptx.blockhash && (ptx.confirmations ?? 1) > 0) continue;
-        await visit(parent);
-        if (typeof ptx.hex === "string") ancestors.push([parent, ptx.hex]);
-      }
-    };
-    await visit(b.txid);
-    this.saveBatch(bid, { raw, ancestors: JSON.stringify(ancestors) });
+    if (!b.txid || (b.raw && b.ancestors)) return Boolean(b.raw && b.ancestors);
+    const captured = await captureTransaction(this.btc, b.txid, b.raw);
+    if (!captured) return false;
+    this.saveBatch(bid, { raw: captured.raw, ancestors: JSON.stringify(captured.ancestors) });
     return true;
   }
 
@@ -509,16 +474,15 @@ export class RecoveryHostController {
     if (b.state !== "broadcast" && b.state !== "broadcast_uncertain") refuse("nothing to recover");
     if (await this.commitmentSeen(bid)) refuse("the commitment is still on the chain or in the mempool");
     const acked = this.acknowledged(bid);
-    if (!b.raw || !acked || acked.raw !== b.raw) {
+    if (!b.raw || !b.ancestors || !acked || acked.txid !== b.txid || acked.raw !== b.raw) {
       this.db.pauseMissingCommitmentBytes(bid);
       refuse("no journaled commitment bytes: recovery paused for the owner");
     }
     if ((acked.ancestors ?? null) !== (b.ancestors ?? null)) {
       refuse("the ancestors' bytes aren't the journaled ones; nothing sent");
     }
-    const rawPool = await this.btc.call("getrawmempool");
-    const pool = new Set(Array.isArray(rawPool) ? rawPool.map(String) : []);
-    const ancestors = JSON.parse(b.ancestors ?? "[]") as [string, string][];
+    const pool = new Set(await mempoolIds(this.btc));
+    const ancestors = JSON.parse(b.ancestors) as [string, string][];
     for (const [atxid, araw] of ancestors) {
       if (pool.has(atxid) || await this.txPosition(atxid)) continue;
       await this.btc.call("sendrawtransaction", araw);
@@ -532,20 +496,14 @@ export class RecoveryHostController {
     requirePreparationIdle(this.journal);
     const b = this.batch(bid);
     if (b.state !== "broadcast_uncertain") return { adopted: false, reason: "not uncertain" };
-    const chain = await Promise.resolve().then(() => this.spaced.call("getcommitment", b.space, b.root)).catch(() => null);
+    if (!b.root || !b.delegate_in) refuse("uncertain broadcast lacks readback identity");
+    const chain = await spacedCommitment(this.spaced, b.space, b.root);
     let mempoolMatch: string | null = null;
-    const pool = await this.btc.call("getrawmempool");
-    if (Array.isArray(pool)) {
-      for (const candidate of pool.map(String)) {
-        try {
-          const tx = await this.btc.call("getrawtransaction", candidate, true) as {
-            vin?: { txid?: string; vout?: number }[];
-            vout?: { scriptPubKey?: { hex?: string } }[];
-          };
-          const spends = (tx.vin ?? []).some(v => `${v.txid}:${v.vout}` === b.delegate_in);
-          const carries = (tx.vout ?? []).some(o => typeof o.scriptPubKey?.hex === "string" && b.root && o.scriptPubKey.hex.includes(b.root));
-          if (spends && carries) mempoolMatch = candidate;
-        } catch { /* ignore */ }
+    for (const candidate of await mempoolIds(this.btc)) {
+      const tx = await this.btc.call("getrawtransaction", candidate, true);
+      if (delegateSpend(tx, candidate, b.delegate_in, b.root)) {
+        if (mempoolMatch && mempoolMatch !== candidate) refuse("conflicting mempool delegate spends");
+        mempoolMatch = candidate;
       }
     }
     const walletMatches = this.walletSpendWithRootOverride && b.delegate_in && b.root
@@ -699,8 +657,8 @@ export class RecoveryHostController {
     if (await this.commitmentSeen(b.bid)) {
       return ["reconciled", "its transaction is on this node's chain or in its mempool"];
     }
-    if (b.raw) {
-      const n = (JSON.parse(b.ancestors ?? "[]") as unknown[]).length;
+    if (b.raw && b.ancestors) {
+      const n = (JSON.parse(b.ancestors) as unknown[]).length;
       const suffix = n ? `, with its ${n} unconfirmed ancestor${n > 1 ? "s" : ""}` : "";
       return ["waiting", `its transaction is on neither this node's chain nor its mempool: rebroadcast the journaled bytes${suffix}`];
     }
@@ -735,7 +693,7 @@ export class RecoveryHostController {
     const spaceNames = [...new Set(this.batches().map(b => b.space))].sort();
     for (const space of spaceNames) {
       const pipe = (await this.subsRead.get(`/spaces/${space}/pipeline`)) as { root?: string | null; txid?: string | null } | null;
-      const chain = (await Promise.resolve().then(() => this.spaced.call("getcommitment", space)).catch(() => null)) as { state_root?: string | null } | null;
+      const chain = (await spacedCommitment(this.spaced, space)) as { state_root?: string | null } | null;
       const subsRoot = pipe?.root ?? null;
       const subsTxid = pipe?.txid ?? null;
       const chainRoot = chain?.state_root ?? null;

@@ -193,6 +193,24 @@ transaction and ancestor bytes cryptographically to their transaction IDs.
 The kernel checks shape and matching claimed identity only; the fixture's
 made-up bytes are no evidence of native transaction verification.
 
+### Host capture and replay (A15)
+
+The TypeScript host records the known transaction ID first. It saves the
+signed commitment and the complete unconfirmed ancestor list together.
+Each input must identify a valid transaction and output. Each parent must
+have either a positive confirmation count in an active block or readable
+bytes and complete inputs of its own. Parents precede children and shared
+parents appear once. Missing parents, malformed evidence, cycles and failed
+reads stop capture. A read-only retry after restart uses the same ID.
+Rebroadcast requires the journal to agree on ID, commitment bytes and
+ancestors, including an explicit empty list when none are needed.
+
+Host RPC replies must match the request ID and fit in 16 MiB. Only Core's
+specific unknown-transaction response to `getrawtransaction` (code `-5`
+with the mempool-or-blockchain absence message) establishes absence.
+Unavailable indexes and unrelated errors stop the operation. For
+`spaced` only a successful null `getcommitment` result establishes absence.
+
 ## Known-unsent release and rebuild
 
 Release and release-resume compare local and complete journal history before

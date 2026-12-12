@@ -34,9 +34,12 @@ export async function recoveryHost(t:TestContext,core:Awaited<ReturnType<typeof 
       }
       const requested=typeof call.params[0]==="string"?call.params[0]:state.transactionId,specific=state.transactions[requested]??{};
       if(specific.absent)return{code:-5,message:"No such mempool or blockchain transaction"};
+      // A real unconfirmed parent spends a different, confirmed outpoint.
+      const funding="0".repeat(64),parent=requested===state.input;
+      if(requested===funding)return{result:{txid:funding,blockhash:"b".repeat(64),confirmations:1}};
       const mined=specific.mined??state.mined,root=specific.root??state.txRoot;
-      return{result:{txid:specific.txid??state.transactionId,hex:specific.hex??"aa",...(mined?{blockhash:"b".repeat(64)}:{}),
-        vin:[{txid:specific.input??state.input,vout:specific.vout??0}],vout:(specific.outputs??[specific.script??"6a5220"+root]).map(hex=>({scriptPubKey:{hex}}))}};
+      return{result:{txid:specific.txid??(parent?requested:state.transactionId),hex:specific.hex??"aa",...(mined?{blockhash:"b".repeat(64),confirmations:1}:{}),
+        vin:[{txid:specific.input??(parent?funding:state.input),vout:specific.vout??0}],vout:(specific.outputs??[specific.script??"6a5220"+root]).map(hex=>({scriptPubKey:{hex}}))}};
     }
     if(call.method==="getrootanchors")return{result:[{block:{height:core.state.height}}]};
     return undefined;
