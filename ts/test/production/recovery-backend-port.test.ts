@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { DurableStore } from "../../src/storage/store.ts";
+import { dispatch as dispatchRecovery } from "../../../deploy/client/client.ts";
+import { RecoveryClient, MAX_PLAIN } from "../../../deploy/client/transport.ts";
 import { dirname, join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -78,6 +82,82 @@ class ControlledCommand extends RecoveryCommand {
 function item(raw: Buffer, sequence: number) {
   return { sequence, sha256: createHash("sha256").update(raw).digest("hex"), data: raw.toString("base64") };
 }
+
+test("O197: a single live store proof covers earlier ciphertext, chunks, exact head and current recovery key", async (t) => {
+  const f = fixture(t), root = join(f.root, "remote");
+  mkdirSync(root, { mode: 0o700 });
+  const helper = fileURLToPath(new URL("../../../deploy/recovery/helper.ts", import.meta.url));
+  const key = randomBytes(32), encryptionKeyFile = join(f.root, "encryption");
+  const identityFile = join(f.root, "identity"), knownHostsFile = join(f.root, "hosts");
+  for (const path of [identityFile, knownHostsFile]) writeFileSync(path, "fixture", { mode: 0o600 });
+  writeFileSync(encryptionKeyFile, key, { mode: 0o600 });
+  const config = { version: 1, installation: "fixture", host: "fixture.invalid", user: "recovery", port: 22,
+    identityFile, knownHostsFile, encryptionKeyFile, connectTimeoutSeconds: 2, operationTimeoutSeconds: 5 };
+  const operations: string[] = [];
+  let down = false, stale = false, lost = false;
+  let previous: Record<string, unknown> | undefined;
+  const command = new ControlledCommand(request => {
+    if (stale && request.op === "journal-confirm") return previous;
+    const client = new RecoveryClient(config, (_cmd, _args, opts) => {
+      const req = JSON.parse(String(opts.input));
+      operations.push(req.op);
+      assert(!Object.hasOwn(req, "seal"));
+      assert(!Object.hasOwn(req, "headSha256"));
+      if (down) throw Error("helper unavailable");
+      return spawnSync(process.execPath, [helper, "--root", root, "--installation", config.installation], opts);
+    });
+    const response = dispatchRecovery(client, request);
+    if (request.op === "journal-confirm") previous = response;
+    if (lost && request.op === "journal-append") throw Error("lost acknowledgment");
+    return response;
+  });
+  const journal = new SshJournal(command);
+  await scoped(Effect.gen(function* () {
+    const store = yield* DurableStore.open({ ...f.config, makeJournal: () => journal });
+    const append = (value: string) => store.commit([{ kind: "fixture", key: "row", value }]);
+    yield* append("first");
+    yield* append("x".repeat(MAX_PLAIN));
+    const replay = journal.read();
+    Object.assign(replay[0]!, { hash: "0".repeat(64) });
+    const live = journal.confirmedHistory();
+    assert.notEqual(live[0]!.hash, replay[0]!.hash);
+    assert(!Object.hasOwn(live[1]!, "changes"));
+    assert.throws(() => Object.assign(live[0]!, { hash: "0".repeat(64) }));
+    operations.length = 0;
+    assert.equal(yield* store.confirmAll([1, 2, 1]), true);
+    assert.deepEqual(operations, ["journal-confirm"]);
+    stale = true;
+    assert.equal(yield* store.confirm(1), false);
+    stale = false;
+    lost = true;
+    assert.equal((yield* append("last")).acknowledged, false);
+    assert.equal(yield* store.confirm(1), false);
+    lost = false;
+    yield* store.flush();
+    assert.equal(yield* store.confirm(3), true);
+    for (const path of [join(root, "store", "0000000000000001.json"), join(root, "store", "0000000000000003.json"),
+        join(root, "blobs", readdirSync(join(root, "blobs"))[0]!)]) {
+      const original = readFileSync(path);
+      writeFileSync(path, Buffer.alloc(original.length, 17));
+      assert.equal(yield* store.confirm(3), false);
+      writeFileSync(path, original);
+    }
+    writeFileSync(encryptionKeyFile, randomBytes(32));
+    assert.equal(yield* store.confirm(1), false);
+    writeFileSync(encryptionKeyFile, key);
+    down = true;
+    assert.equal(yield* store.confirm(3), false);
+    down = false;
+    assert.equal(yield* store.confirmAll([1, 2, 3]), true);
+  }));
+  // A restart must rebuild all bindings from authenticated replay, including J2.
+  await scoped(Effect.gen(function* () {
+    const store = yield* DurableStore.open({ ...f.config, makeJournal: () => new SshJournal(command) });
+    operations.length = 0;
+    assert.equal(yield* store.confirmAll([1, 2, 3]), true);
+    assert.deepEqual(operations, ["journal-confirm"]);
+  }));
+});
 
 function makeHostConfig(root: string, maintenanceLock: string): HostConfig {
   return {

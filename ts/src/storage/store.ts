@@ -288,19 +288,22 @@ export class DurableStore {
         targets.set(seq, decode(row.payload as string).hash);
       }
       try {
-        const history = this.journal.read();
+        const verified = this.journal.confirmedHistory?.();
+        const history = verified ?? this.journal.read();
+        const checked = (seq: number) => verified ? verified[seq - 1]! : decode(JSON.stringify(history[seq - 1]));
         const local = this.db.prepare("select max(seq) as seq, max(case when acknowledged=1 then seq else 0 end) as ack from outbox").get()!;
         if (history.length > (local.seq as number) || history.length < (local.ack as number))
           throw Error("journal head differs from this database; restart and reconcile before progress");
         const head = history.at(-1);
-        if (head) {
-          const remoteHead = decode(JSON.stringify(head)), localHead = this.db.prepare("select payload from outbox where seq=?").get(remoteHead.seq);
-          if (!localHead || decode(localHead.payload as string).hash !== remoteHead.hash) throw Error("journal head conflicts with this database");
+        if (head && !targets.has(history.length)) {
+          const remoteHead = checked(history.length), localHead = this.db.prepare("select payload from outbox where seq=?").get(remoteHead.seq);
+          if (!localHead || remoteHead.seq !== history.length || remoteHead.store !== this.identity ||
+              decode(localHead.payload as string).hash !== remoteHead.hash) throw Error("journal head conflicts with this database");
         }
         for (const [seq, hash] of targets) {
           const value = history[seq - 1];
           if (!value) throw Error("journal entry is not currently confirmed");
-          const actual = decode(JSON.stringify(value));
+          const actual = checked(seq);
           if (actual.seq !== seq || actual.hash !== hash || actual.store !== this.identity)
             throw Error("live journal entry differs from acknowledged state");
         }

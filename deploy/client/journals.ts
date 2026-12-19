@@ -1,5 +1,6 @@
 import {
   base64,
+  digest,
   exact,
   integer,
   MAX_PAGE,
@@ -24,9 +25,12 @@ function chunkContext(name: unknown, sequence: number, index: number): string {
   return "journal-chunk:" + stream(name) + ":" + sequence + ":" + index;
 }
 
-function plaintext(client: RecoveryClient, name: unknown, sequence: number, envelope: Buffer): Buffer {
+function descriptor(client: RecoveryClient, name: unknown, sequence: number, envelope: Buffer) {
   const body = client.decrypt(envelope, context(name, sequence));
-  if (body.subarray(0, 3).equals(Buffer.from("J1\0"))) return body.subarray(3);
+  if (body.subarray(0, 3).equals(Buffer.from("J1\0"))) {
+    const raw = body.subarray(3);
+    return { raw, chunks: [] as string[], size: raw.length, sha256: sha(raw) };
+  }
   require(body.subarray(0, 3).equals(Buffer.from("J2\0")), "invalid-journal-envelope");
   const descriptor = JSON.parse(body.subarray(3).toString("utf8")) as Record<string, unknown>;
   exact(descriptor, "size sha256 chunks");
@@ -35,9 +39,16 @@ function plaintext(client: RecoveryClient, name: unknown, sequence: number, enve
     Array.isArray(descriptor.chunks) && descriptor.chunks.length === Math.ceil(totalSize / MAX_PLAIN),
     "invalid-journal-chunks",
   );
+  return { raw: null, chunks: descriptor.chunks.map(digest), size: totalSize, sha256: digest(descriptor.sha256) };
+}
+
+function plaintext(client: RecoveryClient, name: unknown, sequence: number, envelope: Buffer) {
+  const info = descriptor(client, name, sequence, envelope);
+  if (info.raw) return { value: info.raw, chunks: info.chunks };
+  const totalSize = info.size;
   const pieces: Buffer[] = [];
   let size = 0;
-  for (const [index, hash] of descriptor.chunks.entries()) {
+  for (const [index, hash] of info.chunks.entries()) {
     require(typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash), "invalid-journal-chunks");
     const object = client.request({ op: "blob-get", sha256: hash });
     const encrypted = base64(object.data);
@@ -48,8 +59,23 @@ function plaintext(client: RecoveryClient, name: unknown, sequence: number, enve
     size += piece.length;
   }
   const value = Buffer.concat(pieces);
-  require(size === totalSize && sha(value) === descriptor.sha256, "journal-record-digest-mismatch");
-  return value;
+  require(size === totalSize && sha(value) === info.sha256, "journal-record-digest-mismatch");
+  return { value, chunks: info.chunks };
+}
+
+// The restricted server sees only opaque objects. Authenticate the current
+// head here, including a J2 descriptor, without a second transport request.
+export function journalConfirm(client: RecoveryClient, request: unknown) {
+  exact(request, "op stream head nonce chunks headSha256");
+  require(request.stream === "store" && Array.isArray(request.chunks) && request.chunks.length <= 1024);
+  const head = integer(request.head, 1), nonce = digest(request.nonce), chunks = request.chunks.map(digest);
+  const live = client.request({ op: "journal-confirm", stream: "store", head, nonce, chunks });
+  require(live.head === head, "journal-changed");
+  const cipher = base64(live.data), remoteSha256 = sha(cipher);
+  require(remoteSha256 === digest(request.headSha256), "journal-changed");
+  const info = descriptor(client, "store", head, cipher);
+  return { head, proof: digest(live.proof), remoteSha256, sha256: info.sha256,
+    size: info.size, chunks: info.chunks };
 }
 
 function encryptedRecord(client: RecoveryClient, name: unknown, sequence: number, data: Buffer): Buffer {
@@ -72,6 +98,7 @@ export interface DecodedJournalEntry {
   sequence: number;
   sha256: string;
   remoteSha256: string;
+  chunks: string[];
   data: string;
 }
 
@@ -80,8 +107,8 @@ function decode(client: RecoveryClient, name: unknown, item: unknown): DecodedJo
   const sequence = integer(item.sequence, 1);
   const encrypted = base64(item.data);
   require(typeof item.sha256 === "string" && sha(encrypted) === item.sha256, "digest-mismatch");
-  const data = plaintext(client, name, sequence, encrypted);
-  return { sequence, sha256: sha(data), remoteSha256: item.sha256, data: data.toString("base64") };
+  const { value: data, chunks } = plaintext(client, name, sequence, encrypted);
+  return { sequence, sha256: sha(data), remoteSha256: item.sha256, data: data.toString("base64"), chunks };
 }
 
 export function journalRead(
@@ -139,7 +166,7 @@ export function journalHead(
 export function journalAppend(
   client: RecoveryClient,
   request: unknown,
-): { sequence: number; sha256: string; remoteSha256: string } {
+): { sequence: number; sha256: string; remoteSha256: string; chunks: string[] } {
   exact(request, "op stream sequence sha256 data");
   const s = stream(request.stream);
   const sequence = integer(request.sequence, 1);
@@ -150,7 +177,7 @@ export function journalAppend(
     const item = result.entries[0];
     if (!item) return undefined;
     require(base64(item.data, MAX_RECORD).equals(data), "immutable-conflict");
-    return { sequence, sha256: sha(data), remoteSha256: item.remoteSha256 };
+    return { sequence, sha256: sha(data), remoteSha256: item.remoteSha256, chunks: item.chunks };
   };
   const previous = existing();
   if (previous) return previous;

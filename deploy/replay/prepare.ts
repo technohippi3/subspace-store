@@ -92,8 +92,8 @@ function append(changes: RecordRow[]) {
 
 const globalRows = encode(state);
 append(globalRows);
-// Unchanged two-second polls create no records. Exercise a month of distinct
-// tip advances before the existing order workload, using the production reducer.
+// Keep a month of legacy tip writes in the stress history. New installations
+// skip these empty advances, but existing stores still need to restore them.
 for (let n = 1; n <= tipChanges; n++) {
   refresh(state, n * 600, { tip: 100 + n, outputs: [] });
   append([{ kind: "sales_settings", key: "global", value: { ...state.settings } }]);

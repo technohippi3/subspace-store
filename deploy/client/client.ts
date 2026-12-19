@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 import { readSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { journalAppend, journalHead, journalRead } from "./journals.ts";
+import { journalAppend, journalConfirm, journalHead, journalRead } from "./journals.ts";
 import { snapshotGet, snapshotPut } from "./snapshots.ts";
 import { base64, integer, sha, exact, MAX_LOCAL_MESSAGE, protectedFile, RecoveryClient, Refused, require } from "./transport.ts";
 
 export function dispatch(client: RecoveryClient, request: unknown): Record<string, unknown> {
   require(request !== null && typeof request === "object" && !Array.isArray(request));
-  const req = request as Record<string, unknown>;
+  const req = { ...request } as Record<string, unknown>;
+  // Bind subsequent store calls to the same installation and encryption
+  // key as replay. This local-only envelope never goes over SSH.
+  const context = "store-confirm-v1";
+  const seal = req.seal;
+  if (req.stream === "store" && ["journal-read", "journal-append", "journal-confirm"].includes(String(req.op)) &&
+      Object.hasOwn(req, "seal")) {
+    require(client.decrypt(base64(seal, 35), context).length === 0, "authentication-failed");
+    delete req.seal;
+  }
   switch (req.op) {
     case "prover-blob-put":
     case "prover-blob-get": {
@@ -34,9 +43,14 @@ export function dispatch(client: RecoveryClient, request: unknown): Record<strin
     }
     case "journal-append":
       return journalAppend(client, req);
-    case "journal-read":
+    case "journal-confirm":
+      return journalConfirm(client, req);
+    case "journal-read": {
       exact(req, "op stream after limit");
-      return journalRead(client, req.stream, req.after, req.limit);
+      const result = journalRead(client, req.stream, req.after, req.limit);
+      return req.stream === "store" ? { ...result, installation: client.config.installation,
+        seal: seal ?? client.encrypt(Buffer.alloc(0), context).toString("base64") } : result;
+    }
     case "journal-head":
       exact(req, "op stream");
       return journalHead(client, req.stream);

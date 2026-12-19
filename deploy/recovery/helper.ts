@@ -4,6 +4,7 @@
  * Install as an SSH forced command with a fixed administrator-owned root and
  * installation ID. It deliberately implements no shell, delete or overwrite.
  */
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readSync, writeSync } from "node:fs";
@@ -144,6 +145,93 @@ export function acquireProtocolLock(lockFd: number): void {
     requireCondition(remaining > 0, "storage-busy");
     sleepMs(Math.min(10, Math.ceil(remaining)));
   }
+}
+
+// Each worker uses inherited directory descriptors and a disjoint range
+// of whole blocks. The caller has checked every filename under the lock.
+interface Scan {
+  root: number; parent: number; after: number; end: number; installation: string;
+  deadline: bigint;
+}
+function scanRange({ root, parent, after, end, installation, deadline }: Scan) {
+  const names: string[] = new Array(end);
+  for (let i = after; i < end; i++) names[i] = filename(i + 1);
+  const bytes = Buffer.alloc((end - after) * 32);
+  let offset = 0;
+  journalPage(root, parent, "store", names, after, end - after, installation, hash => {
+    bytes.set(hash, offset);
+    offset += 32;
+  }, deadline);
+  requireCondition(offset === bytes.length, "journal-gap");
+  return bytes;
+}
+
+function workerScan(scan: Scan): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const thread = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { kind: "confirm-store", scan } });
+    let data: Buffer | undefined, failed = false, busy = false;
+    thread.once("message", (value: unknown) => {
+      if (value === "storage-busy") busy = true;
+      if (value instanceof Uint8Array && value.length === (scan.end - scan.after) * 32) data = Buffer.from(value);
+    });
+    thread.once("error", () => { failed = true; });
+    thread.once("exit", code => {
+      if (failed || code || !data) reject(new Refused(busy ? "storage-busy" : "storage-unavailable"));
+      else resolve(data);
+    });
+  });
+}
+
+async function prefixDigests(root: number, parent: number, head: number, installation: string) {
+  const deadline = process.hrtime.bigint() + 1_500_000_000n;
+  const first = { root, parent, installation, after: 0, end: head, deadline };
+  if (head < MAX_PAGE) return scanRange(first);
+  const stride = Math.ceil(head / (4 * 256)) * 256;
+  const tasks: Promise<Buffer>[] = [];
+  // Give the unsynced tail to the already running thread so its file
+  // syncs overlap worker startup and the scans of earlier full blocks.
+  let after = 0;
+  for (; after + stride < head; after += stride)
+    tasks.push(workerScan({ ...first, after, end: after + stride }));
+  // Never close a shared descriptor or drop the installation lock on an
+  // early rejection while a sibling might still be publishing a manifest.
+  tasks.push(Promise.resolve().then(() => scanRange({ ...first, after })));
+  const results = await Promise.allSettled(tasks);
+  return Buffer.concat(results.map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  }));
+}
+
+async function confirmStore(root: number, request: Record<string, unknown>, installation: string) {
+  exact(request, "version op stream head nonce chunks");
+  const head = integer(request.head, 1), nonce = digest(request.nonce);
+  requireCondition(request.stream === "store");
+  requireCondition(Array.isArray(request.chunks) && request.chunks.length <= 1024);
+  const chunks = request.chunks.map(digest);
+  requireCondition(chunks.every((hash, i) => i === 0 || hash > chunks[i - 1]!));
+  const proof = createHash("sha256").update(JSON.stringify(["store-confirm-v1", installation, nonce, head, chunks.length]));
+  const parent = directory(root, "store");
+  let last: Buffer;
+  try {
+    requireCondition(entries(parent).length === head, "journal-changed");
+    const hashes = await prefixDigests(root, parent, head, installation);
+    proof.update(hashes);
+    last = read(parent, filename(head));
+    requireCondition(createHash("sha256").update(last).digest().equals(hashes.subarray(-32)), "journal-changed");
+  } finally { closeSync(parent); }
+  if (chunks.length) {
+    const blobs = directory(root, "blobs");
+    try {
+      for (const hash of chunks) {
+        const actual = createHash("sha256").update(read(blobs, hash)).digest();
+        requireCondition(actual.toString("hex") === hash, "digest-mismatch");
+        proof.update(actual);
+      }
+      storageOps.fsync(blobs);
+    } finally { closeSync(blobs); }
+  }
+  return { head, proof: proof.digest("hex"), data: last.toString("base64") };
 }
 
 export function journal(root: number, request: Record<string, unknown>, installation: string): Record<string, unknown> {
@@ -340,7 +428,7 @@ export function snapshot(root: number, request: Record<string, unknown>, install
   }
 }
 
-export function dispatch(root: number, request: unknown, installation: string): Record<string, unknown> {
+export async function dispatch(root: number, request: unknown, installation: string): Promise<Record<string, unknown>> {
   requireCondition(
     request !== null &&
       typeof request === "object" &&
@@ -350,6 +438,7 @@ export function dispatch(root: number, request: unknown, installation: string): 
   );
   const req = request as Record<string, unknown>;
   const operation = req.op;
+  if (operation === "journal-confirm") return confirmStore(root, req, installation);
   if (operation === "journal-append" || operation === "journal-read" || operation === "journal-head") {
     return journal(root, req, installation);
   }
@@ -423,7 +512,7 @@ function writeAllStdout(data: Buffer): void {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   let rootFd: number | null = null;
   let lockFd: number | null = null;
   try {
@@ -452,7 +541,7 @@ function main(): void {
       if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
       publish(rootFd, ".installation", expectedInstallation);
     }
-    const response = { ok: true, installation: args.installation, ...dispatch(rootFd, request, args.installation) };
+    const response = { ok: true, installation: args.installation, ...await dispatch(rootFd, request, args.installation) };
     writeAllStdout(Buffer.concat([encoded(response), Buffer.from("\n")]));
   } catch (error) {
     const code = error instanceof Refused
@@ -468,6 +557,14 @@ function main(): void {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main();
+if (!isMainThread && workerData?.kind === "confirm-store") {
+  try {
+    const bytes = scanRange(workerData.scan as Scan);
+    parentPort!.postMessage(bytes, [bytes.buffer]);
+  } catch (error) {
+    if (!(error instanceof Refused) || error.code !== "storage-busy") throw error;
+    parentPort!.postMessage("storage-busy");
+  }
+} else if (isMainThread && process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  void main();
 }

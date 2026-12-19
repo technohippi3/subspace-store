@@ -1,7 +1,13 @@
 # Standalone TypeScript process
 
-The application keeps a monotonic observation time under its exclusive
-queue. A pure clock advance can stay in memory until the next real change.
+The application keeps a monotonic observation time and the latest observed
+tip under its exclusive queue. An advance in either can stay in memory
+until the next real change. A lower tip replaces the in-memory value. A
+retreat below the durable tip persists. Crossing from at most six blocks
+after an unreleased hold's seen or acquired height to more than six
+persists, including when the time window still protects that hold.
+Payment depth, commitment, certificate, refund and other record changes
+persist normally with the current observations.
 A restart uses the last durable observation as its floor. Crossing a quote,
 hold, hold ration or populated request window boundary persists the new
 time even when no other field changes. A deadline incident remains durable

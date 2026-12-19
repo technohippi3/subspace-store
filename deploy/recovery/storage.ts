@@ -1,5 +1,5 @@
 /** Bounded immutable storage for the restricted SSH recovery protocol. */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, hash as hashBytes, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -205,12 +205,13 @@ function publishFile(parent: number, name: string, data: Buffer, marker: boolean
 const BLOCK = 256;
 const STAMP_BYTES = 64;
 export function journalPage(root: number, parent: number, stream: string, names: readonly string[],
-    after: number, limit: number, installation: string) {
+    after: number, limit: number, installation: string,
+    consume?: (digest: Buffer) => void, coldDeadline?: bigint) {
   requireCondition(SAFE_ID.test(installation) && (stream === "store" || stream === "controller"));
   let rootSynced = false;
   const result: { sequence: number; sha256: string; data: string }[] = [];
   const end = Math.min(names.length, after + limit);
-  let total = 0;
+  let total = 0, scanned = after;
   for (let start = after; start < end;) {
     const stop = Math.min(end, start + BLOCK - start % BLOCK);
     const full = stop - start === BLOCK;
@@ -226,27 +227,33 @@ export function journalPage(root: number, parent: number, stream: string, names:
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
+    // A live request must not rebuild an entire imported history under
+    // the shared lock. Full replay may still initialize every cold block.
+    if (coldDeadline !== undefined && full && !prior) requireCondition(process.hrtime.bigint() < coldDeadline, "storage-busy");
     for (let index = start; index < stop; index++) {
       const name = names[index]!;
       let digest: Buffer | undefined;
       const data = readObject(parent, name, MAX_OBJECT, full ? (stat, bytes) => {
-        digest = createHash("sha256").update(bytes).digest();
-        const metadata = createHash("sha256")
-          .update([installation, stream, name, stat.dev, stat.ino, stat.ctimeNs, stat.size].join("/")).digest();
-        const stamp = Buffer.concat([digest, metadata]);
-        stamps.push(stamp);
-        if (!prior) return false;
+        digest = hashBytes("sha256", bytes, "buffer");
+        const metadata = hashBytes("sha256",
+          [installation, stream, name, stat.dev, stat.ino, stat.ctimeNs, stat.size].join("/"), "buffer");
+        if (!prior) {
+          stamps.push(digest, metadata);
+          return false;
+        }
         const offset = (index - start) * STAMP_BYTES;
         // Replaced or imported objects with identical content still need sync.
         requireCondition(prior.subarray(offset, offset + 32).equals(digest), "journal-marker-conflict");
-        return prior.subarray(offset, offset + STAMP_BYTES).equals(stamp);
+        return prior.subarray(offset + 32, offset + STAMP_BYTES).equals(metadata);
       } : undefined);
-      if (result.length && total + data.length > 8 * MAX_OBJECT) break;
+      if (!consume && result.length && total + data.length > 8 * MAX_OBJECT) break;
       total += data.length;
-      result.push({ sequence: index + 1, sha256: digest?.toString("hex") ?? createHash("sha256").update(data).digest("hex"),
-        data: data.toString("base64") });
+      scanned++;
+      const hash = digest ?? createHash("sha256").update(data).digest();
+      if (consume) consume(hash);
+      else result.push({ sequence: index + 1, sha256: hash.toString("hex"), data: data.toString("base64") });
     }
-    if (after + result.length !== stop) break;
+    if (scanned !== stop) break;
     if (full && !prior) {
       // Each covered descriptor has synced. Make the namespace durable before
       // publishing the immutable witness, itself synced and read back.
@@ -257,7 +264,7 @@ export function journalPage(root: number, parent: number, stream: string, names:
   }
   // Even a short or empty page reports the head, which may be a newly linked
   // object whose original acknowledgment was lost.
-  if (names.length && (after + result.length < names.length || !result.length)) read(parent, names.at(-1)!);
+  if (names.length && (scanned < names.length || scanned === after)) read(parent, names.at(-1)!);
   storageOps.fsync(parent);
   return { entries: result, head: names.length };
 }

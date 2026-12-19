@@ -57,8 +57,9 @@ bytes,24MiB CLI messages and512MiB total adapter replay. Both adapters still
 check every live prefix. An old1024-only helper refuses new requests; the
 first profile pins the complete pair atomically and never falls back.
 
-The earlier order-only fixture omitted sustained tip advances. Measure the
-new workload on intended storage before selecting admission limits. Use a
+The fixture retains a month of legacy empty tip writes even when the
+current store would coalesce them. Measure that workload and a newly
+created history on intended storage before selecting admission limits. Use a
 provisional engineering target below five seconds per live guard, leaving
 time for two proofs and other work within a 15-second request. Measure
 whole HTTP requests separately. A successful local replay alone does not

@@ -56,6 +56,7 @@ export class SalesStore {
   private readonly registryContext: RegistryContext;
   // Retain successful clock observations across loads under the application queue.
   private observedTime = 0;
+  private observedTip: number | undefined;
   private constructor(storage: DurableStore, adapters: Adapters, config: Config, certificateCache: CertificateCache) {
     this.config = config; this.storage = storage; this.adapters = adapters; this.budget = config.riskBudgetSats;
     this.refunds = configuration({ version: 1, policy: structuredClone(config.refundPolicy), merchantDestinations: structuredClone([...(config.merchantDestinations ?? [])]) });
@@ -121,12 +122,17 @@ export class SalesStore {
       yield* checked(() => checkStoredIdentity(state.installation, self.config.network, self.config.installationExpectation, records.length > 0));
       if (state.recovery?.required && !recovery) return yield* checked(() => fail("restored application requires controller and chain reconciliation", "unavailable"));
       state.settings.lastTime = Math.max(state.settings.lastTime, self.observedTime);
+      // Unlike the clock, a fresh chain tip may move backwards.
+      state.settings.tip = self.observedTip ?? state.settings.tip;
       return { records, state };
     });
   }
   private save(before: readonly Record[], state: State) {
     return persist(this.storage, before, state, this.budget, this.refunds).pipe(
-      Effect.tap(() => Effect.sync(() => { this.observedTime = state.settings.lastTime; })));
+      Effect.tap(() => Effect.sync(() => {
+        this.observedTime = state.settings.lastTime;
+        this.observedTip = state.settings.tip;
+      })));
   }
   private refresh(recovery = false) {
     const self = this;

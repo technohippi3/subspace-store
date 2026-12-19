@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { decode, type Entry } from "./codec.ts";
 
+export type JournalIdentity = Pick<Entry, "seq" | "store" | "hash">;
 export interface Journal {
   read(): readonly Entry[];
+  /** Return a replayed prefix only after proving every byte is still live. */
+  confirmedHistory?(): readonly JournalIdentity[];
   /** Return only after durable readback; an async adapter needs an async Effect flow. */
   append(entry: Entry): undefined;
 }

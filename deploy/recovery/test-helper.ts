@@ -26,8 +26,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { encoded, journal, snapshot } from "./helper.ts";
-import { directory, filename, MAX_OBJECT, MAX_REQUEST, openRoot, publish, storageOps } from "./storage.ts";
+import { dispatch, encoded, journal, snapshot } from "./helper.ts";
+import { directory, filename, journalPage, MAX_OBJECT, MAX_REQUEST, openRoot, publish, storageOps } from "./storage.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
@@ -504,7 +504,7 @@ test("fsync durability, O_NOATIME journal reads, 8192 pagination boundary and di
   }
 });
 
-test("durable journal blocks sync before publication and verify every byte on warm reads", t => {
+test("durable journal blocks sync before publication and verify every byte on warm reads", async t => {
   const f = makeHelperFixture(t), root = openRoot(f.root);
   const stream = directory(root, "store");
   closeSync(stream);
@@ -512,9 +512,18 @@ test("durable journal blocks sync before publication and verify every byte on wa
   const path = (seq: number) => join(f.root, "store", filename(seq));
   const request = { version: 1, op: "journal-read", stream: "store", after: 0, limit: 256 };
   const page = () => journal(root, request, "fixture-installation");
+  const confirm = (head = 257, chunks: string[] = []) => dispatch(root, {
+    version: 1, op: "journal-confirm", stream: "store", head, chunks, nonce: "a".repeat(64)
+  }, "fixture-installation");
   const marker = join(f.root, ".durable-v1-store-" + filename(1));
   try {
     for (let i = 1; i <= 257; i++) writeFileSync(path(i), Buffer.from("record-" + i), { mode: 0o600 });
+    const cold = directory(root, "store");
+    try {
+      assert.throws(() => journalPage(root, cold, "store", Array.from({ length: 256 }, (_, i) => filename(i + 1)),
+        0, 256, "fixture-installation", () => {}, 0n), /storage-busy/);
+      assert(!existsSync(marker));
+    } finally { closeSync(cold); }
     const storeInode = statSync(join(f.root, "store")).ino;
     const rootInode = fstatSync(root).ino;
     let stopAt: number | undefined = statSync(path(99)).ino;
@@ -543,6 +552,10 @@ test("durable journal blocks sync before publication and verify every byte on wa
     assert(synced.has(statSync(path(257)).ino));
     assert(!synced.has(statSync(path(99)).ino));
     assert(synced.size < 10);
+    assert.equal((await confirm()).head, 257);
+    await assert.rejects(() => confirm(256), /journal-changed/);
+    await assert.rejects(() => confirm(0));
+    await assert.rejects(() => confirm(257, ["b".repeat(64), "b".repeat(64)]), /invalid-request/);
     stopAt = statSync(marker).ino;
     assert.throws(page, /sync refused/);
     stopAt = statSync(path(99)).ino;
@@ -550,6 +563,7 @@ test("durable journal blocks sync before publication and verify every byte on wa
     assert.throws(() => journal(root, { ...request, after: 1 }, "fixture-installation"), /sync refused/);
     stopAt = statSync(path(257)).ino;
     assert.throws(page, /sync refused/);
+    await assert.rejects(() => confirm(), /sync refused/);
     const held = openSync(path(99), "r");
     t.after(() => closeSync(held));
     unlinkSync(path(99));
@@ -564,8 +578,10 @@ test("durable journal blocks sync before publication and verify every byte on wa
     chmodSync(path(99), 0o600);
     writeFileSync(path(99), "different");
     assert.throws(page, /journal-marker-conflict/);
+    await assert.rejects(() => confirm(), /journal-marker-conflict/);
     writeFileSync(marker, "truncated");
     assert.throws(page, /journal-marker-invalid/);
+    await assert.rejects(() => confirm(), /journal-marker-invalid/);
     unlinkSync(marker);
     symlinkSync(path(99), marker);
     assert.throws(page);
@@ -586,4 +602,31 @@ test("durable journal blocks sync before publication and verify every byte on wa
     storageOps.fsync = original;
     closeSync(root);
   }
+});
+
+test("parallel live confirmation covers each range in order and refuses damage outside the main thread", t => {
+  const f = makeHelperFixture(t), root = openRoot(f.root);
+  const dir = directory(root, "store"), head = 8193, nonce = "c".repeat(64);
+  const names = Array.from({ length: head }, (_, i) => filename(i + 1));
+  const prefix = createHash("sha256").update(JSON.stringify(["store-confirm-v1", "fixture-installation", nonce, head, 0]));
+  const path = (index: number) => join(f.root, "store", names[index]!);
+  try {
+    for (let i = 0; i < head; i++) {
+      const bytes = Buffer.from("fixture-" + i);
+      writeFileSync(path(i), bytes, { mode: 0o600 });
+      prefix.update(sha(bytes), "hex");
+    }
+    journalPage(root, dir, "store", names, 0, head, "fixture-installation");
+  } finally {
+    closeSync(dir);
+    closeSync(root);
+  }
+  const params = { stream: "store", head, nonce, chunks: [] };
+  const result = f.request("journal-confirm", params);
+  assert.equal(result.proof, prefix.digest("hex"));
+  assert.equal(result.data, readFileSync(path(head - 1)).toString("base64"));
+  writeFileSync(path(6200), "changed");
+  f.request("journal-confirm", params, false);
+  writeFileSync(path(6200), "fixture-6200");
+  assert.equal(f.request("journal-confirm", params).proof, result.proof);
 });

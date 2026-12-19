@@ -30,10 +30,10 @@ The store journal validates each live decrypted entry's raw SHA-256,
 sequence, codec hash chain and store identity. The controller journal validates
 its full decrypted sequence and raw hashes. Replay is bounded to one million
 entries and 512 MiB; a head change during full replay refuses. Previously read
-entries are bookkeeping for append retries, never an authorization cache.
+entries alone never authorize a decision.
 A page contains at most 8192 entries and 16 MiB of decoded records; byte
-limits can return an earlier nonempty page. This batches transport without
-caching or reducing full-prefix proof. The complete native profile pins the
+limits can return an earlier nonempty page. This batches transport while
+retaining full-prefix proof. The complete native profile pins the
 matching client and helper. An older helper with a smaller request limit
 refuses; no compatibility error selects a local fallback.
 Read, head and immutable retry acknowledgments require durable remote
@@ -44,6 +44,54 @@ One decision about an entry and all its orders may compare every target
 sequence with one fresh, complete prefix. Arming requires separate proofs
 before and after the write. No proof survives an intervening RPC, write or
 decision. Refund preflight and send retain separate live confirmations.
+
+### Live store confirmation
+
+After full authenticated replay or an acknowledged append with exact
+readback, the store retains only immutable sequence, store and entry hash
+identities, ordered encrypted envelope hashes and referenced J2 chunk
+digests in memory. Replay callers receive independent objects. Never derive
+this evidence from a proposed write. On immutable retry the existing
+ciphertext wins. The local recovery client issues an encrypted empty
+context check under `store-confirm-v1` to bind later reads, writes and
+confirmations to the same installation and key. It stays on the client.
+
+The restricted helper accepts `journal-confirm` for the store only. The
+request supplies the expected nonzero head, a fresh 32-byte random nonce
+as lowercase hex and at most 1,024 sorted unique chunk digests. Under the
+protocol lock the helper validates an exact gap-free head. It reads all
+encrypted records with the same content, metadata and durability checks
+as replay. Every named chunk must be safely opened, synced, read in full
+and match its name. Sync both relevant directories. Any outage, unsafe
+object, missing chunk, changed head, incomplete prefix or lock timeout
+denies the operation.
+
+The proof is SHA-256 of the compact UTF-8 JSON array
+`["store-confirm-v1",installation,nonce,head,chunkCount]` followed by one
+32-byte envelope digest per sequence and one 32-byte digest per verified
+chunk in request order. Return the proof, head and encrypted head object.
+The local client checks the encrypted head digest against its replay
+evidence before authenticating that object under the current key. The
+store compares its encrypted and plaintext digests, decoded length and
+ordered chunk references with replay evidence, and compares the complete
+proof for this nonce. It then checks local acknowledged target records,
+identity and head against the bound history. A failed comparison never
+falls back to cached success. A legacy client lacking this capability
+still needs a complete live decrypted replay.
+
+This protocol assumes the installed helper executes the checks honestly.
+It detects storage damage and stale replies. It cannot establish retrieval
+against a dishonest server that keeps hashes while discarding objects.
+The existing two-second lock acquisition budget still applies to competing
+operations. A live check may scan up to four disjoint block ranges in
+parallel under that same lock. All ranges must exit successfully, in
+sequence order for hashing, before returning a proof. A failed scan must
+also join all workers before releasing the lock. After 1.5 seconds of scan
+time no new cold block may begin manifest initialization. An incomplete
+check denies the operation. Use full replay to initialize imported storage.
+This bound cannot interrupt a stalled system call. Measure lock contention
+and the one-second live confirmation target on the intended storage before
+acceptance.
 
 Under the installation lock the helper may record a durability manifest
 in the private recovery root for a complete aligned block of 256 journal
@@ -171,8 +219,10 @@ client/helper and OpenSSH qualifications remain separately identified.
 | O157 | Actual host-loss runner restore requires fresh remote materialization, preserves ambiguous stages and unknown-arm quarantine, and cannot invoke a send. |
 | O158 | Store-owned reconciliation requires identical explicit backend references in its temporary parent/child maintenance view; missing or differing references refuse. |
 | O159 | Version 1 retains its original FileJournal history and rejects an implicit backend protocol change. |
-| O186 | Idle observations, public reads and outage ticks keep time monotonic in the running store without a write per elapsed second. A changed tip, real transition or crossed time boundary persists the clock with its state. A restart cannot reopen an expired quote. |
+| O186 | Idle observations, public reads and outage ticks keep time monotonic in the running store without a write per elapsed second. A real transition or crossed time boundary persists the clock with its state. A restart cannot reopen an expired quote. |
 | O187 | A ten-member entry uses one fresh full-prefix proof per receipt. Arming verifies both sides of the write and fails closed on lost evidence. |
+| O196 | Empty block advances do not grow the journal. Payment depth, a height-based hold expiry and a retreat below the durable tip remain durable. |
+| O197 | A fresh single-request confirmation rejects earlier corruption, a lost append reply with a changed head, a stale proof, altered chunks, a different key and unavailability. Reopen and exact retry recover the bound prefix. |
 | O181 | Actual concurrent helper processes and OpenSSH store/controller clients serialize transient lock contention; a two-second held-lock timeout returns storage-busy before publication and leaves original history unchanged. |
 | O182 | A real live SQLite acknowledgment advances after an initial pending snapshot copy; only a fresh complete copy with exact remote proof uploads. Persistent pending suffix, malformed markers, remote failure and mismatched bytes retain stopped subs and proved state without upload or local repair. |
 | O183 | Native @space tree/index/database paths round trip byte-for-byte through the encrypted client and actual OpenSSH helper; hostile paths, oversized components and @ installation/snapshot identifiers remain refused. |

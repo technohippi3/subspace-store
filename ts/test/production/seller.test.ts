@@ -222,12 +222,14 @@ test("O186: idle polling, catalog, buyer reads and outage ticks preserve time wi
     f.node.now = 130;
     f.node.tip++;
     yield* store.observe();
-    const changes = f.journal.read().slice(start);
-    assert.equal(changes.length, 1);
-    assert.equal((changes[0]!.changes.find(c => c.kind === "sales_settings")!.value as {lastTime:number}).lastTime, 130);
+    assert.equal(f.journal.read().length, start);
     f.node.now = 900;
     yield* store.tick();
-    assert.equal(f.journal.read().length, start + 2);
+    const changes = f.journal.read().slice(start);
+    assert.equal(changes.length, 1);
+    const settings = changes[0]!.changes.find(c => c.kind === "sales_settings")!.value as {lastTime:number; tip:number};
+    assert.equal(settings.lastTime, 900);
+    assert.equal(settings.tip, f.node.tip);
   }));
   await use(f, store => Effect.gen(function* () {
     f.node.now = 899;
@@ -240,5 +242,39 @@ test("O186: idle polling, catalog, buyer reads and outage ticks preserve time wi
     yield* store.pause(true);
     assert.equal(f.journal.read().length, start + 1);
     assert.equal((f.journal.read().at(-1)!.changes.find(c => c.kind === "sales_settings")!.value as {lastTime:number}).lastTime, 902);
+  }));
+});
+
+test("O196: empty blocks stay in memory while hold heights, depth and chain retreats persist", async (t) => {
+  const f = fixture(t);
+  await use(f, store => Effect.gen(function* () {
+    yield* setup(store, 1);
+    const { token } = yield* invoice(store);
+    let length = f.journal.read().length;
+    for (let index = 0; index < 150; index++) {
+      f.node.tip++;
+      yield* store.observe();
+      yield* store.order(token);
+    }
+    assert.equal(f.journal.read().length, length);
+    f.node.outputs = [payment(1, 500, 0)];
+    yield* store.observe();
+    assert.equal(f.journal.read().length, ++length);
+    const seen = f.node.tip;
+    f.node.tip = seen + 6;
+    yield* store.observe();
+    assert.equal(f.journal.read().length, length);
+    f.node.tip++;
+    yield* store.observe();
+    assert.equal(f.journal.read().length, ++length);
+    f.node.tip = seen + 4;
+    yield* store.observe();
+    assert.equal(f.journal.read().length, ++length);
+    f.node.tip++;
+    f.node.outputs[0]!.confirmations++;
+    yield* store.observe();
+    assert.equal(f.journal.read().length, ++length);
+    const saved = f.journal.read().at(-1)!.changes.find(c => c.kind === "sales_settings");
+    assert.equal((saved!.value as {tip:number}).tip, f.node.tip);
   }));
 });
