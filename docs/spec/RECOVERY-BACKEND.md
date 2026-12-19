@@ -40,6 +40,33 @@ Read, head and immutable retry acknowledgments require durable remote
 publication before the client returns. An unavailable remote refuses startup,
 quotes and normal or refund sends through the existing live journal guards.
 
+One decision about an entry and all its orders may compare every target
+sequence with one fresh, complete prefix. Arming requires separate proofs
+before and after the write. No proof survives an intervening RPC, write or
+decision. Refund preflight and send retain separate live confirmations.
+
+Under the installation lock the helper may record a durability manifest
+in the private recovery root for a complete aligned block of 256 journal
+objects. This is helper-owned metadata. It is never accepted from a client
+or snapshot. Each object must have passed the normal descriptor checks,
+readback and file sync, followed by stream directory sync before immutable
+manifest publication, sync and readback. The helper syncs the manifest and
+its directory before relying on it, including after lost acknowledgment.
+The helper creates a new manifest by syncing a private temporary file and
+renaming it under the lock only after establishing absence. A crash leaves
+either the old absence or a single-link manifest. A changed device number
+after remount can make subsequent reads use the slower sync path.
+
+Each subsequent page still opens and validates every returned file, reads
+all bytes and checks the live content digest. Only an exact match including
+installation, stream, filename, device, inode, nanosecond change time and
+length can omit another file sync. A missing manifest, partial block or
+changed metadata requires ordinary sync. Conflicting bytes or malformed
+metadata refuse. The stream directory still syncs on every page. If the
+head falls outside the page it is read and synced separately. Manifests
+are disposable on import and must be excluded from manual imports.
+Append retries, blobs and snapshots keep their original durability checks.
+
 The restricted helper serializes store and controller operations with one
 installation-wide operating-system lock. A request may wait at most two seconds
 for that lock, retrying nonblocking acquisition at intervals no longer than ten
@@ -134,7 +161,8 @@ client/helper and OpenSSH qualifications remain separately identified.
 | O157 | Actual host-loss runner restore requires fresh remote materialization, preserves ambiguous stages and unknown-arm quarantine, and cannot invoke a send. |
 | O158 | Store-owned reconciliation requires identical explicit backend references in its temporary parent/child maintenance view; missing or differing references refuse. |
 | O159 | Version 1 retains its original FileJournal history and rejects an implicit backend protocol change. |
+| O186 | Idle observations, public reads and outage ticks keep time monotonic in the running store without a write per elapsed second. A changed tip, real transition or crossed time boundary persists the clock with its state. A restart cannot reopen an expired quote. |
+| O187 | A ten-member entry uses one fresh full-prefix proof per receipt. Arming verifies both sides of the write and fails closed on lost evidence. |
 | O181 | Actual concurrent helper processes and OpenSSH store/controller clients serialize transient lock contention; a two-second held-lock timeout returns storage-busy before publication and leaves original history unchanged. |
 | O182 | A real live SQLite acknowledgment advances after an initial pending snapshot copy; only a fresh complete copy with exact remote proof uploads. Persistent pending suffix, malformed markers, remote failure and mismatched bytes retain stopped subs and proved state without upload or local repair. |
 | O183 | Native @space tree/index/database paths round trip byte-for-byte through the encrypted client and actual OpenSSH helper; hostile paths, oversized components and @ installation/snapshot identifiers remain refused. |
-| O186 | Idle observations, public reads and outage ticks keep time monotonic in the running store without a write per elapsed second. A changed tip, real transition or crossed time boundary persists the clock with its state. A restart cannot reopen an expired quote. |

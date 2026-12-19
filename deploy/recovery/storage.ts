@@ -9,6 +9,8 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  renameSync,
+  type BigIntStats,
   readSync,
   unlinkSync,
   writeSync,
@@ -118,6 +120,13 @@ export function directory(parent: number, name: unknown): number {
 }
 
 export function read(parent: number, name: string, maximum = MAX_OBJECT): Buffer {
+  return readObject(parent, name, maximum);
+}
+
+// Only the journal page reader may supply a durability witness. Other callers
+// always sync, including append retries, snapshots, blobs and metadata itself.
+function readObject(parent: number, name: string, maximum: number,
+    witnessed?: (stat: BigIntStats, bytes: Buffer) => boolean): Buffer {
   const baseFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   let fd: number;
   try {
@@ -127,16 +136,16 @@ export function read(parent: number, name: string, maximum = MAX_OBJECT): Buffer
     fd = openSync(fdChild(parent, name), baseFlags);
   }
   try {
-    const info = fstatSync(fd);
+    const info = fstatSync(fd, { bigint: true });
     requireCondition(
       info.isFile() &&
-        info.nlink === 1 &&
-        info.uid === (process.geteuid?.() ?? 0) &&
-        (info.mode & 0o077) === 0 &&
-        info.size <= maximum,
+        info.nlink === 1n &&
+        info.uid === BigInt(process.geteuid?.() ?? 0) &&
+        (info.mode & 0o077n) === 0n &&
+        info.size <= BigInt(maximum),
       "unsafe-object",
     );
-    const targetSize = info.size;
+    const targetSize = Number(info.size);
     const buf = Buffer.allocUnsafe(targetSize + 1);
     let total = 0;
     while (total <= targetSize) {
@@ -145,14 +154,20 @@ export function read(parent: number, name: string, maximum = MAX_OBJECT): Buffer
       total += n;
       requireCondition(total <= maximum && total <= targetSize, "oversize-object");
     }
-    storageOps.fsync(fd);
-    return buf.subarray(0, total);
+    requireCondition(total === targetSize, "readback-mismatch");
+    const bytes = buf.subarray(0, total);
+    if (!witnessed?.(info, bytes)) storageOps.fsync(fd);
+    return bytes;
   } finally {
     closeSync(fd);
   }
 }
 
 export function publish(parent: number, name: string, data: Buffer): void {
+  publishFile(parent, name, data, false);
+}
+
+function publishFile(parent: number, name: string, data: Buffer, marker: boolean): void {
   const temporary = `.pending-${randomBytes(16).toString("hex")}`;
   const tempPath = fdChild(parent, temporary);
   const targetPath = fdChild(parent, name);
@@ -165,11 +180,17 @@ export function publish(parent: number, name: string, data: Buffer): void {
       offset += written;
     }
     storageOps.fsync(fd);
-    try {
-      linkSync(tempPath, targetPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      requireCondition(read(parent, name).equals(data), "immutable-conflict");
+    if (marker) {
+      // Absence was checked under the protocol lock. Atomic rename avoids a
+      // crash window in which a private witness has two links and cannot open.
+      renameSync(tempPath, targetPath);
+    } else {
+      try {
+        linkSync(tempPath, targetPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        requireCondition(read(parent, name).equals(data), "immutable-conflict");
+      }
     }
   } finally {
     closeSync(fd);
@@ -177,6 +198,68 @@ export function publish(parent: number, name: string, data: Buffer): void {
   }
   storageOps.fsync(parent);
   requireCondition(read(parent, name).equals(data), "readback-mismatch");
+}
+
+// Immutable manifests cover aligned blocks only. They are private helper
+// metadata outside both streams. A partial block takes the cold path.
+const BLOCK = 256;
+const STAMP_BYTES = 64;
+export function journalPage(root: number, parent: number, stream: string, names: readonly string[],
+    after: number, limit: number, installation: string) {
+  requireCondition(SAFE_ID.test(installation) && (stream === "store" || stream === "controller"));
+  let rootSynced = false;
+  const result: { sequence: number; sha256: string; data: string }[] = [];
+  const end = Math.min(names.length, after + limit);
+  let total = 0;
+  for (let start = after; start < end;) {
+    const stop = Math.min(end, start + BLOCK - start % BLOCK);
+    const full = stop - start === BLOCK;
+    const marker = `.durable-v1-${stream}-${filename(start + 1)}`;
+    let prior: Buffer | undefined;
+    const stamps: Buffer[] = [];
+    if (full) {
+      try {
+        prior = read(root, marker, BLOCK * STAMP_BYTES);
+        requireCondition(prior.length === BLOCK * STAMP_BYTES, "journal-marker-invalid");
+        if (!rootSynced) { storageOps.fsync(root); rootSynced = true; }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    for (let index = start; index < stop; index++) {
+      const name = names[index]!;
+      let digest: Buffer | undefined;
+      const data = readObject(parent, name, MAX_OBJECT, full ? (stat, bytes) => {
+        digest = createHash("sha256").update(bytes).digest();
+        const metadata = createHash("sha256")
+          .update([installation, stream, name, stat.dev, stat.ino, stat.ctimeNs, stat.size].join("/")).digest();
+        const stamp = Buffer.concat([digest, metadata]);
+        stamps.push(stamp);
+        if (!prior) return false;
+        const offset = (index - start) * STAMP_BYTES;
+        // Replaced or imported objects with identical content still need sync.
+        requireCondition(prior.subarray(offset, offset + 32).equals(digest), "journal-marker-conflict");
+        return prior.subarray(offset, offset + STAMP_BYTES).equals(stamp);
+      } : undefined);
+      if (result.length && total + data.length > 8 * MAX_OBJECT) break;
+      total += data.length;
+      result.push({ sequence: index + 1, sha256: digest?.toString("hex") ?? createHash("sha256").update(data).digest("hex"),
+        data: data.toString("base64") });
+    }
+    if (after + result.length !== stop) break;
+    if (full && !prior) {
+      // Each covered descriptor has synced. Make the namespace durable before
+      // publishing the immutable witness, itself synced and read back.
+      storageOps.fsync(parent);
+      publishFile(root, marker, Buffer.concat(stamps), true);
+    }
+    start = stop;
+  }
+  // Even a short or empty page reports the head, which may be a newly linked
+  // object whose original acknowledgment was lost.
+  if (names.length && (after + result.length < names.length || !result.length)) read(parent, names.at(-1)!);
+  storageOps.fsync(parent);
+  return { entries: result, head: names.length };
 }
 
 export function entries(parent: number): string[] {

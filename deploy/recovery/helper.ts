@@ -17,6 +17,7 @@ import {
   exact,
   filename,
   integer,
+  journalPage,
   MAX_OBJECT,
   MAX_PAGE,
   MAX_REQUEST,
@@ -145,7 +146,7 @@ export function acquireProtocolLock(lockFd: number): void {
   }
 }
 
-export function journal(root: number, request: Record<string, unknown>): Record<string, unknown> {
+export function journal(root: number, request: Record<string, unknown>, installation: string): Record<string, unknown> {
   const operation = request.op;
   requireCondition(request.stream === "store" || request.stream === "controller");
   const parent = directory(root, request.stream);
@@ -164,20 +165,7 @@ export function journal(root: number, request: Record<string, unknown>): Record<
       const after = integer(request.after);
       const limit = integer(request.limit, 1, MAX_PAGE);
       requireCondition(after <= names.length, "journal-gap");
-      const result: { sequence: number; sha256: string; data: string }[] = [];
-      let total = 0;
-      for (const name of names.slice(after, after + limit)) {
-        const data = read(parent, name);
-        if (result.length > 0 && total + data.length > 8 * MAX_OBJECT) break;
-        total += data.length;
-        result.push({
-          sequence: Number(name.slice(0, -5)),
-          sha256: createHash("sha256").update(data).digest("hex"),
-          data: data.toString("base64"),
-        });
-      }
-      storageOps.fsync(parent);
-      return { entries: result, head: names.length };
+      return journalPage(root, parent, request.stream, names, after, limit, installation);
     }
     exact(request, "version op stream");
     requireCondition(operation === "journal-head");
@@ -363,7 +351,7 @@ export function dispatch(root: number, request: unknown, installation: string): 
   const req = request as Record<string, unknown>;
   const operation = req.op;
   if (operation === "journal-append" || operation === "journal-read" || operation === "journal-head") {
-    return journal(root, req);
+    return journal(root, req, installation);
   }
   if (operation === "blob-put" || operation === "blob-get") {
     return blob(root, req);

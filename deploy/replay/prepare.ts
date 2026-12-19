@@ -50,7 +50,10 @@ const durable = (path: string, bytes: Buffer) => {
   }
 };
 const state: any = decode([], 1_000_000, configuration({ version: 1, policy: refundPolicy, merchantDestinations: [] }));
-state.settings.lastTime = 200000;
+const operatingDays = 30, blocksPerDay = 144;
+const tipChanges = operatingDays * blocksPerDay;
+const historyTime = tipChanges * 600, currentTime = historyTime + 200000;
+state.settings.lastTime = 0;
 state.settings.tip = 100;
 state.settings.paused = false;
 state.seller.configured = true;
@@ -89,6 +92,12 @@ function append(changes: RecordRow[]) {
 
 const globalRows = encode(state);
 append(globalRows);
+// Unchanged two-second polls create no records. Exercise a month of distinct
+// tip advances before the existing order workload, using the production reducer.
+for (let n = 1; n <= tipChanges; n++) {
+  refresh(state, n * 600, { tip: 100 + n, outputs: [] });
+  append([{ kind: "sales_settings", key: "global", value: { ...state.settings } }]);
+}
 for (let i = 0; i < 10000; i++) {
   const curve = createECDH("secp256k1");
   curve.setPrivateKey(Buffer.from((i + 1).toString(16).padStart(64, "0"), "hex"));
@@ -96,19 +105,19 @@ for (let i = 0; i < 10000; i++) {
     state,
     { handle: `n${i}@space`, script: "5120" + curve.getPublicKey(undefined, "compressed").subarray(1).toString("hex") },
     createHash("sha256").update("fixture-token-" + i).digest("hex"),
-    200000,
+    currentTime,
   );
   const row = (): RecordRow => ({ kind: "sales_order", key: order.id, value: structuredClone(order) as any });
   append([row(), { kind: "refund_account", key: order.id, value: state.accounts.at(-1) }]);
   if (i < 8000) {
     order.status = "quoted";
-    order.quotedAt = i < 5 ? 199999 : 1000 + i;
+    order.quotedAt = i < 5 ? currentTime - 1 : historyTime + 1000 + i;
     order.quotedPrice = order.price = 1000;
     order.destination = { address: "historical-fixture-" + i, script: "0014" + (i + 1).toString(16).padStart(40, "0") };
     state.accounts.at(-1).ceiling = refundPolicy.buyerFeeCeiling;
     state.settings.lastTime = order.quotedAt;
     grant(state, order);
-    state.settings.lastTime = 200000;
+    state.settings.lastTime = currentTime;
     append([row(), { kind: "refund_account", key: order.id, value: state.accounts.at(-1) }]);
     if (i >= 2000) {
       order.status = "cancelled";
@@ -117,8 +126,8 @@ for (let i = 0; i < 10000; i++) {
     }
   }
 }
-refresh(state, 200000, {
-  tip: 100,
+refresh(state, currentTime, {
+  tip: 100 + tipChanges,
   outputs: state.orders.slice(0, 5).map((o: any, i: number) => ({
     outpoint: "fixture-output-" + i,
     script: o.destination.script,
@@ -150,6 +159,7 @@ console.log(
     cancelled: 6000,
     unpaid: 1995,
     converted: 5,
+    operatingDays, tipChanges,
     entries: sequence,
     plaintextBytes: totalBytes,
     largestEntry: maximum,

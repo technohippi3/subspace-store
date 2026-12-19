@@ -37,9 +37,9 @@ than it does. In particular:
   named cases. Do not add temporary case exemptions.
 - Keep baseline, TypeScript model and TypeScript production coverage
   distinct. `python3 tools/case_coverage.py --release pilot` must pass with
-  the corresponding executed suites before a public pilot release. It
-  intentionally fails while the TS runtime has no production case coverage.
-  `--check` is the development gate, not pilot release evidence. Applicability
+  the corresponding executed suites before a public pilot release. Supply
+  a fresh Python-free execution receipt for the exact candidate revision.
+  `--check` is only the development gate. Applicability
   and baseline supersessions are defined in `docs/spec/PILOT-SPEC.md`.
 - A case without a test is a requirement, not a verified rule.
 - Label model results as model results. Never report them as integration,
@@ -60,7 +60,7 @@ and, for the TypeScript port in `ts/`, from that directory:
     npm run check
     npm test
 
-CI runs both on every push and pull request (`.github/workflows/model.yml`).
+CI runs both on pushes to main and on pull requests (`.github/workflows/model.yml`).
 
 Run tooling from this repository, never from the operator's staging
 directory.

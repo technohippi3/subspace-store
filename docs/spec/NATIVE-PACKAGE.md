@@ -17,7 +17,7 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O146 | Pinned SSH host trust precedes connection; Alchemy stores references only; removing/destroying its resource preserves host and data. | client/test-ssh.mjs; actual pinned Alchemy engine in systemd-fixture/test_package.py |
 | O147 | Both journals and encrypted snapshots/backups share one immutable bounded backend. Exact retries, chunks, fsync/readback and recovered-ack proofs fail closed. | recovery/test_helper.py; client/test-client.mjs; native/test_profile.py |
 | O148 | Loss of the seller cannot be repaired from a local mirror. Restore requires fresh remote materialization and exact acknowledged prefixes. | client/test-ssh.mjs executes remote restore after deleting its fixture seller files; installed service recovery is a separate gate |
-| O149 | Representative 10,000-order actual application restore completes under one minute. Live guard latency is recorded separately without cache. | replay/replay.py generates and restores fresh production records from the source under test; it measures restore and live guard separately |
+| O149 | A month of 4,320 tip advances plus 10,000 orders restores under one minute. | replay/replay.ts generates fresh encrypted records, times a cold restore and measures a separate live full-prefix guard |
 | O150 | Failed startup remains paused; rollback requires matching compatibility epochs and an explicit signed whitelist. Ordinary update never restores a newly crossed review threshold. | native/test_release.py; native/test_profile.py; systemd-fixture/test_package.py |
 | O184 | After an actual host reboot with an active hold and Infisical unavailable, restoring the ordinary source recreates private runtime storage without installer preparation or attended fallback; the address, review count and hold remain. | systemd-fixture/test_package.py actual guest reboot and per-start fetch units; complete signed application rehearsal additionally required |
 
@@ -57,10 +57,12 @@ bytes,24MiB CLI messages and512MiB total adapter replay. Both adapters still
 check every live prefix. An old1024-only helper refuses new requests; the
 first profile pins the complete pair atomically and never falls back.
 
-At10,000 retained orders the measured full live guard takes14.550 seconds.
-The recovery requirement passes; this is not a serving-latency qualification.
-The synchronous guard can delay other requests. No cache or relaxed proof is
-introduced to hide that limit.
+The earlier order-only fixture omitted sustained tip advances. Measure the
+new workload on intended storage before selecting admission limits. Use a
+provisional engineering target below five seconds per live guard, leaving
+time for two proofs and other work within a 15-second request. Measure
+whole HTTP requests separately. A successful local replay alone does not
+establish serving latency or replacement-host acceptance.
 
 An installation may complete as paused bootstrap with no listings and
 explicit_limits=false. It reports waitingSellerSetup and productionReady=false.

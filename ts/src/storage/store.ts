@@ -273,11 +273,20 @@ export class DurableStore {
   /** Live proof for the application send gate, immediately before its RPC.
    * A historical SQLite acknowledgment alone is not an availability probe. */
   confirm(seq: number): Effect.Effect<boolean, StorageError> {
+    return this.confirmAll([seq]);
+  }
+  /** One live prefix for one decision, never reused across a write or RPC. */
+  confirmAll(sequences: readonly number[]): Effect.Effect<boolean, StorageError> {
     return attempt("confirm", () => {
-      if (!Number.isSafeInteger(seq) || seq < 1) return false;
-      const row = this.db.prepare("select payload,acknowledged from outbox where seq=?").get(seq);
-      if (!row || row.acknowledged !== 1) return false;
-      const expected = decode(row.payload as string);
+      if (!sequences.length) return false;
+      const lookup = this.db.prepare("select payload,acknowledged from outbox where seq=?");
+      const targets = new Map<number, string>();
+      for (const seq of new Set(sequences)) {
+        if (!Number.isSafeInteger(seq) || seq < 1) return false;
+        const row = lookup.get(seq);
+        if (!row || row.acknowledged !== 1) return false;
+        targets.set(seq, decode(row.payload as string).hash);
+      }
       try {
         const history = this.journal.read();
         const local = this.db.prepare("select max(seq) as seq, max(case when acknowledged=1 then seq else 0 end) as ack from outbox").get()!;
@@ -288,11 +297,13 @@ export class DurableStore {
           const remoteHead = decode(JSON.stringify(head)), localHead = this.db.prepare("select payload from outbox where seq=?").get(remoteHead.seq);
           if (!localHead || decode(localHead.payload as string).hash !== remoteHead.hash) throw Error("journal head conflicts with this database");
         }
-        const value = history[seq - 1];
-        if (!value) throw Error("journal entry is not currently confirmed");
-        const actual = decode(JSON.stringify(value));
-        if (actual.seq !== seq || actual.hash !== expected.hash || actual.store !== this.identity)
-          throw Error("live journal entry differs from acknowledged state");
+        for (const [seq, hash] of targets) {
+          const value = history[seq - 1];
+          if (!value) throw Error("journal entry is not currently confirmed");
+          const actual = decode(JSON.stringify(value));
+          if (actual.seq !== seq || actual.hash !== hash || actual.store !== this.identity)
+            throw Error("live journal entry differs from acknowledged state");
+        }
         this.journalFailure = null;
         return true;
       } catch (error) {

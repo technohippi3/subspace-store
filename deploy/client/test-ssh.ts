@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -52,6 +52,10 @@ test("actual OpenSSH pins the host, preserves encrypted recovery after seller lo
   }
   command("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f", join(server, "host")]);
   writeFileSync(join(server, "client.pub"), readFileSync(join(fixture, "client.pub")), { mode: 0o644 });
+  // The container's unprivileged recovery user needs the public fixture key
+  // even under umask 077. The parent directory stays private on the host.
+  chmodSync(server, 0o755);
+  chmodSync(join(server, "client.pub"), 0o644);
   const sshConfig =
     [
       "Port " + port,
@@ -144,23 +148,33 @@ test("actual OpenSSH pins the host, preserves encrypted recovery after seller lo
   const controllerDriver = [
     'import { pathToFileURL } from "node:url";',
     'import { join } from "node:path";',
-    "const [appRoot, cfgFile, clientFile, nodeBin, expectedRaw] = process.argv.slice(1);",
-    "const expected = Number(expectedRaw);",
+    'import { once } from "node:events";',
+    "const [appRoot, cfgFile, clientFile, nodeBin] = process.argv.slice(1);",
     'const { RecoveryCommand } = await import(pathToFileURL(join(appRoot, "ts/src/storage/ssh-journal.ts")).href);',
     'const { RemoteControllerJournal } = await import(pathToFileURL(join(appRoot, "ts/src/controller/journal.ts")).href);',
+    "for (const expected of [2, 3]) {",
+    'if (expected === 3) await once(process.stdin, "data");',
     "const journal = new RemoteControllerJournal(new RecoveryCommand(nodeBin, clientFile, cfgFile));",
     'journal.appendEvent("fixture_ts_controller", { value: "fixture" });',
     "const entries = journal.entries();",
     'if (entries.length !== expected) throw Error("unexpected controller sequence " + entries.length);',
     "console.log(JSON.stringify({ ok: true, sequence: entries.length }));",
+    "}",
   ].join("\n");
-  const tsControllerResult = spawnSync(
+  // Load the real application once before holding the protocol lock. A cold
+  // module import can outlast the lock and leave concurrency untested. Each
+  // append still opens an independent controller journal and recovery command.
+  const controller = promisify(execFile)(
     process.execPath,
-    ["--input-type=module", "-e", controllerDriver, applicationSource, configFile, join(here, "client.ts"), process.execPath, "2"],
-    { timeout: 30_000, encoding: "utf8" },
+    ["--input-type=module", "-e", controllerDriver, applicationSource, configFile, join(here, "client.ts"), process.execPath],
+    { encoding: "utf8" },
   );
-  assert.equal(tsControllerResult.status, 0, tsControllerResult.stderr);
-  assert.equal(JSON.parse(tsControllerResult.stdout).sequence, 2);
+  t.after(() => { if (controller.child.exitCode === null) controller.child.kill(); });
+  const first = await Promise.race([
+    once(controller.child.stdout!, "data", { signal: AbortSignal.timeout(30_000) }),
+    controller.then(() => assert.fail("controller exited before contention")),
+  ]);
+  assert.equal(JSON.parse(first[0].toString()).sequence, 2);
 
   // Hold the real remote protocol lock while both shipped client boundaries
   // arrive. Neither may mistake ordinary concurrency for a lost append.
@@ -177,15 +191,12 @@ test("actual OpenSSH pins the host, preserves encrypted recovery after seller lo
       encoding: "utf8",
     });
     read.child.stdin!.end(JSON.stringify({ op: "journal-read", stream: "store", after: 0, limit: 1 }));
-    const appendController = promisify(execFile)(
-      process.execPath,
-      ["--input-type=module", "-e", controllerDriver, applicationSource, configFile, join(here, "client.ts"), process.execPath, "3"],
-      { timeout: 15_000, encoding: "utf8" },
-    );
-    const outcomes = Promise.allSettled([read, appendController]);
+    const deadline = setTimeout(() => controller.child.kill(), 15_000);
+    controller.child.stdin!.end("continue");
+    const outcomes = Promise.allSettled([read, controller.finally(() => clearTimeout(deadline))]);
     await new Promise(resolveWait => setTimeout(resolveWait, 400));
     assert.equal(read.child.exitCode, null);
-    assert.equal(appendController.child.exitCode, null);
+    assert.equal(controller.child.exitCode, null);
     holder.stdin.end("x");
     const results = await outcomes;
     for (const result of results) {
@@ -197,7 +208,7 @@ test("actual OpenSSH pins the host, preserves encrypted recovery after seller lo
     assert.equal(storeResult.ok, true);
     assert.equal(storeResult.head, 1);
     assert.deepEqual(Buffer.from(storeResult.entries[0].data, "base64"), journalBytes);
-    assert.equal(JSON.parse(r1.value.stdout).sequence, 3);
+    assert.deepEqual(r1.value.stdout.trim().split("\n").map(line => JSON.parse(line).sequence), [2, 3]);
     assert.equal(journalRead(client, "controller", 0).head, 3);
   } finally {
     if (!holder.stdin.destroyed && !holder.stdin.writableEnded) holder.stdin.end("x");

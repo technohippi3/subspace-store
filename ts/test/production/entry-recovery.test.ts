@@ -6,6 +6,7 @@ import { DurableStore } from "../../src/storage/store.ts";
 import { serveOperator } from "../../src/application/operator-http.ts";
 import { fixture, use } from "./application-fixture.ts";
 import { entry, paidPair } from "./entry-fixture.ts";
+import { paidMembers } from "./controller-rebuild-fixture.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 test("O12: exact bound-entry retries acknowledge one atomic binding across restart", async (t) => {
@@ -89,5 +90,31 @@ test("O18: invalid stored entry versions or immutable member bindings refuse sta
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const raw = yield* DurableStore.open(f.config); assert(yield* raw.get("issuance_entry", entry.entry));
     })));
+  }
+});
+
+test("O187: multi-member receipts share a live prefix only within one read phase", async (t) => {
+  for (const loseAfterWrite of [false, true]) {
+    const f = fixture(t);
+    await use(f, store => Effect.gen(function* () {
+      yield* paidMembers(store, f, 10);
+      const read = f.journal.read.bind(f.journal);
+      let calls = 0;
+      f.journal.read = () => {
+        calls++;
+        if (loseAfterWrite && calls === 3) throw Error("post-arm outage");
+        return read();
+      };
+      const input = { ...entry, oids: Array.from({ length: 10 }, (_, i) => "o" + (i + 1)) };
+      assert.equal((yield* store.registry.entries.enter(input)).acknowledged, true);
+      assert.equal(calls, 1);
+      const arm = { ...input, delegate: "d".repeat(64) + ":0" };
+      assert.equal((yield* store.registry.entries.arm(arm)).granted, !loseAfterWrite);
+      assert.equal(calls, 3);
+      const retry = yield* store.registry.entries.arm(arm);
+      assert.equal(retry.acknowledged, true);
+      assert.equal(retry.granted, false);
+      assert.equal(calls, 4);
+    }));
   }
 });

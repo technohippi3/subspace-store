@@ -407,10 +407,10 @@ test("fsync durability, O_NOATIME journal reads, 8192 pagination boundary and di
         { version: 1, op: "journal-head", stream: "store" },
         { version: 1, op: "journal-read", stream: "store", after: 0, limit: 1024 },
       ]) {
-        assert.throws(() => journal(parent, req));
+        assert.throws(() => journal(parent, req, "fixture-installation"));
         let syncCount = 0;
         storageOps.fsync = fd => { syncCount++; orig(fd); };
-        const res = journal(parent, req);
+        const res = journal(parent, req, "fixture-installation");
         assert(syncCount >= 2);
         assert.equal(res.sequence ?? res.head, 1);
         storageOps.fsync = fd => {
@@ -444,7 +444,7 @@ test("fsync durability, O_NOATIME journal reads, 8192 pagination boundary and di
         synced.push(fstatSync(fd).isDirectory() ? "directory" : "object");
         orig(fd);
       };
-      const res = journal(parent, { version: 1, op: "journal-read", stream: "store", after: 0, limit: 2 });
+      const res = journal(parent, { version: 1, op: "journal-read", stream: "store", after: 0, limit: 2 }, "fixture-installation");
       assert.deepEqual((res.entries as { sequence: number }[]).map(e => e.sequence), [1, 2]);
       assert.equal(synced.filter(k => k === "object").length, 2);
       assert(synced.filter(k => k === "directory").length >= 1);
@@ -501,5 +501,89 @@ test("fsync durability, O_NOATIME journal reads, 8192 pagination boundary and di
       storageOps.fsync = orig;
       closeSync(parent);
     }
+  }
+});
+
+test("durable journal blocks sync before publication and verify every byte on warm reads", t => {
+  const f = makeHelperFixture(t), root = openRoot(f.root);
+  const stream = directory(root, "store");
+  closeSync(stream);
+  const original = storageOps.fsync;
+  const path = (seq: number) => join(f.root, "store", filename(seq));
+  const request = { version: 1, op: "journal-read", stream: "store", after: 0, limit: 256 };
+  const page = () => journal(root, request, "fixture-installation");
+  const marker = join(f.root, ".durable-v1-store-" + filename(1));
+  try {
+    for (let i = 1; i <= 257; i++) writeFileSync(path(i), Buffer.from("record-" + i), { mode: 0o600 });
+    const storeInode = statSync(join(f.root, "store")).ino;
+    const rootInode = fstatSync(root).ino;
+    let stopAt: number | undefined = statSync(path(99)).ino;
+    let synced = new Set<number>();
+    storageOps.fsync = fd => {
+      const inode = fstatSync(fd).ino;
+      if (inode === stopAt) throw Error("sync refused");
+      synced.add(inode);
+      original(fd);
+    };
+    assert.throws(page, /sync refused/);
+    assert(!existsSync(marker));
+    stopAt = storeInode;
+    assert.throws(page, /sync refused/);
+    assert(!existsSync(marker));
+    stopAt = rootInode;
+    assert.throws(page, /sync refused/);
+    assert(existsSync(marker));
+    assert.throws(page, /sync refused/);
+    stopAt = undefined;
+    synced = new Set();
+    const warm = page();
+    assert.equal(warm.head, 257);
+    assert.equal((warm.entries as unknown[]).length, 256);
+    assert(synced.has(storeInode) && synced.has(rootInode) && synced.has(statSync(marker).ino));
+    assert(synced.has(statSync(path(257)).ino));
+    assert(!synced.has(statSync(path(99)).ino));
+    assert(synced.size < 10);
+    stopAt = statSync(marker).ino;
+    assert.throws(page, /sync refused/);
+    stopAt = statSync(path(99)).ino;
+    assert.throws(() => journal(root, request, "other-installation"), /sync refused/);
+    assert.throws(() => journal(root, { ...request, after: 1 }, "fixture-installation"), /sync refused/);
+    stopAt = statSync(path(257)).ino;
+    assert.throws(page, /sync refused/);
+    const held = openSync(path(99), "r");
+    t.after(() => closeSync(held));
+    unlinkSync(path(99));
+    assert.throws(page, /journal-gap/);
+    writeFileSync(path(99), "record-99", { mode: 0o600 });
+    stopAt = statSync(path(99)).ino;
+    assert.throws(page, /sync refused/);
+    stopAt = undefined;
+    assert.deepEqual(page(), warm);
+    chmodSync(path(99), 0o644);
+    assert.throws(page, /unsafe-object/);
+    chmodSync(path(99), 0o600);
+    writeFileSync(path(99), "different");
+    assert.throws(page, /journal-marker-conflict/);
+    writeFileSync(marker, "truncated");
+    assert.throws(page, /journal-marker-invalid/);
+    unlinkSync(marker);
+    symlinkSync(path(99), marker);
+    assert.throws(page);
+    unlinkSync(marker);
+    linkSync(path(99), marker);
+    assert.throws(page, /unsafe-object/);
+    unlinkSync(marker);
+    writeFileSync(marker, Buffer.alloc(256 * 64 + 1), { mode: 0o600 });
+    assert.throws(page, /unsafe-object/);
+    unlinkSync(marker);
+    stopAt = statSync(path(42)).ino;
+    assert.throws(page, /sync refused/);
+    stopAt = undefined;
+    for (let i = 1; i <= 9; i++) writeFileSync(path(i), Buffer.alloc(MAX_OBJECT));
+    assert.equal((page().entries as unknown[]).length, 8);
+    assert(!existsSync(marker));
+  } finally {
+    storageOps.fsync = original;
+    closeSync(root);
   }
 });

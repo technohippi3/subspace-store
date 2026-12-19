@@ -25,18 +25,18 @@ export class BoundEntries {
       }
       const entry = state.entries.find(e => e.id === input.id)!;
       const armed = state.arms.find(m => m.id === input.id);
-      const saved = yield* c.storage.acknowledged("issuance_entry", entry.id);
-      let acknowledged = !!saved && JSON.stringify(saved.value) === JSON.stringify(entry) && (yield* c.storage.confirm(saved.seq));
-      for (const b of entry.bindings) {
-        if (!acknowledged) break;
-        const order = yield* c.storage.acknowledged("sales_order", b.id);
-        acknowledged = !!order && JSON.stringify(order.value) === JSON.stringify(orderById(state, b.id)) &&
-          (yield* c.storage.confirm(order.seq));
+      const targets = [
+        { kind: "issuance_entry", key: entry.id, value: entry },
+        ...entry.bindings.map(b => ({ kind: "sales_order", key: b.id, value: orderById(state, b.id) })),
+        ...(armed ? [{ kind: "entry_arm", key: armed.id, value: armed }] : []),
+      ];
+      const sequences: number[] = [];
+      for (const target of targets) {
+        const saved = yield* c.storage.acknowledged(target.kind, target.key);
+        if (!saved || JSON.stringify(saved.value) !== JSON.stringify(target.value)) break;
+        sequences.push(saved.seq);
       }
-      if (armed && acknowledged) {
-        const saved = yield* c.storage.acknowledged("entry_arm", armed.id);
-        acknowledged = !!saved && JSON.stringify(saved.value) === JSON.stringify(armed) && (yield* c.storage.confirm(saved.seq));
-      }
+      const acknowledged = sequences.length === targets.length && (yield* c.storage.confirmAll(sequences));
       return { found: true as const, entry: entry.id, root: entry.root, oids: entry.bindings.map(b => b.id), acknowledged,
         phase: armed ? "armed" as const : "open" as const, delegate: armed?.delegate ?? null,
         batchable: usableEntry(state, entry.id) && entry.bindings.every(b => entryOk(state, orderById(state, b.id), true)) };

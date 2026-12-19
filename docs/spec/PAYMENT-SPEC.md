@@ -1468,7 +1468,14 @@ needs `subs` with the U1(b) capability or another reviewed recovery
 procedure. Pausing safely when recovery can't continue is right, but it
 doesn't pass the gate.
 
-Status (2026-11-09): rehearsed on regtest, not passed. Scenario 11
+As of 2026-12-19 both gates remain open and paid sales stay closed.
+The connected Android client still reports version 0.1.1 build 18. Manual
+file and QR import and recipient key reuse need verified device evidence.
+The December 12 local qualification predates the updated replay workload.
+The intended storage and a replacement host still need a timed recovery
+through subsequent issuance on the same signed candidate.
+
+The 2026-11-09 regtest rehearsal remains historical evidence. Scenario 11
 (`regtest/run-recovery.sh`) ran the rehearsal of `CONTROLLER-DESIGN.md`
 on a fresh host, with the world on a separate node, `subs` with U1(b),
 and the runner for every operator step it has a command for.

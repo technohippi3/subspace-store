@@ -54,13 +54,14 @@ function exclusive(lock: string): number | null {
 }
 
 function fixtureServiceSource(): string {
-  return `import { readdirSync, readlinkSync, writeFileSync } from "node:fs";
+  return `import { readdirSync, readlinkSync, renameSync, writeFileSync } from "node:fs";
+process.on("SIGTERM", () => process.exit(0));
 const receipt = process.env.FIXTURE_RECEIPT;
 if (receipt) {
   const descriptors = readdirSync("/proc/self/fd").map(fd => {
     try { return readlinkSync("/proc/self/fd/" + fd); } catch { return null; }
   }).filter(value => value !== null);
-  writeFileSync(receipt, JSON.stringify({
+  writeFileSync(receipt + ".pending", JSON.stringify({
     role: process.argv[2],
     pid: process.pid,
     configArgument: process.argv[3],
@@ -69,8 +70,8 @@ if (receipt) {
     maintenanceLatch: process.env.SUBSPACE_MAINTENANCE_LATCH,
     descriptors,
   }));
+  renameSync(receipt + ".pending", receipt);
 }
-process.on("SIGTERM", () => process.exit(0));
 setInterval(() => undefined, 1000);
 `;
 }
