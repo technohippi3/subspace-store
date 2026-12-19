@@ -1,5 +1,12 @@
 # Standalone TypeScript process
 
+The application keeps a monotonic observation time under its exclusive
+queue. A pure clock advance can stay in memory until the next real change.
+A restart uses the last durable observation as its floor. Crossing a quote,
+hold, hold ration or populated request window boundary persists the new
+time even when no other field changes. A deadline incident remains durable
+during node outages. Capability expiry has its own durable clock.
+
 `node ts/src/main.ts <config.json>` wires the existing Effect-scoped store,
 Core payment/refund observers and three separate loopback HTTP listeners.
 Version 1 accepts regtest only; explicit version 2 supports main and regtest

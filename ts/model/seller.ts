@@ -44,13 +44,14 @@ export class Seller {
   constructor(limits: Limits) {
     if (Object.keys(limits).sort().join() !== "maximumOrders,requestWindowSeconds,requestsPerWindow,riskBudget") throw Error("explicit limits required");
     for (const value of Object.values(limits)) whole(value, 1);
+    if (limits.maximumOrders > 10000) throw Error("retained order limit exceeds 10000");
     this.data = { limits: copy(limits), now: 0, tip: 0, nextOrder: 1, nextDestination: 1,
       spaces: [], names: [], orders: [], payments: [], refunds: [], paused: true,
       conversions: [], requestWindow: { startedAt: 0, created: 0 }, startupObserved: false,
       revision: 0, ownerAuthorizations: [] };
   }
   static restore(snapshot: Snapshot): Seller {
-    const result = new Seller(snapshot.limits);
+    const result = new Seller({ ...snapshot.limits, maximumOrders: Math.min(10000, snapshot.limits.maximumOrders) });
     result.data = copy(snapshot); result.data.paused = true; result.data.startupObserved = false;
     // Missing current node facts cannot establish an absent refund.
     for (const refund of result.data.refunds) { refund.seen = "unknown"; refund.confirmations = 0; }
@@ -100,7 +101,7 @@ export class Seller {
     if (this.data.orders.some(o => o.destination === recipient || (o.handle !== handle && o.recipient === recipient && claimed(o))))
       throw Error("script already used");
     const limits = this.data.limits, window = this.data.requestWindow;
-    if (this.data.orders.length >= limits.maximumOrders) throw Error("request capacity reached");
+    if (this.data.orders.length >= Math.min(10000, limits.maximumOrders)) throw Error("request capacity reached");
     // Capacity checking precedes window mutation. A refused request changes no
     // counter, order sequence, destination or script claim.
     const elapsed = this.data.now - window.startedAt >= limits.requestWindowSeconds;

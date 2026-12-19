@@ -122,6 +122,10 @@ test("K30: anonymous creation is aggregate and admitted repeated nominations rec
 });
 test("K31: request quota and retained-order capacity survive restart and refusals consume no sequence or wallet destination",async(t)=>{
   const f=fixture(t);await use(f,store=>Effect.gen(function*(){yield* setup(store);
+    const tooMany = {action:"admission",window_seconds:600,maximum_requests:2,maximum_orders:10001} as const;
+    yield* rejection(()=>run(store.seller.preview(tooMany)), /10000/);
+    yield* rejection(()=>run(store.seller.apply(tooMany,"invalid")), /10000/);
+    yield* change(store,{...tooMany,maximum_orders:10000});
     yield* change(store,{action:"admission",window_seconds:600,maximum_requests:2,maximum_orders:2});yield* store.request({handle:"n0@space",script_pubkey:script});
     yield* store.request({handle:"n1@space",script_pubkey:script});
   }));
@@ -195,4 +199,46 @@ test("K34: exact funded owner authorization bypasses only reservation and retrie
     }));
   }
   assert.throws(()=>command({action:"admission",window_seconds:1,maximum_requests:0,maximum_orders:1}));
+});
+
+test("O186: idle polling, catalog, buyer reads and outage ticks preserve time without clock churn", async (t) => {
+  const f = fixture(t);
+  await use(f, store => Effect.gen(function* () {
+    yield* setup(store, 1);
+    const { token } = yield* invoice(store);
+    const start = f.journal.read().length;
+    for (let i = 1; i <= 60; i++) {
+      f.node.now = i * 2;
+      yield* store.observe();
+      yield* store.catalog();
+      f.node.now++;
+      yield* store.order(token);
+      yield* store.tick();
+    }
+    assert.equal(f.journal.read().length, start);
+    f.node.now--;
+    yield* rejection(() => run(store.observe()), /clock moved backwards/);
+    yield* rejection(() => run(store.tick()), /clock moved backwards/);
+    f.node.now = 130;
+    f.node.tip++;
+    yield* store.observe();
+    const changes = f.journal.read().slice(start);
+    assert.equal(changes.length, 1);
+    assert.equal((changes[0]!.changes.find(c => c.kind === "sales_settings")!.value as {lastTime:number}).lastTime, 130);
+    f.node.now = 900;
+    yield* store.tick();
+    assert.equal(f.journal.read().length, start + 2);
+  }));
+  await use(f, store => Effect.gen(function* () {
+    f.node.now = 899;
+    yield* rejection(() => run(store.catalog()), /clock moved backwards/);
+    f.node.now = 901;
+    yield* store.observe();
+    const start = f.journal.read().length;
+    f.node.now = 902;
+    yield* store.tick();
+    yield* store.pause(true);
+    assert.equal(f.journal.read().length, start + 1);
+    assert.equal((f.journal.read().at(-1)!.changes.find(c => c.kind === "sales_settings")!.value as {lastTime:number}).lastTime, 902);
+  }));
 });

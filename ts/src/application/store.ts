@@ -54,6 +54,8 @@ export class SalesStore {
   private readonly budget: number;
   private readonly refunds: RefundSettings;
   private readonly registryContext: RegistryContext;
+  // Retain successful clock observations across loads under the application queue.
+  private observedTime = 0;
   private constructor(storage: DurableStore, adapters: Adapters, config: Config, certificateCache: CertificateCache) {
     this.config = config; this.storage = storage; this.adapters = adapters; this.budget = config.riskBudgetSats;
     this.refunds = configuration({ version: 1, policy: structuredClone(config.refundPolicy), merchantDestinations: structuredClone([...(config.merchantDestinations ?? [])]) });
@@ -118,10 +120,14 @@ export class SalesStore {
       const state = yield* verified(() => decode(records, self.budget, self.refunds));
       yield* checked(() => checkStoredIdentity(state.installation, self.config.network, self.config.installationExpectation, records.length > 0));
       if (state.recovery?.required && !recovery) return yield* checked(() => fail("restored application requires controller and chain reconciliation", "unavailable"));
+      state.settings.lastTime = Math.max(state.settings.lastTime, self.observedTime);
       return { records, state };
     });
   }
-  private save(before: readonly Record[], state: State) { return persist(this.storage, before, state, this.budget, this.refunds); }
+  private save(before: readonly Record[], state: State) {
+    return persist(this.storage, before, state, this.budget, this.refunds).pipe(
+      Effect.tap(() => Effect.sync(() => { this.observedTime = state.settings.lastTime; })));
+  }
   private refresh(recovery = false) {
     const self = this;
     return Effect.gen(function* () {

@@ -48,7 +48,10 @@ counters and the monotonic conversion count.
 
 `seller_settings/global` has version 1, seller policy revision, an explicit
 configuration marker, admission limits and the current request window.
-Limits are positive integers: windowSeconds, maximumRequests and maximumOrders.
+All three limits are positive integers. Preview and apply accept at most
+10,000 retained orders. Older settings above that ceiling remain readable
+for recovery. Admission always enforces the lower of the configured limit
+and 10,000 and never discards an existing order.
 The window is fixed from its recorded start and rolls to the current request
 time on the first admitted request at or after its end. Every admitted
 request consumes one slot; malformed/refused requests consume no slot or order

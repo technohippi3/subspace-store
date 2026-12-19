@@ -18,14 +18,18 @@ export function fields(value: unknown, keys: string): asserts value is { [key: s
 export function spaceLabel(value: unknown): asserts value is string {
   if (typeof value !== "string" || !canonicalHandle("name@" + value)) fail("invalid space", "invalid");
 }
-export function limits(value: unknown): asserts value is AdmissionLimits {
+function storedLimits(value: unknown): asserts value is AdmissionLimits {
   fields(value, "windowSeconds,maximumRequests,maximumOrders");
   whole(value.windowSeconds, 1); whole(value.maximumRequests, 1); whole(value.maximumOrders, 1);
+}
+export function limits(value: unknown): asserts value is AdmissionLimits {
+  storedLimits(value);
+  if (value.maximumOrders > 10_000) fail("maximum orders exceeds 10000", "invalid");
 }
 export function sellerRecord(kind: string, value: unknown) {
   switch (kind) {
     case "seller_settings": {
-      fields(value, "version,revision,configured,limits,requestWindow"); whole(value.revision); limits(value.limits);
+      fields(value, "version,revision,configured,limits,requestWindow"); whole(value.revision); storedLimits(value.limits);
       fields(value.requestWindow, "startedAt,created"); whole(value.requestWindow.startedAt); whole(value.requestWindow.created);
       if (value.version !== 1 || typeof value.configured !== "boolean") fail("invalid seller settings"); break;
     }
@@ -85,9 +89,10 @@ export function createRequested(state: State, input: { handle: string; script: s
   if (!state.listings.some(n => n.handle === input.handle)) fail("not for sale");
   if (state.orders.some(o => o.destination?.script === input.script || (o.handle !== input.handle && claims(o) && o.recipient === input.script))) fail("script already used");
   const window = state.seller.requestWindow, limit = state.seller.limits;
-  if (state.orders.length >= limit.maximumOrders) fail("request capacity reached; operator review required", "throttled");
+  if (state.orders.length >= Math.min(limit.maximumOrders, 10_000)) fail("request capacity reached; operator review required", "throttled");
   const expired = now - window.startedAt >= limit.windowSeconds;
   if (!expired && window.created >= limit.maximumRequests) fail("request rate exceeded; retry after the admission window", "throttled");
+  state.settings.lastTime = now;
   if (expired) { window.startedAt = now; window.created = 0; } window.created++;
   const sequence = state.settings.nextOrder++;
   const o: Order = { id: `o${sequence}`, sequence, handle: input.handle, space: input.handle.split("@")[1]!, recipient: input.script,

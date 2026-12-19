@@ -218,6 +218,8 @@ test("K30: anonymous requests have aggregate creation limits without script iden
 });
 
 test("K31: restart cannot reset request limits or retained-order capacity and refusals allocate no state", () => {
+  assert.doesNotThrow(() => new Seller({ ...limits, maximumOrders: 10000 }));
+  assert.throws(() => new Seller({ ...limits, maximumOrders: 10001 }), /10000/);
   const limited = fixture({ requestsPerWindow: 2, maximumOrders: 10 });
   const first = limited.request("n0@space", "same-script"), second = limited.request("n0@space", "same-script");
   const restarted = Seller.restore(limited.snapshot()), before = restarted.snapshot();
