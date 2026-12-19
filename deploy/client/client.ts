@@ -3,12 +3,35 @@ import { readSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { journalAppend, journalHead, journalRead } from "./journals.ts";
 import { snapshotGet, snapshotPut } from "./snapshots.ts";
-import { exact, MAX_LOCAL_MESSAGE, protectedFile, RecoveryClient, Refused, require } from "./transport.ts";
+import { base64, integer, sha, exact, MAX_LOCAL_MESSAGE, protectedFile, RecoveryClient, Refused, require } from "./transport.ts";
 
 export function dispatch(client: RecoveryClient, request: unknown): Record<string, unknown> {
   require(request !== null && typeof request === "object" && !Array.isArray(request));
   const req = request as Record<string, unknown>;
   switch (req.op) {
+    case "prover-blob-put":
+    case "prover-blob-get": {
+      const put = req.op === "prover-blob-put";
+      exact(req, put ? "op operation index data" : "op operation index sha256");
+      require(typeof req.operation === "string" && /^[0-9a-f]{64}$/.test(req.operation));
+      const index = integer(req.index, 0, 63);
+      const context = "prover-receipt:" + req.operation + ":" + index;
+      if (put) {
+        const bytes = base64(req.data, 512 * 1024);
+        require(bytes.length > 0);
+        const cipher = client.encrypt(bytes, context), hash = sha(cipher);
+        const ack = client.request({ op: "blob-put", sha256: hash, data: cipher.toString("base64") });
+        require(ack.sha256 === hash && ack.size === cipher.length, "invalid-remote-response");
+        return { sha256: hash };
+      }
+      require(typeof req.sha256 === "string" && /^[0-9a-f]{64}$/.test(req.sha256));
+      const object = client.request({ op: "blob-get", sha256: req.sha256 });
+      const cipher = base64(object.data);
+      require(object.sha256 === req.sha256 && sha(cipher) === req.sha256, "digest-mismatch");
+      const bytes = client.decrypt(cipher, context);
+      require(bytes.length > 0 && bytes.length <= 512 * 1024);
+      return { sha256: req.sha256, data: bytes.toString("base64") };
+    }
     case "journal-append":
       return journalAppend(client, req);
     case "journal-read":

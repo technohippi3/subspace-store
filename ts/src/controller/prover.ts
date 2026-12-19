@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import type { ControllerEvent, ControllerJournal } from "./journal.ts";
+import type { ControllerEvent, ControllerJournal, ReceiptBlobs } from "./journal.ts";
 import { json as validateJson, type Json } from "../storage/codec.ts";
 import { refuse } from "./errors.ts";
 
 export interface ProofIdentity {
   readonly space: string; readonly commitment: string; readonly kind: "step" | "fold";
   readonly inputDigest: string; readonly endpoint: string; readonly billing: Json;
+  readonly jobIdFormat?: "input-sha256";
 }
 export interface ProverProvider {
   submit(input: Buffer, identity: ProofIdentity): Promise<string>;
@@ -34,7 +35,7 @@ export const maximumReceiptBytes = 32 * 1024 * 1024;
 export const receiptChunkBytes = 512 * 1024;
 const maximumReceiptChunks = Math.ceil(maximumReceiptBytes / receiptChunkBytes);
 const proverOutcomeKinds = ["prover_dispatch", "prover_acceptance", "prover_uncertain",
-  "prover_receipt_claim", "prover_receipt_chunk", "prover_receipt", "prover_receipt_uncertain"];
+  "prover_receipt_claim", "prover_receipt_chunk", "prover_receipt_blobs", "prover_receipt", "prover_receipt_uncertain"];
 function canonical(value: Json): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key]!)}`).join(",")}}`;
@@ -53,11 +54,17 @@ function withClaimLock<T>(path: string, work: () => T): T {
   } finally { closeSync(fd); }
 }
 const hex = (value: unknown, length = 64) => typeof value === "string" && new RegExp(`^[0-9a-f]{${length}}$`).test(value);
-const jobIdentity = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
+function jobIdentity(value: unknown, identity: ProofIdentity) {
+  if (identity.jobIdFormat === "input-sha256") return value === identity.inputDigest;
+  return typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
+}
 export function proofIdentity(value: unknown): ProofIdentity {
-  if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).sort().join() !== "billing,commitment,endpoint,inputDigest,kind,space") refuse("invalid proof operation identity", "invalid");
+  if (!value || typeof value !== "object" || Array.isArray(value)) refuse("invalid proof operation identity", "invalid");
   const row = value as Record<string, unknown>;
+  const fields = Object.keys(row).sort().join();
+  if (fields !== "billing,commitment,endpoint,inputDigest,kind,space" &&
+      !(fields === "billing,commitment,endpoint,inputDigest,jobIdFormat,kind,space" && row.jobIdFormat === "input-sha256"))
+    refuse("invalid proof operation identity", "invalid");
   if (typeof row.space !== "string" || !/^@[a-z0-9][a-z0-9-]{0,62}$/.test(row.space) || !hex(row.commitment) ||
       row.kind !== "step" && row.kind !== "fold" || !hex(row.inputDigest) || typeof row.endpoint !== "string" ||
       row.endpoint.length > 4096) refuse("invalid proof operation identity", "invalid");
@@ -96,7 +103,10 @@ function emptyProverState(): ProverState {
   return { operation: null, dispatch: null, jobId: null, uncertain: false, reason: null,
     receiptClaim: null, receipt: null, receiptUncertain: false, receiptReason: null, receiptIncomplete: false };
 }
-export function proverState(entries: readonly ControllerEvent[], identity: ProofIdentity): ProverState {
+export function proverState(entries: readonly ControllerEvent[], identity: ProofIdentity, blobs?: ReceiptBlobs): ProverState {
+  return readState(entries, identity, blobs);
+}
+function readState(entries: readonly ControllerEvent[], identity: ProofIdentity, blobs?: ReceiptBlobs, recovered?: Buffer[]): ProverState {
   const local = proofLocalOperation(identity), operations: ControllerEvent[] = [];
   for (const row of entries.filter(event => event.kind === "prover_operation")) {
     exactEvent(row, "identity,kind,operation,seq,version");
@@ -135,7 +145,7 @@ export function proverState(entries: readonly ControllerEvent[], identity: Proof
   }
   for (const row of acceptances) {
     exactEvent(row, "job_id,kind,operation,seq,version");
-    if (!jobIdentity(row.job_id)) refuse("invalid prover job identity", "invalid");
+    if (!jobIdentity(row.job_id, identity)) refuse("invalid prover job identity", "invalid");
   }
   const acceptance = acceptances.length ? String(data(acceptances[0]!).job_id) : null;
   if ((claims.length || chunks.length || receipts.length || receiptUncertain.length) && !acceptance)
@@ -147,6 +157,26 @@ export function proverState(entries: readonly ControllerEvent[], identity: Proof
       refuse("invalid prover receipt claim history", "invalid");
   }
   const receiptChunks: { index: number; digest: string; bytes: Buffer; seq: number }[] = [];
+  const manifests = matches("prover_receipt_blobs");
+  if (manifests.length > 1 || manifests.length && (!acceptance || !claims.length || chunks.length || receiptUncertain.length))
+    refuse("conflicting prover receipt storage", "invalid");
+  const manifest = manifests[0];
+  if (manifest) {
+    exactEvent(manifest, "blobs,job_id,kind,operation,seq,version");
+    if (manifest.job_id !== acceptance || manifest.seq <= claims[0]!.seq ||
+        !Array.isArray(manifest.blobs) || !manifest.blobs.length || manifest.blobs.length > maximumReceiptChunks ||
+        manifest.blobs.some(value => !hex(value))) refuse("invalid prover receipt blob history", "invalid");
+    if (receipts.length && (!Array.isArray(receipts[0]!.chunks) || receipts[0]!.chunks.length !== manifest.blobs.length ||
+        receipts[0]!.seq <= manifest.seq)) refuse("invalid prover receipt blob completion", "invalid");
+    if (receipts.length) {
+      if (!blobs) refuse("prover receipt blob storage unavailable", "unavailable");
+      for (const [index, hash] of manifest.blobs.entries()) {
+        const piece = blobs.get(operation, index, String(hash));
+        if (!piece.length || piece.length > receiptChunkBytes) refuse("invalid prover receipt blob size", "invalid");
+        receiptChunks.push({ index, digest: sha256(piece), bytes: piece, seq: manifest.seq });
+      }
+    }
+  }
   let priorIndex = -1;
   for (const row of chunks) {
     exactEvent(row, "data,digest,index,job_id,kind,operation,seq,version");
@@ -166,6 +196,7 @@ export function proverState(entries: readonly ControllerEvent[], identity: Proof
     if (typeof row.data === "string") {
       const bytes = receiptBytes(row.data);
       if (row.digest !== sha256(bytes)) refuse("invalid prover receipt history", "invalid");
+      recovered?.push(bytes);
       receipt = { jobId: String(row.job_id), digest: String(row.digest), bytes: bytes.length };
       continue;
     }
@@ -181,7 +212,7 @@ export function proverState(entries: readonly ControllerEvent[], identity: Proof
     for (const [index, chunk] of receiptChunks.entries()) {
       const remaining = Number(row.bytes) - total;
       if (chunk.bytes.length !== Math.min(receiptChunkBytes, remaining)) refuse("invalid prover receipt completion history", "invalid");
-      hash.update(chunk.bytes); total += chunk.bytes.length;
+      hash.update(chunk.bytes); total += chunk.bytes.length; recovered?.push(chunk.bytes);
       if (index + 1 === receiptChunks.length && total !== Number(row.bytes)) refuse("invalid prover receipt completion history", "invalid");
     }
     if (total !== Number(row.bytes) || row.digest !== hash.digest("hex")) refuse("invalid prover receipt completion history", "invalid");
@@ -197,7 +228,7 @@ export function proverState(entries: readonly ControllerEvent[], identity: Proof
   const unresolved = !!dispatch && !acceptance, explicit = uncertain.length ? String(data(uncertain[0]!).reason) : null;
   const claim = claims.length ? String(data(claims[0]!).claim) : null;
   const unresolvedReceipt = !!claim && !receipt, explicitReceipt = receiptUncertain.length ? String(data(receiptUncertain[0]!).reason) : null;
-  const incompleteReceipt = !receipt && receiptChunks.length > 0;
+  const incompleteReceipt = !receipt && (receiptChunks.length > 0 || !!manifest);
   return { operation, dispatch, jobId: acceptance, uncertain: !acceptance && (unresolved || !!explicit),
     reason: acceptance ? null : explicit ?? (unresolved ? "prover submission outcome uncertain" : null),
     receiptClaim: claim, receipt,
@@ -207,18 +238,13 @@ export function proverState(entries: readonly ControllerEvent[], identity: Proof
     receiptIncomplete: incompleteReceipt };
 }
 export function inspectProver(journal: ControllerJournal, identity: ProofIdentity): ProverState {
-  return proverState(journal.entries(), proofIdentity(identity));
+  return proverState(journal.entries(), proofIdentity(identity), journal.receiptBlobs);
 }
 
-export function recoveredProverReceipt(entries: readonly ControllerEvent[], identityValue: ProofIdentity): Buffer | null {
-  const identity = proofIdentity(identityValue), state = proverState(entries, identity);
-  if (!state.receipt || !state.operation) return null;
-  const row = entries.find(event => event.kind === "prover_receipt" && data(event).operation === state.operation);
-  if (!row) return null;
-  if (typeof row.data === "string") return receiptBytes(row.data);
-  const pieces = entries.filter(event => event.kind === "prover_receipt_chunk" && data(event).operation === state.operation)
-    .sort((a, b) => Number(a.index) - Number(b.index)).map(event => receiptBytes(event.data, receiptChunkBytes));
-  return Buffer.concat(pieces);
+export function recoveredProverReceipt(entries: readonly ControllerEvent[], identityValue: ProofIdentity, blobs?: ReceiptBlobs): Buffer | null {
+  const parts: Buffer[] = [];
+  const state = readState(entries, proofIdentity(identityValue), blobs, parts);
+  return state.receipt ? Buffer.concat(parts) : null;
 }
 
 export function recordedProofIdentity(entries: readonly ControllerEvent[], selector: Pick<ProofIdentity, "space" | "commitment" | "kind">): ProofIdentity | null {
@@ -257,7 +283,7 @@ export async function submitProof(journal: ControllerJournal, provider: ProverPr
   requireOwnership(ownership);
   try {
     jobId = await provider.submit(input, identity);
-    if (!jobIdentity(jobId)) throw Error("invalid prover job identity");
+    if (!jobIdentity(jobId, identity)) throw Error("invalid prover job identity");
   }
   catch {
     requireOwnership(ownership);
@@ -290,11 +316,13 @@ function validatedJobStatus(value: unknown, jobId: string, identity: ProofIdenti
     refuse("invalid prover job status", "invalid");
   return row.status;
 }
-function receiptCapacityEvents(operation: string, jobId: string, claimant: string): { kind: string; data: Record<string, Json> }[] {
+function receiptCapacityEvents(operation: string, jobId: string, claimant: string, remote: boolean): { kind: string; data: Record<string, Json> }[] {
   const zero = "0".repeat(64), maximumData = "A".repeat(Math.ceil(receiptChunkBytes / 3) * 4);
   const events: { kind: string; data: Record<string, Json> }[] = [{ kind: "prover_receipt_claim", data: { version: 1, operation, job_id: jobId, claimant,
     claim: sha256(`${operation}:${jobId}:${claimant}:receipt`) } }];
-  for (let index = 0; index < maximumReceiptChunks; index++)
+  if (remote) events.push({ kind: "prover_receipt_blobs", data: { version: 1, operation, job_id: jobId,
+    blobs: Array.from({ length: maximumReceiptChunks }, () => zero) } });
+  else for (let index = 0; index < maximumReceiptChunks; index++)
     events.push({ kind: "prover_receipt_chunk", data: { version: 1, operation, job_id: jobId,
       index, digest: zero, data: maximumData } });
   events.push({ kind: "prover_receipt", data: { version: 1, operation, job_id: jobId,
@@ -329,7 +357,7 @@ export async function retrieveProverReceipt(journal: ControllerJournal, provider
     if (!current.jobId || current.receipt || current.receiptClaim || current.receiptUncertain) return { current, acquired: false };
     const recorded = current.operation;
     if (!recorded) refuse("missing prover operation history", "invalid");
-    if (!journal.canAppendEvents(receiptCapacityEvents(recorded, current.jobId, claimant)))
+    if (!journal.canAppendEvents(receiptCapacityEvents(recorded, current.jobId, claimant, !!journal.receiptBlobs)))
       refuse("insufficient controller journal capacity for prover receipt", "unavailable");
     const expected = sha256(`${recorded}:${current.jobId}:${claimant}:receipt`);
     journal.appendEvent("prover_receipt_claim", { version: 1, operation: recorded, job_id: current.jobId, claimant, claim: expected });
@@ -358,16 +386,21 @@ export async function retrieveProverReceipt(journal: ControllerJournal, provider
   }
   requireOwnership(ownership);
   const events: { kind: string; data: Record<string, Json> }[] = [];
-  const digests: string[] = [];
+  const digests: string[] = [], blobs: string[] = [];
   for (let offset = 0, index = 0; offset < bytes.length; offset += receiptChunkBytes, index++) {
     const piece = bytes.subarray(offset, Math.min(offset + receiptChunkBytes, bytes.length)), digest = sha256(piece);
     digests.push(digest);
-    events.push({ kind: "prover_receipt_chunk", data: { version: 1, operation: recorded, job_id: jobId,
+    if (journal.receiptBlobs) {
+      requireOwnership(ownership);
+      blobs.push(journal.receiptBlobs.put(recorded, index, piece));
+    } else events.push({ kind: "prover_receipt_chunk", data: { version: 1, operation: recorded, job_id: jobId,
       index, digest, data: piece.toString("base64") } });
   }
+  if (blobs.length) events.push({ kind: "prover_receipt_blobs", data: { version: 1, operation: recorded, job_id: jobId, blobs } });
   events.push({ kind: "prover_receipt", data: { version: 1, operation: recorded, job_id: jobId,
     bytes: bytes.length, chunks: digests, digest: sha256(bytes) } });
   withClaimLock(lockPath, () => {
+    requireOwnership(ownership);
     const latest = inspectProver(journal, identity);
     if (latest.receipt) return;
     if (!latest.receiptClaim || latest.receiptClaim !== current.receiptClaim) refuse("missing prover receipt claim history", "invalid");

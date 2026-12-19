@@ -11,7 +11,12 @@ import { frameRecord, decodeRecord } from "./journal-protocol.ts";
 
 export interface ControllerEvent { readonly seq: number; readonly kind: string; readonly [key: string]: Json }
 /** Existing Python controller envelope; store DurableStore envelopes are distinct. */
+export interface ReceiptBlobs {
+  put(operation: string, index: number, bytes: Buffer): string;
+  get(operation: string, index: number, sha256: string): Buffer;
+}
 export interface ControllerJournal {
+  readonly receiptBlobs?: ReceiptBlobs;
   entries(): readonly ControllerEvent[];
   append(value: Batch): void;
   appendEvent(kind: string, data: Readonly<Record<string, Json>>): void;
@@ -152,6 +157,23 @@ export class RemoteControllerJournal implements ControllerJournal {
       return refuse(error instanceof Error ? error.message : "off-host recovery unavailable", "unavailable");
     }
   }
+  readonly receiptBlobs: ReceiptBlobs = {
+    put: (operation, index, bytes) => {
+      const reply = this.callRemote<{ sha256: string }>({ op: "prover-blob-put", operation, index, data: bytes.toString("base64") });
+      if (typeof reply.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(reply.sha256))
+        refuse("invalid receipt blob acknowledgment", "unavailable");
+      return reply.sha256;
+    },
+    get: (operation, index, sha256) => {
+      const reply = this.callRemote<{ sha256: string; data: string }>({ op: "prover-blob-get", operation, index, sha256 });
+      if (reply.sha256 !== sha256 || typeof reply.data !== "string" || reply.data.length > 699052)
+        refuse("invalid receipt blob response", "unavailable");
+      const bytes = Buffer.from(reply.data, "base64");
+      if (!bytes.length || bytes.length > 512 * 1024 || bytes.toString("base64") !== reply.data)
+        refuse("invalid receipt blob bytes", "unavailable");
+      return bytes;
+    },
+  };
   private readEntries(): readonly ControllerEvent[] {
     const entries: ControllerEvent[] = [], prefix: string[] = []; let after = 0, bytes = 0, head: number | undefined;
     while (true) {

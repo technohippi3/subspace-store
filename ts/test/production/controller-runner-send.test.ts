@@ -150,7 +150,7 @@ test("TypeScript attended runner cancellation after prover dispatch leaves one p
 });
 
 
-test("TypeScript attended runner cancellation after receipt consumption preserves one pull and uncertainty", async (t) => {
+test("O192: TypeScript attended runner cancellation after receipt consumption preserves one pull and uncertainty", async (t) => {
   const { f } = prepared(t), direct = directRunner(f.root); seedCheckpoint(f.root);
   let releaseReceipt = () => {}, receiptPulls = 0, sawReceipt!: () => void;
   const receiptStarted = new Promise<void>(done => { sawReceipt = done; }), body = Buffer.from("consumed fixture receipt");
@@ -325,7 +325,7 @@ async function proveBehindPreparationFence(t: test.TestContext, unresolved: bool
 test("TypeScript attended runner fences prove behind a retained preparation owner", async (t) => {
   await proveBehindPreparationFence(t, false);
 });
-test("TypeScript attended runner fences prove behind an unresolved preparation effect", async (t) => {
+test("O192: TypeScript attended runner fences prove behind an unresolved preparation effect", async (t) => {
   await proveBehindPreparationFence(t, true);
 });
 
@@ -451,6 +451,6 @@ async function receiptBehindPreparationFence(t: test.TestContext, unresolved: bo
 test("TypeScript attended runner fences prover receipt retrieval behind a retained preparation owner", async (t) => {
   await receiptBehindPreparationFence(t, false);
 });
-test("TypeScript attended runner fences prover receipt retrieval behind an unresolved preparation effect", async (t) => {
+test("O192: TypeScript attended runner fences prover receipt retrieval behind an unresolved preparation effect", async (t) => {
   await receiptBehindPreparationFence(t, true);
 });

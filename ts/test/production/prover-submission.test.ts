@@ -2,15 +2,50 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { fixture } from "./application-fixture.ts";
 import { FileControllerJournal, RemoteControllerJournal } from "../../src/controller/journal.ts";
-import { pollProver, retrieveProverReceipt, submitProof } from "../../src/controller/prover.ts";
+import { inspectProver, pollProver, retrieveProverReceipt, submitProof } from "../../src/controller/prover.ts";
+import { attendedRunnerConfig } from "../../src/controller-runner.ts";
 
 const exec = promisify(execFile), jobId = "11111111-2222-4333-8444-555555555555", jobId2 = "22222222-3333-4444-8555-666666666666";
+test("O195: digest-addressed provider accepts only the recorded input digest under an explicit contract", async (t) => {
+  const input = Buffer.from("fixture proving request"), digest = createHash("sha256").update(input).digest("hex");
+  const legacy = { endpoint: "http://127.0.0.1:5000", billing: { priceSats: 0 } };
+  const adapter = { ...legacy, jobIdFormat: "input-sha256" as const };
+  const config = { version: 1, minimumFeeRateSatVb: 1, maximumFeeRateSatVb: 2, space: "space", prover: adapter };
+  assert.deepEqual(attendedRunnerConfig(config).prover, adapter);
+  assert.throws(() => attendedRunnerConfig({ ...config, prover: { ...adapter, jobIdFormat: "arbitrary" } }));
+  for (const response of [digest, jobId, "f".repeat(64), null, "legacy"]) {
+    const { root } = fixture(t), lock = join(root, "dispatch.lock");
+    const open = () => new FileControllerJournal(root, "prover");
+    const key = { space: "@space", commitment: "b".repeat(64), kind: "step" as const, inputDigest: digest };
+    const identity = { ...key, ...(response === "legacy" ? legacy : adapter) };
+    let calls = 0;
+    const service = {
+      async submit(bytes: Buffer) {
+        calls++; assert.deepEqual(bytes, input);
+        if (!response) throw Error("lost reply");
+        return response === "legacy" ? digest : response;
+      },
+      async job(id: string) { return { job_id: id, job_type: "step", status: "complete" }; },
+      async receipt() { return Buffer.from("fixture"); },
+    };
+    await submitProof(open(), service, identity, input, lock);
+    const state = await submitProof(open(), service, identity, input, lock);
+    assert.equal(calls, 1);
+    assert.equal(state.jobId, response === digest ? digest : null);
+    assert.equal(state.uncertain, response !== digest);
+    assert.throws(() => inspectProver(open(), { ...key, ...(response === "legacy" ? adapter : legacy) }), /changed prover input/);
+    if (response === digest) {
+      assert.equal((await pollProver(open(), service, identity)).known, true);
+      assert.equal((await retrieveProverReceipt(open(), service, identity, lock)).state.receipt?.jobId, digest);
+    }
+  }
+});
 function child(root: string, mode: string, origin: string, kind = "step") {
   return exec(process.execPath, ["test/production/prover-submission-process.ts", mode, root, origin, kind], { timeout: 30_000 });
 }
@@ -85,7 +120,7 @@ async function assertEmptyFold(root: string, endpoint: string) {
   assert.equal(unrelated.operation, null); assert.equal(unrelated.uncertain, false); assert.equal(unrelated.jobId, null);
 }
 
-test("TypeScript prover submission ownership survives a lost acceptance and a later known-job 404", async (t) => {
+test("O190: TypeScript prover submission ownership survives a lost acceptance and a later known-job 404", async (t) => {
   {
     const f = fixture(t), server = await provider(t, true);
     const first = JSON.parse((await child(f.root, "submit", server.url)).stdout) as { uncertain: boolean; jobId: string | null };
@@ -113,7 +148,7 @@ test("TypeScript prover submission ownership survives a lost acceptance and a la
   }
 });
 
-test("TypeScript prover dispatch claim is exclusive across processes", async (t) => {
+test("O190: TypeScript prover dispatch claim is exclusive across processes", async (t) => {
   const f = fixture(t), server = await provider(t, false, true);
   const first = child(f.root, "submit", server.url);
   const timeout = new Promise<void>((_, reject) => {
@@ -266,7 +301,7 @@ test("TypeScript prover crash after dispatch before submission leaves visible un
   assert.equal(retry.uncertain, true); assert.equal(retry.jobId, null); assert.equal(server.submissions, 0);
 });
 
-test("TypeScript prover receipt recovery preserves exact bytes across restart without another pull", async (t) => {
+test("O191: TypeScript prover receipt recovery preserves exact bytes across restart without another pull", async (t) => {
   const f = fixture(t), server = await provider(t, false);
   const accepted = JSON.parse((await child(f.root, "submit", server.url)).stdout) as { jobId: string };
   assert.equal(accepted.jobId, jobId); server.complete();
@@ -318,7 +353,7 @@ test("TypeScript prover receipt retrieval preserves a known job on a pre-claim 4
   assert.equal(server.lookups, 1); assert.equal(server.receiptPulls, 0); assert.equal(server.submissions, 1); assert.equal(rows(f.root).length, 3);
 });
 
-test("TypeScript prover lost receipt reply becomes non-retrying uncertainty across restart", async (t) => {
+test("O191: TypeScript prover lost receipt reply becomes non-retrying uncertainty across restart", async (t) => {
   const f = fixture(t), server = await provider(t, false, false, false, 1, true);
   JSON.parse((await child(f.root, "submit", server.url)).stdout) as { jobId: string };
   server.complete();
@@ -398,16 +433,24 @@ async function remoteReceiptCase(t: test.TestContext, size: number) {
   assert.equal(first.ready, true); assert.deepEqual(first.state.receipt, { jobId, digest, bytes: size });
   const recovered = JSON.parse((await child(f.root, "remote-receipt-digest", server.url)).stdout) as { digest: string; bytes: number };
   assert.equal(recovered.digest, digest); assert.equal(recovered.bytes, size);
+  const dir = join(f.root, "prover-journal", "remote-objects");
+  const records = readdirSync(dir).filter(n => n.endsWith(".json"));
+  assert(records.reduce((n, name) => n + readFileSync(join(dir, name)).length, 0) < 24 * 1024);
+  assert.equal(records.length, 6);
   const retry = JSON.parse((await child(f.root, "remote-receipt", server.url)).stdout) as { ready: boolean };
   assert.equal(retry.ready, true); assert.equal(server.receiptPulls, 1); assert.equal(server.submissions, 1);
+  const blob = readdirSync(dir).find(n => n.endsWith(".blob"))!;
+  writeFileSync(join(dir, blob), Buffer.from("corrupt"));
+  await assert.rejects(child(f.root, "remote-receipt", server.url), /invalid prover receipt/);
+  assert.equal(server.receiptPulls, 1);
 }
-test("TypeScript prover receipt chunks survive the off-host object boundary", async (t) => {
+test("O194: TypeScript prover receipt chunks survive the off-host object boundary", async (t) => {
   await remoteReceiptCase(t, 768 * 1024);
 });
-test("TypeScript prover receipt chunks recover the advertised maximum", async (t) => {
+test("O194: TypeScript prover receipt chunks recover the advertised maximum", async (t) => {
   await remoteReceiptCase(t, 32 * 1024 * 1024);
 });
-test("TypeScript prover interrupted chunked receipt recovery remains incomplete without another pull", async (t) => {
+test("O194: TypeScript prover interrupted chunked receipt recovery remains incomplete without another pull", async (t) => {
   const f = fixture(t), server = await provider(t, false, false, false, 1, false, false, 768 * 1024);
   JSON.parse((await child(f.root, "remote-submit", server.url)).stdout) as { jobId: string };
   server.complete();
@@ -633,7 +676,7 @@ test("prover requires its own durable dispatch and receipt claims before irrever
   assert.equal(pulls, 1);
 });
 
-test("a completed lookup cannot authorize the pull of a different restored job", async t => {
+test("O191: a completed lookup cannot authorize the pull of a different restored job", async (t) => {
   const f = fixture(t), seed = writeLegacy(f.root, "http://127.0.0.1:1", true);
   const journal = new FileControllerJournal(join(f.root, "prover-journal"), "prover");
   const original = journal.entries();

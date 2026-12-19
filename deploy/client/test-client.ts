@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { dispatch } from "./client.ts";
 import { journalAppend, journalHead, journalRead } from "./journals.ts";
 import { snapshotGet, snapshotPut } from "./snapshots.ts";
 import { MAX_OBJECT, MAX_PAGE, MAX_PLAIN, MAX_RECORD, RecoveryClient, type RecoveryClientConfig, Refused, sha, type SshExecute } from "./transport.ts";
@@ -337,4 +338,25 @@ test("key paths reject permissions and symlinks, and transport failures scrub st
     () => down.probe(),
     (error: unknown) => error instanceof Refused && error.code === "transport-unavailable" && !error.message.includes("sensitive"),
   );
+});
+
+test("prover receipt blobs are encrypted and bound to their operation and index", t => {
+  const f = fixture(t), operation = "d".repeat(64);
+  const bytes = Buffer.alloc(512 * 1024, 91);
+  const request = { op: "prover-blob-put", operation, index: 63, data: bytes.toString("base64") };
+  const { sha256 } = dispatch(f.client, request);
+  assert.equal(typeof sha256, "string");
+  const path = join(f.root, "blobs", String(sha256));
+  const encrypted = readFileSync(path);
+  assert(!encrypted.includes(bytes.subarray(0, 128)));
+  const get = { op: "prover-blob-get", operation, index: 63, sha256 };
+  assert.equal(dispatch(new RecoveryClient(f.config, f.execute), get).data, request.data);
+  assert.throws(() => dispatch(f.client, { ...get, index: 62 }), /authentication-failed/);
+  assert.throws(() => dispatch(f.client, { ...get, operation: "a".repeat(64) }), /authentication-failed/);
+  assert.throws(() => dispatch(f.client, { ...request, index: 64 }));
+  assert.throws(() => dispatch(f.client, { ...request, data: Buffer.alloc(bytes.length + 1).toString("base64") }));
+  writeFileSync(path, "different");
+  assert.throws(() => dispatch(f.client, get));
+  f.drop("blob-put");
+  assert.throws(() => dispatch(f.client, request));
 });

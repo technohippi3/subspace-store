@@ -15,7 +15,7 @@ export interface AttendedRunnerConfig {
   readonly space: string;
   readonly minimumFeeRateSatVb: number;
   readonly maximumFeeRateSatVb: number;
-  readonly prover?: { readonly endpoint: string; readonly billing: Json };
+  readonly prover?: { readonly endpoint: string; readonly billing: Json; readonly jobIdFormat?: "input-sha256" };
 }
 export type AttendedControllerCommand =
   | { readonly operation: "issue"; readonly bid: string; readonly feeRate: number }
@@ -43,8 +43,11 @@ export function attendedRunnerConfig(value: unknown): AttendedRunnerConfig {
     invalid("invalid attended runner configuration");
   const prover = (value as { prover?: unknown }).prover;
   if (prover !== undefined) {
-    if (!prover || typeof prover !== "object" || Array.isArray(prover) || Object.keys(prover).sort().join() !== "billing,endpoint" ||
+    if (!prover || typeof prover !== "object" || Array.isArray(prover) ||
         typeof (prover as { endpoint?: unknown }).endpoint !== "string") invalid("invalid attended prover configuration");
+    const fields = Object.keys(prover as object).sort().join();
+    if (fields !== "billing,endpoint" && !(fields === "billing,endpoint,jobIdFormat" &&
+        (prover as { jobIdFormat?: unknown }).jobIdFormat === "input-sha256")) invalid("invalid attended prover configuration");
     try { validateJson((prover as { billing?: unknown }).billing); } catch { invalid("invalid attended prover billing context"); }
   }
   const config = value as { version: unknown; space: unknown; minimumFeeRateSatVb: unknown; maximumFeeRateSatVb: unknown };
@@ -169,6 +172,7 @@ export function runAttendedController(command: AttendedControllerCommand, runner
       const identity: ProofIdentity = {
         space: "@" + runnerConfig.space, commitment: command.commitment, kind: command.kind,
         inputDigest: createHash("sha256").update(input).digest("hex"), endpoint: prover.endpoint, billing: prover.billing,
+        ...(prover.jobIdFormat ? { jobIdFormat: prover.jobIdFormat } : {}),
       };
       return submitProof(journal, provider, identity, input, lockPath, ownership);
     });

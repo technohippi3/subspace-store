@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { FileControllerJournal, RemoteControllerJournal } from "../../src/controller/journal.ts";
+import { FileControllerJournal, RemoteControllerJournal, type ControllerJournal } from "../../src/controller/journal.ts";
 import { inspectProver, pollProver, recoveredProverReceipt, retrieveProverReceipt, submitProof, type ProofIdentity } from "../../src/controller/prover.ts";
 import type { Json } from "../../src/storage/codec.ts";
 import { boundedResponseBody } from "../../src/controller/http.ts";
@@ -43,6 +43,16 @@ function remoteJournal(directory: string) {
   const readObjects = () => readdirSync(storage).filter(name => /^[0-9]+\.json$/.test(name)).sort().map(name =>
     JSON.parse(readFileSync(join(storage, name), "utf8")) as { sequence: number; sha256: string; data: string });
   const request = <T,>(request: Record<string, unknown>): T => {
+    if (request.op === "prover-blob-put") {
+      const bytes = Buffer.from(String(request.data), "base64");
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      writeFileSync(join(storage, hash + ".blob"), bytes, { mode: 0o600 });
+      return { sha256: hash } as T;
+    }
+    if (request.op === "prover-blob-get") {
+      const bytes = readFileSync(join(storage, String(request.sha256) + ".blob"));
+      return { sha256: request.sha256, data: bytes.toString("base64") } as T;
+    }
     if (request.op === "journal-append") {
       const raw = Buffer.from(String(request.data), "base64");
       if (raw.length > 1024 * 1024 || raw.toString("base64") !== request.data) throw Error("invalid-request");
@@ -68,7 +78,7 @@ function remoteJournal(directory: string) {
       if (mode !== "remote-stop-before-completion") return super.appendEvents(events);
       for (const event of events) {
         super.appendEvents([event]);
-        if (event.kind === "prover_receipt_chunk") process.exit(14);
+        if (event.kind === "prover_receipt_blobs") process.exit(14);
       }
     }
   }
@@ -95,11 +105,14 @@ class Journal extends FileControllerJournal {
     return entries;
   }
 }
-const directory = join(root, "prover-journal"), journal = mode.startsWith("remote-") ? remoteJournal(directory) : new Journal(directory, "prover", mode === "limited-receipt" ? 4096 : undefined);
+const directory = join(root, "prover-journal"), journal: ControllerJournal = mode.startsWith("remote-") ? remoteJournal(directory) : new Journal(directory, "prover", mode === "limited-receipt" ? 4096 : undefined);
 const result = mode === "submit" || mode === "remote-submit" || mode === "race-submit" || mode === "stop-before-prove" || mode === "lose-acceptance-ack" || mode === "changed-input" ?
   await submitProof(journal, provider, identity, input, join(directory, "prover.lock")) :
   mode === "receipt" || mode === "limited-receipt" || mode === "race-receipt" || mode === "stop-before-receipt" || mode === "lose-receipt-ack" || mode === "remote-receipt" || mode === "remote-stop-before-completion" ?
     await retrieveProverReceipt(journal, provider, identity, join(directory, "prover.lock")) :
   mode === "poll" ? await pollProver(journal, provider, identity) :
-  mode === "remote-receipt-digest" ? { state: inspectProver(journal, identity), digest: (value => value && createHash("sha256").update(value).digest("hex"))(recoveredProverReceipt(journal.entries(), identity)), bytes: recoveredProverReceipt(journal.entries(), identity)?.length ?? 0 } : inspectProver(journal, identity);
+  mode === "remote-receipt-digest" ? (() => {
+    const value = recoveredProverReceipt(journal.entries(), identity, journal.receiptBlobs);
+    return { state: inspectProver(journal, identity), digest: value && createHash("sha256").update(value).digest("hex"), bytes: value?.length ?? 0 };
+  })() : inspectProver(journal, identity);
 console.log(JSON.stringify(result));

@@ -67,6 +67,16 @@ head falls outside the page it is read and synced separately. Manifests
 are disposable on import and must be excluded from manual imports.
 Append retries, blobs and snapshots keep their original durability checks.
 
+For controller-owned proof receipts the remote journal stores the ordered
+encrypted blob identifiers and the verified completion metadata. Each
+512 KiB or smaller piece is encrypted under the installation, operation
+and index using the recovery client. Reopening requires a live read,
+authenticated decryption, length and digest checks per piece and for the
+whole receipt. A missing piece or incomplete manifest cannot establish
+readiness or authorize a second consuming provider read. Legacy local
+inline and chunked records remain readable. This storage evidence alone
+does not establish proof validity or qualify a native provider.
+
 The restricted helper serializes store and controller operations with one
 installation-wide operating-system lock. A request may wait at most two seconds
 for that lock, retrying nonblocking acquisition at intervals no longer than ten
