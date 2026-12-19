@@ -7,7 +7,7 @@ import { GENESIS, descriptorFingerprint } from "../../src/bitcoin/identity.ts";
 import { ConfigError, RecoveryInventoryRegistry } from "../../src/controller/host.ts";
 import { controllerRecovery } from "../../src/runtime/reconciliation.ts";
 import {
-  buildRunnerFromHostConfig,
+  buildRunnerFromHostConfig, runRunnerCli,
   NotConfirmedError,
   publicConfig,
   Runner,
@@ -113,9 +113,12 @@ class PublicWorld {
       subs: makeSubs(0),
       subsRead: makeSubs(1),
       recoveryState: () => null,
+      batches: () => [structuredClone(world.batch)],
+      recoveryReport: () => ({ phase: world.batch.state }),
       batch: () => structuredClone(world.batch),
       issue: (...args: unknown[]) => sent("issue", ...args),
       resume: (...args: unknown[]) => sent("resume", ...args),
+      continuePreparation: (bid, space) => { world.calls.push(["continue", [bid, space]]); return { bid, state: "checkpointed" }; },
       rebroadcastCommitment: (...args: unknown[]) => sent("rebroadcast", ...args),
     };
     const pilot: PublicPilotConfig = {
@@ -369,4 +372,31 @@ test("A61: explicit parent network binds offline recovery and cannot grant norma
   await assert.rejects(runControllerRecovery(runnerConfigPath, mainRuntime, inventory), /networks differ/);
   assert.throws(() => controllerRecovery(mainRuntime, runnerConfigPath), /unavailable|networks differ/);
   assert.equal(f.calls.length, 0);
+});
+
+test("O193: shipped continuation requires one confirmed in-scope preparation and never issues", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "runner-continue-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = join(root, "runner.json");
+  writeFileSync(config, "{}");
+  const w = new PublicWorld();
+  const cli = (...args: string[]) => runRunnerCli([config, "continue", ...args],
+    { build: () => w.runner, writeStdout: () => {} });
+  for (const phase of ["frozen", "staged", "committed_local", "proved", "checkpointed"]) {
+    w.batch.state = phase;
+    assert.deepEqual((await w.runner.status()).preparation, phase === "checkpointed" ? undefined : { phase });
+  }
+  w.batch.state = "committed_local";
+  w.batch.txid = null;
+  for (const args of [[], ["b1"], ["b1", "--confirm", "b2"], ["b1", "--confirm", "b1", "extra"]])
+    assert.equal(await cli(...args), 3);
+  const attempt = () => cli("b1", "--confirm", "b1");
+  w.batch.space = "@other";
+  assert.equal(await attempt(), 3);
+  w.batch.space = "@space";
+  w.batch.state = "issuing";
+  assert.equal(await attempt(), 3);
+  w.batch.state = "committed_local";
+  assert.equal(await attempt(), 0);
+  assert.deepEqual(w.calls.filter(([name]) => ["issue", "continue", "resume"].includes(name)), [["continue", ["b1", "@space"]]]);
 });

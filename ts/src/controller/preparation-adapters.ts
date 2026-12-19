@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { HttpRegistry } from "./registry-client.ts";
 import { SINGLE_USE } from "../http-client.ts";
 import { readFileSync, statSync } from "node:fs";
 import { ControllerError, checked, refuse } from "./errors.ts";
@@ -39,6 +40,7 @@ export function httpPreparationRegistry(url: string, tokenPath: string): Prepara
         origin.protocol === "http:" && !["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname)) throw Error();
   } catch { refuse("invalid preparation store URL", "invalid"); }
   const token = operatorToken(tokenPath), base = origin.toString().replace(/\/$/, "");
+  const registry = new HttpRegistry(base, Effect.succeed(token));
   return {
     converted: () => effect("converted order inspection unavailable", async () => {
       await fetchJson(`${base}/operator/observe`, token, {});
@@ -60,12 +62,8 @@ export function httpPreparationRegistry(url: string, tokenPath: string): Prepara
       if (typeof row.batch_entry !== "boolean" || typeof row.issuing_recheck !== "boolean") refuse("invalid batch-entry response", "invalid");
       return row.batch_entry;
     }),
-    pending: ids => effect("registry pending response unavailable", async () => {
-      if (!Array.isArray(ids) || ids.length > 10_000 || ids.some(id => !oid(id))) refuse("invalid pending order set", "invalid");
-      const row = object(await fetchJson(`${base}/operator/pending`, token, { oids: [...ids] }));
-      if (typeof row.acknowledged !== "boolean") refuse("invalid registry pending response", "invalid");
-      return row.acknowledged;
-    }),
+    pending: (ids, intent) => registry.pending(ids, intent),
+    pendingReceipt: (ids, intent) => registry.pendingReceipt(ids, intent),
   };
 }
 /** Strict transport for the pinned public subs preparation endpoints. */

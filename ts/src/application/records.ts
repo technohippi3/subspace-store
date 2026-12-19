@@ -59,7 +59,7 @@ export interface Settings { version: 1; riskBudget: number; paused: boolean; con
 export interface RefundSettings { version: 1; policy: RefundPolicy; merchantDestinations: Destination[] }
 export type ApplicationRecovery = { version: 1; required: true; sourceSequence: number } |
   { version: 2; required: false; sourceSequence: number; proofHash: string; controllerSequence: number; tipHeight: number; tipHash: string };
-export interface State { certificateCapabilities:CapabilityLedger; installation: InstallationIdentity | null; seller: SellerSettings; spaces: SpacePolicy[]; namePolicies: NamePolicy[]; withdrawals: InvoiceWithdrawal[]; ownerAuthorizations: OwnerAuthorization[]; settings: Settings; listings: Listing[]; orders: Order[]; payments: Payment[]; pending: string[]; entries: BoundEntry[];
+export interface State { certificateCapabilities:CapabilityLedger; installation: InstallationIdentity | null; seller: SellerSettings; spaces: SpacePolicy[]; namePolicies: NamePolicy[]; withdrawals: InvoiceWithdrawal[]; ownerAuthorizations: OwnerAuthorization[]; settings: Settings; listings: Listing[]; orders: Order[]; payments: Payment[]; pending: string[]; pendingIntent: string | null; entries: BoundEntry[];
   recovery: ApplicationRecovery | null;
   closures: EntryClosure[]; arms: EntryArm[];
   commitments: CommitmentRecord[];
@@ -127,6 +127,17 @@ function payment(value: unknown): asserts value is Payment {
   text(value.outpoint); text(value.script); sats(value.sats); whole(value.confirmations); bool(value.active);
   if (!value.outpoint || value.outpoint.length > 256) fail("invalid outpoint");
 }
+export function pendingSequence(intent: string): number {
+  if (typeof intent !== "string" || !/^[1-9][0-9]{0,15}\.[0-9a-f]{64}$/.test(intent)) fail("invalid pending intent", "invalid");
+  const seq = Number(intent.split(".")[0]);
+  whole(seq, 1);
+  return seq;
+}
+export function pendingRecord(orders: string[], intent: string | null): Json {
+  if (intent === null) return { version: 1, orders: [...orders] };
+  pendingSequence(intent);
+  return { version: 2, orders: [...orders], intent };
+}
 export function encode(state: State): Record[] {
   return [ ...((state.certificateCapabilities.last||state.certificateCapabilities.grants.length) ? [{kind:"certificate_capabilities",key:"global",value:state.certificateCapabilities as unknown as Json}] : []), ...(state.installation ? [{ kind: "installation_identity", key: "global", value: state.installation as unknown as Json }] : []),
     { kind: "seller_settings", key: "global", value: state.seller as unknown as Json },
@@ -136,7 +147,7 @@ export function encode(state: State): Record[] {
     ...state.ownerAuthorizations.map(value => ({kind:"owner_authorization",key:value.order,value:value as unknown as Json})),
     { kind: "sales_settings", key: "global", value: state.settings as unknown as Json },
     ...(state.recovery ? [{ kind: "application_recovery", key: "global", value: state.recovery as unknown as Json }] : []),
-    { kind: "registry_pending", key: "global", value: { version: 1, orders: [...state.pending] } },
+    { kind: "registry_pending", key: "global", value: pendingRecord(state.pending, state.pendingIntent) },
     ...state.entries.map(value => ({ kind: "issuance_entry", key: value.id, value: value as unknown as Json })),
     ...state.closures.map(value => ({ kind: "entry_closure", key: value.id, value: value as unknown as Json })),
     ...state.arms.map(value => ({ kind: "entry_arm", key: value.id, value: value as unknown as Json })),
@@ -164,7 +175,7 @@ export function decode(records: readonly Record[], riskBudget: number, refunds: 
   policy(refunds.policy);
   for (const d of refunds.merchantDestinations) destination(d);
   const state: State = { certificateCapabilities:emptyCapabilityLedger(), installation: null, seller: defaultSeller(), spaces: [], namePolicies: [], withdrawals: [], ownerAuthorizations: [], recovery: null, settings: { version: 1, riskBudget, paused: true, conversions: [],
-    lastTime: 0, tip: 0, nextOrder: 1 }, listings: [], orders: [], payments: [], pending: [], entries: [], closures: [], arms: [], commitments: [], supersessions: [], certificates: [], fulfillments: [], incidents: [],
+    lastTime: 0, tip: 0, nextOrder: 1 }, listings: [], orders: [], payments: [], pending: [], pendingIntent: null, entries: [], closures: [], arms: [], commitments: [], supersessions: [], certificates: [], fulfillments: [], incidents: [],
     refunds: structuredClone(refunds), accounts: [], groups: [], monitors: [], broadcastReceipts: [], alerts: [], assessments: [],
     refundObservations: [], refundSends: [], refundAttempts: [], refundPauses: [] };
   const identities=new Set<string>();
@@ -200,8 +211,16 @@ export function decode(records: readonly Record[], riskBudget: number, refunds: 
       case "entry_arm": armRecord(v); if (v.id !== record.key) fail("entry arm identity differs"); state.arms.push(v); break;
       case "issuance_entry": boundRecord(v); if (v.id !== record.key) fail("issuance entry identity differs"); state.entries.push(v); break;
       case "registry_pending":
-        object(v, "version,orders");
-        if (record.key !== "global" || v.version !== 1 || !Array.isArray(v.orders) || v.orders.length > 1000 ||
+        if (v && typeof v === "object" && Object.hasOwn(v, "intent")) {
+          object(v, "version,orders,intent");
+          if (v.version !== 2 || typeof v.intent !== "string") fail("invalid pending intent record");
+          pendingSequence(v.intent);
+          state.pendingIntent = v.intent;
+        } else {
+          object(v, "version,orders");
+          if (v.version !== 1) fail("invalid pending set");
+        }
+        if (record.key !== "global" || !Array.isArray(v.orders) || v.orders.length > 1000 ||
             v.orders.some(id => typeof id !== "string") || new Set(v.orders).size !== v.orders.length) fail("invalid pending set");
         state.pending = v.orders as string[]; break;
       case "excess_assessment": assessment(v); if (v.order !== record.key) fail("assessment key differs"); state.assessments.push(v); break;

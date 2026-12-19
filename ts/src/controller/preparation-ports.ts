@@ -5,7 +5,8 @@ export interface PreparationRegistry {
   readonly converted: () => Result<readonly string[]>;
   readonly inspect: (oid: string) => Result<OrderBinding>;
   readonly batchable: (oid: string) => Result<boolean>;
-  readonly pending: (oids: readonly string[]) => Result<boolean>;
+  readonly pending: (oids: readonly string[], intent?: string) => Result<boolean>;
+  readonly pendingReceipt?: (oids: readonly string[], intent: string) => Result<boolean>;
 }
 export interface PreparationNative {
   readonly pipeline: (space: string) => Result<unknown>;

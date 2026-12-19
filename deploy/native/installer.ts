@@ -243,6 +243,9 @@ export async function applyUnlocked(
     if (!rollback && previous.controllerJournal === 2) {
       previous.controllerJournal = 3;
     }
+    if (!rollback && previous.applicationRecords === 2) {
+      previous.applicationRecords = 3;
+    }
     requireCondition(canonicalJson(previous) === canonicalJson(manifest.schemas), "incompatible-schema");
     requireCondition(
       rollback

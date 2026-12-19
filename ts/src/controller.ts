@@ -119,18 +119,10 @@ async function main() {
     effect = Effect.scoped(Effect.gen(function* () {
       const controller = yield* BoundController.open({ database: config.controller.database,
         makeJournal: () => new FileControllerJournal(config.controller.journalDirectory, config.controller.journalName) }, kernelPorts(config));
-      let batch = yield* controller.batch(bid as string);
-      if (batch.state === "frozen") batch = yield* controller.stage(bid as string);
-      if (batch.state === "staged") batch = yield* controller.commitLocal(bid as string);
-      if (batch.state === "committed_local") batch = yield* controller.prove(bid as string);
-      if (batch.state === "proved") {
-        const result = yield* controller.checkpoint(bid as string);
-        return { operation, ...batchView(result.batch), snapshot: { directory: result.snapshot.directory, objects: result.snapshot.objects,
-          storeJournal: result.snapshot.storeJournal, controllerJournal: result.snapshot.controllerJournal } };
-      }
-      if (batch.state !== "checkpointed") refuse(`batch is ${batch.state}; no preparation continuation is available`);
-      batch = yield* controller.repairCheckpointAcknowledgment(bid as string);
-      return { operation, ...batchView(batch), alreadyCheckpointed: true };
+      const { batch, snapshot } = yield* controller.continuePreparation(bid as string, space);
+      return { operation, ...batchView(batch), ...(snapshot ? { snapshot: { directory: snapshot.directory,
+        objects: snapshot.objects, storeJournal: snapshot.storeJournal, controllerJournal: snapshot.controllerJournal } } :
+        { alreadyCheckpointed: true }) };
     }));
   } else if (operation === "issue" || operation === "certify") {
     const [bid, confirm, confirmation] = rest;

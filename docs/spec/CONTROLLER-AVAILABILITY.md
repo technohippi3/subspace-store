@@ -34,6 +34,13 @@ Clear uses the existing intent, live readback, one request and confirmed
 response protocol. An explicit acknowledged completion allows ownership
 clear. A completed false acknowledgment permits a new request. A lost or
 invalid response retains the unresolved operation and cannot be retried.
+For the TypeScript operator, repeating `abort-preparation` can resolve its
+own interrupted clear by looking up the exact intent receipt after fresh
+binding and native checks. This requires a prior matching abort, the same
+unresolved clear both before and after lookup and a live acknowledgment
+of the empty list. Confirm that intent once and release ownership without
+another write to the store. Neither ordinary continuation nor an unrelated
+abort may complete it. Missing or unavailable evidence keeps the fence.
 An already acknowledged clear is read back rather than repeated after a
 crash. Native/store checks run again before retirement. The abort marker
 survives a crash between owner clear and final batch acknowledgment, allowing

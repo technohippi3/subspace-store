@@ -1,7 +1,7 @@
 import { Effect, type Semaphore } from "effect";
 import { canonicalHandle } from "../recipient.ts";
 import type { DurableStore, StorageError } from "../storage/store.ts";
-import { checked, fail, type ApplicationError, type Record, type State } from "./records.ts";
+import { checked, fail, pendingRecord, pendingSequence, type ApplicationError, type Record, type State } from "./records.ts";
 import { entryOk, members, orderById, orderIds } from "./entry.ts";
 import { reconcile } from "./monitor.ts";
 import { BoundEntries } from "./bound-entries.ts";
@@ -59,12 +59,14 @@ export class IssuanceRegistry {
           reconcile(state);
         });
         yield* c.save(records, state); yield* c.storage.flush();
+        const sequences: number[] = [];
         for (const id of ids) {
           const saved = yield* c.storage.acknowledged("sales_order", id);
-          if (!saved || JSON.stringify(saved.value) !== JSON.stringify(orderById(state, id)) ||
-              !(yield* c.storage.confirm(saved.seq))) return { acknowledged: [] as string[] };
+          if (!saved || JSON.stringify(saved.value) !== JSON.stringify(orderById(state, id)))
+            return { acknowledged: [] as string[] };
+          sequences.push(saved.seq);
         }
-        return { acknowledged: ids };
+        return { acknowledged: (yield* c.storage.confirmAll(sequences)) ? ids : [] };
       }));
     });
   }
@@ -83,20 +85,34 @@ export class IssuanceRegistry {
         certificateAcknowledged: yield* acknowledgedCertificate(c, state, id) };
     }));
   }
-  setPending(value: unknown) {
+  setPending(value: unknown, intent: string | null = null, lookup = false) {
     const c = this.context;
     return Effect.gen(function* () {
-      const ids = yield* checked(() => orderIds(value, true));
+      const ids = yield* checked(() => {
+        if (lookup && !intent) fail("pending receipt requires an intent", "invalid");
+        return orderIds(value, true);
+      });
       return yield* c.queue.withPermit(Effect.gen(function* () {
-        const { records, state } = yield* c.refresh();
-        yield* checked(() => {
-          if (members(state, ids).some(o => !entryOk(state, o))) fail("pending member is not batchable");
-          state.pending = [...ids];
-        });
-        yield* c.save(records, state); yield* c.storage.flush();
+        const { records, state } = yield* (lookup ? c.load() : c.refresh());
+        const target = yield* checked(() => pendingRecord(ids, intent));
+        if (lookup) {
+          if (state.pendingIntent !== intent || JSON.stringify(state.pending) !== JSON.stringify(ids))
+            return { acknowledged: false, intent };
+        } else {
+          yield* checked(() => {
+            if (state.pendingIntent && (!intent || pendingSequence(intent) <= pendingSequence(state.pendingIntent)))
+              fail("pending intent must advance");
+            if (members(state, ids).some(o => !entryOk(state, o))) fail("pending member is not batchable");
+            state.pending = [...ids];
+            state.pendingIntent = intent;
+          });
+          yield* c.save(records, state);
+        }
+        yield* c.storage.flush();
         const saved = yield* c.storage.acknowledged("registry_pending", "global");
-        return { acknowledged: !!saved && JSON.stringify(saved.value) === JSON.stringify({ version: 1, orders: ids }) &&
-          (yield* c.storage.confirm(saved.seq)) };
+        const acknowledged = !!saved && JSON.stringify(saved.value) === JSON.stringify(target) &&
+          (yield* c.storage.confirm(saved.seq));
+        return intent ? { acknowledged, intent } : { acknowledged };
       }));
     });
   }
@@ -106,7 +122,7 @@ export class IssuanceRegistry {
       yield* checked(() => { if (typeof space !== "string" || !space.startsWith("@") || !canonicalHandle("probe" + space)) fail("invalid space", "invalid"); });
       const { state } = yield* c.load();
       const saved = yield* c.storage.acknowledged("registry_pending", "global");
-      if (!saved || JSON.stringify(saved.value) !== JSON.stringify({ version: 1, orders: state.pending }) ||
+      if (!saved || JSON.stringify(saved.value) !== JSON.stringify(pendingRecord(state.pending, state.pendingIntent)) ||
           !(yield* c.storage.confirm(saved.seq))) return { handles: [] };
       return { handles: state.pending.map(id => orderById(state, id)).filter(o => "@" + o.space === space &&
         (entryOk(state, o) || entryOk(state, o, true))).sort((a, b) => a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0)

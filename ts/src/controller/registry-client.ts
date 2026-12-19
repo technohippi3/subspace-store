@@ -257,11 +257,18 @@ export class HttpRegistry implements RegistryPort {
       });
     });
   }
-  pending(oids: readonly string[]): Result<boolean> {
+  pending(oids: readonly string[], intent?: string): Result<boolean> {
+    return this.pendingRequest("/operator/pending", oids, intent);
+  }
+  pendingReceipt(oids: readonly string[], intent: string): Result<boolean> {
+    return this.pendingRequest("/operator/pending/receipt", oids, intent);
+  }
+  private pendingRequest(path: string, oids: readonly string[], intent?: string): Result<boolean> {
     const self = this; return Effect.gen(function* () {
-      const raw = yield* self.request("/operator/pending", { oids });
+      const raw = yield* self.request(path, { oids, intent });
       return yield* checked("confirm pending preparation receipt", () => {
-        shape(raw, "acknowledged"); if (typeof raw.acknowledged !== "boolean") refuse("invalid pending preparation receipt", "invalid");
+        shape(raw, intent === undefined ? "acknowledged" : "acknowledged,intent");
+        if (typeof raw.acknowledged !== "boolean" || raw.intent !== intent) refuse("invalid pending preparation receipt", "invalid");
         return raw.acknowledged;
       });
     });

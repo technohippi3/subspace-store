@@ -129,6 +129,23 @@ export class BoundController {
       return yield* self.checkpoint(frozen.bid);
     });
   }
+  /** Resume the existing identity under controller ownership. Never freeze
+   * another batch, enter issuance or send a transaction here. */
+  continuePreparation(bid: string, expectedSpace?: string) {
+    const self = this;
+    return Effect.gen(function* () {
+      let batch = yield* self.batch(bid);
+      if (expectedSpace !== undefined && batch.space !== expectedSpace)
+        return yield* checked("confirm preparation space", () => refuse("batch space changed before continuation"));
+      if (batch.state === "frozen") batch = yield* self.queue.withPermit(self.preparation.stage(bid, true));
+      if (batch.state === "staged") batch = yield* self.commitLocal(bid);
+      if (batch.state === "committed_local") batch = yield* self.prove(bid);
+      if (batch.state === "proved") return yield* self.checkpoint(bid);
+      if (batch.state !== "checkpointed")
+        return yield* checked("confirm continuable batch", () => refuse("no preparation continuation is available"));
+      return { batch: yield* self.repairCheckpointAcknowledgment(bid), snapshot: null };
+    });
+  }
   inspectCheckpoint(bid: string): Result<Batch> {
     const self = this; return self.queue.withPermit(Effect.gen(function* () {
       const current = yield* self.readJournal(); const b = yield* self.batch(bid);

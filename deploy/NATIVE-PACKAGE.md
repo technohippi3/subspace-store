@@ -48,6 +48,11 @@ about stored record version fields. Epoch 2 covers installation, seller and
 capability application records and rebuild-guard/restore-provenance controller
 semantics. An old implementation that ignores those meanings cannot appear
 in a rollback whitelist, even if its SQLite DDL is unchanged.
+Application-record epoch 3 adds version 2 of `registry_pending/global`.
+The current installer permits a listed forward upgrade from epoch 2 and
+refuses rollback across that boundary even if the release is listed.
+Update the bootstrap, store and controller together before writing an
+intent receipt. Old stores cannot decode the new record, even after clear.
 Controller-journal epoch 3 adds the mandatory abort-protocol framing boundary.
 The first 2-to-3 update also requires the separately reviewed bootstrap
 transition in `OPERATIONS.md`; replacing a payload does not replace bootstrap

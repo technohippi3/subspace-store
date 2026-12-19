@@ -8,7 +8,7 @@ import type { RebuildPolicy } from "./rebuild-policy.ts";
 import { hash, orderIds, possibleSend, type Batch } from "./records.ts";
 import type { OrderBinding, Result } from "./ports.ts";
 import type { PreparationPorts } from "./preparation-ports.ts";
-import { PreparationBarrier, preparationHistory, requirePreparationIdle, type PreparationOperation } from "./preparation-history.ts";
+import { pendingIntent, PreparationBarrier, preparationHistory, requirePreparationIdle, type PreparationOperation } from "./preparation-history.ts";
 import { abortPreparation } from "./preparation-abort.ts";
 import { upgradeAbortHistory } from "./journal-protocol.ts";
 import { PreparationReadback } from "./preparation-readback.ts";
@@ -19,7 +19,7 @@ import { settleRestart } from "./restart.ts";
 
 export interface CheckpointResult { readonly batch: Batch; readonly snapshot: CheckpointSnapshot }
 interface ProofPushHistory { readonly completed: ReadonlySet<number>; readonly unresolved: number | null }
-function proofPushHistory(entries: readonly import("./journal.ts").ControllerEvent[], bid: string, space: string, root: string): ProofPushHistory {
+export function proofPushHistory(entries: readonly import("./journal.ts").ControllerEvent[], bid: string, space: string, root: string): ProofPushHistory {
   const intents = new Map<number, number>(), completed = new Set<number>();
   for (const event of entries) {
     if (!["proof_push_intent", "proof_push_completion"].includes(event.kind)) continue;
@@ -115,11 +115,11 @@ export class BatchPreparation {
   abort(bid: string): Result<Batch> {
     return checked("read preparation abort ports", () => this.ports()).pipe(Effect.flatMap(ports => abortPreparation(this.db, this.journal, ports, bid)));
   }
-  private effect<A>(b: Batch, operation: PreparationOperation, labels: readonly string[], work: () => Result<A>, acknowledgment: (value: A) => boolean | null = () => null): Result<A> {
+  private effect<A>(b: Batch, operation: PreparationOperation, labels: readonly string[], work: (intent: string) => Result<A>, acknowledgment: (value: A) => boolean | null = () => null): Result<A> {
     const self = this; return Effect.gen(function* () {
       yield* checked("acknowledge preparation effect intent", () => { self.ready(b.bid); self.barrier.intent(b, operation, labels); });
-      yield* checked("confirm live one-use preparation intent", () => self.barrier.confirmIntent(b, operation, labels));
-      const value = yield* work();
+      const event = yield* checked("confirm live one-use preparation intent", () => self.barrier.confirmIntent(b, operation, labels));
+      const value = yield* work(pendingIntent(event));
       yield* checked("acknowledge completed preparation response", () => self.barrier.confirm(b, operation, labels, acknowledgment(value)));
       return value;
     });
@@ -153,8 +153,39 @@ export class BatchPreparation {
       yield* checked("acknowledge frozen batch", () => self.journal.append(b)); return b;
     });
   }
-  stage(bid: string): Result<Batch> {
+  /** A lost reply can be resolved only by an acknowledged receipt for this
+   * precise intent. No native effect, legacy write or absent request retries. */
+  private reconcilePending(bid: string): Result<"pending_set" | "pending_clear" | null> {
+    const self = this;
+    return Effect.gen(function* () {
+      const pending = yield* checked("inspect interrupted staging", () => {
+        const entries = self.journal.entries();
+        self.db.requireRestored(new Set(latest(entries).keys()), journalEvidence(entries));
+        const { unresolved, aborted } = preparationHistory(entries);
+        if (!unresolved) return null;
+        const operation = unresolved.operation;
+        const b = self.db.get(bid), registry = self.ports().registry;
+        if (b.state !== "frozen" || aborted.has(bid) || (operation !== "pending_set" && operation !== "pending_clear") ||
+            !registry.pendingReceipt) refuse("preparation effect requires reconciliation", "restore_required");
+        self.noCommit(b);
+        const intent = pendingIntent(self.barrier.confirmIntent(b, operation, []));
+        return { b, operation, intent, receipt: registry.pendingReceipt(operation === "pending_set" ? b.members : [], intent) } as const;
+      });
+      if (!pending) return null;
+      const acknowledged = yield* pending.receipt;
+      yield* checked("reconcile exact pending receipt", () => {
+        const { b, operation, intent } = pending;
+        if (!acknowledged || pendingIntent(self.barrier.confirmIntent(b, operation, [])) !== intent)
+          refuse("exact acknowledged pending receipt required for reconciliation", "restore_required");
+        self.barrier.confirm(b, operation, [], true);
+        if (operation === "pending_clear") self.barrier.finish(b);
+      });
+      return pending.operation;
+    });
+  }
+  stage(bid: string, reconcile = false): Result<Batch> {
     const self = this; return Effect.gen(function* () {
+      const recovered = reconcile ? yield* self.reconcilePending(bid) : null;
       const ports = yield* checked("validate stage admission", () => { self.ready(bid); return self.ports(); });
       yield* self.policy.requireGate(); const b = self.db.get(bid), readback = new PreparationReadback(ports);
       yield* checked("validate preparation stage", () => {
@@ -175,7 +206,8 @@ export class BatchPreparation {
           refuse("preexisting staged script differs from frozen member");
       });
       yield* checked("acquire global pending ownership", () => self.barrier.acquire(b));
-      const acknowledged = yield* self.effect(b, "pending_set", [], () => ports.registry.pending(b.members), value => value);
+      const acknowledged = recovered === "pending_set" ||
+        (yield* self.effect(b, "pending_set", [], intent => ports.registry.pending(b.members, intent), value => value));
       yield* checked("require pending acknowledgment", () => { if (!acknowledged) refuse("pending preparation set not acknowledged; native sync withheld"); });
       bindings = yield* self.bindings(b); yield* readback.head(b);
       // A previously staged exact set needs no sync. Any actual sync receives a
@@ -195,7 +227,7 @@ export class BatchPreparation {
         }))));
       }
       bindings = yield* self.bindings(b); yield* readback.head(b); yield* readback.exact(b, bindings);
-      const clear = yield* self.effect(b, "pending_clear", [], () => ports.registry.pending([]), value => value);
+      const clear = yield* self.effect(b, "pending_clear", [], intent => ports.registry.pending([], intent), value => value);
       yield* checked("require pending clear acknowledgment", () => { if (!clear) refuse("pending preparation clear not acknowledged; staged transition withheld"); });
       yield* checked("acknowledge released global pending ownership", () => self.barrier.finish(b));
       const complete = yield* checked("record exact staged preparation", () => self.db.patch(bid, { state: "staged" }));

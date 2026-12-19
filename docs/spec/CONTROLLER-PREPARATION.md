@@ -83,11 +83,40 @@ one same-invocation request. A missing or malformed response, crash after
 intent, or completion absent from acknowledged live history retains the
 global owner and unresolved operation. A confirmed record that survived
 reply loss can establish completion on later live journal readback.
-Delayed original requests can arrive after a retry or
-plausible readback; the pinned APIs have no operation IDs or whole-request
-lock. Therefore no retry, native readback, empty pending result or parent
-retirement clears this ambiguity. A separately established reconciliation
-procedure is deferred. This slice intentionally provides no force-clear API.
+Native operations and legacy untagged pending writes have no recovery
+receipt. A delayed original request can arrive after a plausible readback.
+Neither apparent native state nor a matching or empty pending list clears
+that ambiguity. There is no force-clear operation.
+
+The TypeScript controller binds pending set and clear to the existing
+acknowledged effect intent. Its identifier is the decimal journal sequence,
+a dot and the SHA-256 of the UTF-8 JSON array of sequence, batch ID, space,
+ordered members, frozen digest and operation. The operator POST carries
+`oids` followed by `intent`. The store atomically saves the intent and orders
+as version 2 of `registry_pending/global`, including on clear. Once adopted,
+only a higher sequence may write. A stale, repeated or untagged mutation
+refuses. Legacy version 1 remains readable and cannot prove an intent.
+Deploy both controllers and store together. Older stores refuse version 2.
+
+Only explicit `continue <bid> --confirm <bid>` may complete an interrupted
+staging request from `POST /operator/pending/receipt`. This lookup takes
+the same request and changes no pending state. It must match the current
+record and a freshly confirmed durable copy. A missing intent is invalid
+and returns HTTP 400. The controller checks the
+echoed intent, exact unresolved owner and intent again before journaling
+completion. An acknowledged set resumes with fresh member and head checks.
+An acknowledged clear releases the owner before exact staged readback.
+An absent request, unavailable journal or other ambiguous effect stays
+blocked. Continuation never submits the unresolved write again. It ends
+at the coordinated checkpoint or checks the existing checkpoint without
+issuing, signing or broadcasting.
+
+If a set never reached the store, neither continuation nor abort may
+assume absence or issue a later clear to fence it. The separate
+[abort rule](CONTROLLER-AVAILABILITY.md) covers only a clear owned by
+an already recorded abort. With no recovery in progress, runner status
+reports preparation readiness for frozen, staged, committed local and
+proved batches.
 
 An exact completed `{acknowledged:false}` pending reply differs from no
 reply: it records completion, retains ownership and withholds sync or staged

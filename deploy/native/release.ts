@@ -34,7 +34,7 @@ export const SCHEMAS: Record<string, number> = {
   controller: 1,
   storeJournal: 2,
   controllerJournal: 3,
-  applicationRecords: 2,
+  applicationRecords: 3,
   controllerRecords: 2,
   recoveryEnvelope: 1,
 };

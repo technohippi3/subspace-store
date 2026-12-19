@@ -159,6 +159,7 @@ export interface RunnerControllerPeer {
   attachTxid?(bid: string): Promise<unknown> | unknown;
   abortPreparation?(bid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   recordSupersession?(bid: string, conflictTxid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
+  continuePreparation?(bid: string, space: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   prepare?(space: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   publish?(bid: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   restore?(): Promise<Record<string, unknown>> | Record<string, unknown>;
@@ -533,6 +534,8 @@ export class Runner {
       orders,
       batches,
       recovery: recState ? await this.recovery() : null,
+      ...(recState === null && batches.some(b => typeof b.state === "string" && ["frozen", "staged", "committed_local", "proved"].includes(b.state)) &&
+          this.controller.recoveryReport ? { preparation: await this.controller.recoveryReport() } : {}),
     };
   }
 
@@ -621,6 +624,21 @@ export class Runner {
     }
     if (!this.store.broadcast) throw new NotConfirmedError("store refund broadcast unavailable; nothing was sent");
     return await this.store.broadcast(gid);
+  }
+
+  async continuePreparation(bid: string, confirm: string): Promise<Record<string, unknown>> {
+    this.requireActive();
+    if (!/^b[1-9][0-9]*$/.test(bid) || bid !== confirm)
+      throw new NotConfirmedError("continue requires the exact batch ID as confirmation");
+    if (this.publicPilot || this.network === "mainnet") await this.requireNetworks();
+    await this.requireRecovered();
+    const batch = await this.controller.batch(bid);
+    if (batch.bid !== bid || typeof batch.space !== "string" ||
+        !["frozen", "staged", "committed_local", "proved", "checkpointed"].includes(String(batch.state)))
+      throw new NotConfirmedError("batch is not in preparation");
+    this.checkPilotSpace(batch.space);
+    if (!this.controller.continuePreparation) throw new NotConfirmedError("controller continuation unavailable");
+    return await this.controller.continuePreparation(bid, batch.space);
   }
 
   async prepare(space: string): Promise<Record<string, unknown>> {
@@ -1152,6 +1170,13 @@ function createLazyHostController(checked: HostConfig, store: RunnerStorePeer): 
       }
     },
     tip: async () => Number(await btc.call("getblockcount")),
+    continuePreparation: async (bid, space) =>
+      await withBoundController(c => Effect.gen(function* () {
+        const { batch, snapshot } = yield* c.continuePreparation(bid, space);
+        return { bid: batch.bid, space: batch.space, state: batch.state, members: [...batch.members], root: batch.root,
+          ...(snapshot ? { snapshot: { directory: snapshot.directory, objects: snapshot.objects,
+            storeJournal: snapshot.storeJournal, controllerJournal: snapshot.controllerJournal } } : { alreadyCheckpointed: true }) };
+      })),
     prepare: async space =>
       await withBoundController(c =>
         Effect.gen(function* () {
@@ -1322,6 +1347,13 @@ export async function runRunnerCli(
       case "status":
         out = await runner.status();
         break;
+      case "continue": {
+        const [bid, flag, confirm] = rest;
+        if (rest.length !== 3 || !bid || flag !== "--confirm" || confirm !== bid)
+          throw new NotConfirmedError("continue requires <batch> --confirm <batch>");
+        out = await runner.continuePreparation(bid, confirm);
+        break;
+      }
       case "prepare": {
         const [space] = rest;
         if (!space) throw new NotConfirmedError("prepare requires space");

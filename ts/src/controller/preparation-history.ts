@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { canonicalHandle } from "../recipient.ts";
 import { refuse } from "./errors.ts";
 import type { ControllerEvent, ControllerJournal } from "./journal.ts";
@@ -8,7 +9,14 @@ export type PreparationOperation = typeof preparationOperations[number];
 interface Binding { version: 1; bid: string; space: string; members: string[]; digest: string }
 export interface PendingRecord extends Binding { phase: "owned" | "cleared" }
 export interface EffectRecord extends Binding {
+  readonly seq: number;
   operation: PreparationOperation; labels: string[]; phase: "intent" | "confirmed"; acknowledged: boolean | null;
+}
+// Derive the store receipt key from the existing, immutable journal intent.
+// A different operation, owner, membership or journal position cannot match.
+export function pendingIntent(event: EffectRecord): string {
+  const bytes = JSON.stringify([event.seq, event.bid, event.space, event.members, event.digest, event.operation]);
+  return String(event.seq) + "." + createHash("sha256").update(bytes).digest("hex");
 }
 function binding(value: Record<string, unknown>): void {
   if (value.version !== 1 || typeof value.bid !== "string" || !/^b[1-9][0-9]*$/.test(value.bid) || typeof value.space !== "string" ||
@@ -107,11 +115,12 @@ export class PreparationBarrier {
     this.journal.appendEvent("preparation_effect", { ...identity(b), operation, labels: [...labels].sort(), phase: "confirmed", acknowledged });
     this.state();
   }
-  confirmIntent(b: Batch, operation: PreparationOperation, labels: readonly string[]): void {
+  confirmIntent(b: Batch, operation: PreparationOperation, labels: readonly string[]): EffectRecord {
     const state = this.state(), expected = [...labels].sort();
     if (!state.owner || !same(state.owner, identity(b)) || !state.unresolved || !same(state.unresolved, identity(b)) ||
         state.unresolved.operation !== operation || state.unresolved.labels.join() !== expected.join())
       refuse("exact live preparation intent unavailable; reconciliation required", "restore_required");
+    return state.unresolved;
   }
   finish(b: Batch): void { this.journal.appendEvent("preparation_pending", { ...identity(b), phase: "cleared" }); this.state(); }
 }

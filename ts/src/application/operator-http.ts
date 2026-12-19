@@ -18,11 +18,13 @@ function empty(request: import("node:http").IncomingMessage) {
     if (raw !== "" && raw !== "{}") throw Error("invalid body");
   }, catch: () => new ApplicationError({ code: "invalid", message: "invalid empty request" }) });
 }
-function batch(request: import("node:http").IncomingMessage) {
+function pendingBody(request: import("node:http").IncomingMessage) {
   return Effect.tryPromise({ try: async () => {
     const raw = await body(request), id = '"o[1-9][0-9]{0,15}"';
-    if (!new RegExp(`^\\s*\\{\\s*"oids"\\s*:\\s*\\[\\s*(?:${id}(?:\\s*,\\s*${id})*)?\\s*\\]\\s*\\}\\s*$`).test(raw)) throw Error("invalid body");
-    return (JSON.parse(raw) as { oids: string[] }).oids;
+    const pattern = new RegExp('^\\s*\\{\\s*"oids"\\s*:\\s*\\[\\s*(?:' + id + '(?:\\s*,\\s*' + id +
+      ')*)?\\s*\\]\\s*(?:,\\s*"intent"\\s*:\\s*"[1-9][0-9]{0,15}\\.[0-9a-f]{64}"\\s*)?\\}\\s*$');
+    if (!pattern.test(raw)) throw Error("invalid body");
+    return JSON.parse(raw) as { oids: string[]; intent?: string };
   }, catch: () => new ApplicationError({ code: "invalid", message: "invalid batch request" }) });
 }
 function bound(request: import("node:http").IncomingMessage, arm = false) {
@@ -107,7 +109,12 @@ export function serveOperator(store: SalesStore, token: OperatorToken, port = 0)
       if (path === "/operator/issuance-entries/lookup") return { code: 200, value: yield* store.registry.entries.find(yield* bound(request)) };
       if (path === "/operator/issuance-entries/close") return { code: 200, value: yield* store.registry.entries.close(yield* bound(request)) };
       if (path === "/operator/issuance-entries/arm") return { code: 200, value: yield* store.registry.entries.arm(yield* bound(request, true)) };
-      if (path === "/operator/pending") return { code: 200, value: yield* store.registry.setPending(yield* batch(request)) };
+      if (path === "/operator/pending" || path === "/operator/pending/receipt") {
+        const input = yield* pendingBody(request);
+        const lookup = path.endsWith("/receipt");
+        if (lookup && !input.intent) return yield* Effect.fail(new ApplicationError({ code: "invalid", message: "pending receipt requires an intent" }));
+        return { code: 200, value: yield* store.registry.setPending(input.oids, input.intent, lookup) };
+      }
       if (order?.[2]) {
         yield* empty(request);
         return { code: 200, value: yield* (order[2] === "/batch-entry" ? store.registry.entry(order[1]!) : store.registry.journal(order[1]!)) };

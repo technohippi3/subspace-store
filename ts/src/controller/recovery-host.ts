@@ -7,6 +7,8 @@ import { BatchDatabase, type ControllerRecoveryRow } from "./database.ts";
 import { ControllerError, refuse } from "./errors.ts";
 import { NO_ATTACH } from "./issuance.ts";
 import { journalEvidence, latest, type ControllerEvent, type ControllerJournal } from "./journal.ts";
+import { proofPushHistory } from "./preparation.ts";
+import { provingPipelineFact } from "./preparation-facts.ts";
 import { preparationHistory, requirePreparationIdle } from "./preparation-history.ts";
 import { type Batch } from "./records.ts";
 import { RecoveryInventoryRegistry } from "./host.ts";
@@ -638,8 +640,26 @@ export class RecoveryHostController {
     return log;
   }
 
-  private async batchReadiness(b: Batch): Promise<readonly [string, string]> {
+  private async batchReadiness(b: Batch, history: readonly ControllerEvent[]): Promise<readonly [string, string]> {
     const st = b.state;
+    if (history.some(e => e.bid === b.bid && (e.kind === "proof_push_intent" || e.kind === "proof_push_completion"))) {
+      try {
+        const pushes = proofPushHistory(history, b.bid, b.space, b.root ?? "");
+        if (pushes.unresolved !== null) return ["waiting", "native proof push outcome uncertain, reconcile before continuing"];
+        if (COMMITTED_UNSENT_STATES.has(st)) {
+          const pipeline = provingPipelineFact(await this.subsRead.get(`/spaces/${b.space}/pipeline`));
+          if (pipeline.root !== b.root || !pipeline.pending || pipeline.txid !== null)
+            return ["waiting", "native proof pipeline differs from the local commitment"];
+          if (pipeline.pendingProofs !== 0 || pipeline.steps.proving !== "complete") {
+            if (!pipeline.provingJobActive && pipeline.proofIndex !== null && pushes.completed.has(pipeline.proofIndex))
+              return ["waiting", "recorded proof job disappeared at the same index, reconcile without resubmission"];
+            return ["waiting", "native proof work remains incomplete"];
+          }
+        }
+      } catch {
+        return ["waiting", "native proof history or pipeline unavailable"];
+      }
+    }
     if (CLOSED_STATES.has(st)) return ["closed", st];
     if (st === "frozen" || st === "staged") return ["reconciled", "not committed locally: the cycle continues from staging"];
     if (COMMITTED_UNSENT_STATES.has(st)) {
@@ -668,8 +688,13 @@ export class RecoveryHostController {
   async recoveryReport(): Promise<Record<string, unknown>> {
     const waiting: string[] = [];
     const paused: string[] = [];
+    let history: readonly ControllerEvent[] = [];
     try {
-      const prep = preparationHistory(this.journal.entries());
+      history = this.journal.entries();
+      const prep = preparationHistory(history);
+      const ids = new Set(this.batches().map(b => b.bid));
+      if (history.some(e => (e.kind === "proof_push_intent" || e.kind === "proof_push_completion") &&
+          (typeof e.bid !== "string" || !ids.has(e.bid)))) waiting.push("proof history has no corresponding local batch");
       if (prep.owner !== null || prep.unresolved !== null) {
         waiting.push("preparation effect or global pending owner requires reconciliation");
       }
@@ -684,7 +709,7 @@ export class RecoveryHostController {
     }
     const batchesOut: Record<string, unknown> = {};
     for (const b of this.batches()) {
-      const [verdict, why] = await this.batchReadiness(b);
+      const [verdict, why] = await this.batchReadiness(b, history);
       batchesOut[b.bid] = { space: b.space, state: b.state, verdict, why };
       if (verdict === "waiting") waiting.push(`${b.bid}: ${why}`);
       else if (verdict === "paused") paused.push(`${b.bid}: ${why}`);

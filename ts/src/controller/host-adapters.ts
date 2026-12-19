@@ -423,7 +423,8 @@ export function buildHostControllerPorts(
         converted: () => httpPreparationRegistry(config.store.url, config.store.operator_token_file).converted(),
         inspect: oid => httpPreparationRegistry(config.store.url, config.store.operator_token_file).inspect(oid),
         batchable: oid => httpPreparationRegistry(config.store.url, config.store.operator_token_file).batchable(oid),
-        pending: oids => httpPreparationRegistry(config.store.url, config.store.operator_token_file).pending(oids),
+        pending: (oids, intent) => httpRegistry.pending(oids, intent),
+        pendingReceipt: (oids, intent) => httpRegistry.pendingReceipt(oids, intent),
       },
       native: {
         pipeline: space => readNative.pipeline(space),

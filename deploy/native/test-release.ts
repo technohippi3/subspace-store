@@ -199,12 +199,30 @@ test("signed legacy journal release cannot be verified as a current release", t 
   assert.throws(() => f.validate(directory), (err: any) => err instanceof Refused && err.code === "unsupported-release-schema");
 });
 
-test("forward journal upgrade is explicit and rollback refuses downgraded schema", async t => {
+test("a signed epoch 2 application cannot return via an explicit rollback target", async t => {
+  const f = makeFixture(t);
+  assert.equal(SCHEMAS.applicationRecords, 3);
+  const { directory, manifest } = f.make();
+  manifest.schemas.applicationRecords = 2;
+  f.resign(directory, manifest);
+  const orig = installerOps.currentReceipt;
+  try {
+    installerOps.currentReceipt = () => ({
+      schemas: SCHEMAS, manifestDigest: "0".repeat(64), release: "current", rollbackTo: [manifest.release],
+    });
+    await assert.rejects(applyUnlocked(
+      { trustKey: f.pub }, join(directory, "fixture-v1.manifest.json"),
+      join(directory, "fixture-v1.manifest.sig"), join(directory, "fixture-v1.tar.gz"),
+      { dryRun: true, rollback: true },
+    ), (err: any) => err instanceof Refused && err.code === "unsupported-release-schema");
+  } finally { installerOps.currentReceipt = orig; }
+});
+
+test("forward upgrades from either epoch 2 are explicit and rollback cannot cross epochs", async t => {
   const f = makeFixture(t);
   const { directory, manifest } = f.make();
   manifest.upgradeFrom = ["legacy-v1"];
   f.resign(directory, manifest);
-  const oldSchemas = { ...SCHEMAS, controllerJournal: 2 };
   const origCap = installerOps.capabilities;
   const origReceipt = installerOps.currentReceipt;
   const origPaths = installerOps.paths;
@@ -221,34 +239,39 @@ test("forward journal upgrade is explicit and rollback refuses downgraded schema
       subsLatch: join(f.root, "subs.latch"),
     });
     installerOps.stage = () => { stageCalls++; return ""; };
-    installerOps.currentReceipt = () => ({
-      schemas: oldSchemas,
-      manifestDigest: "0".repeat(64),
-      release: "legacy-v1",
-      rollbackTo: ["fixture-v1"],
-    });
-    const forward = await applyUnlocked(
-      { trustKey: f.pub },
-      join(directory, "fixture-v1.manifest.json"),
-      join(directory, "fixture-v1.manifest.sig"),
-      join(directory, "fixture-v1.tar.gz"),
-      { dryRun: true },
-    );
-    assert.equal(forward.dryRun, true);
-    assert.equal(stageCalls, 0);
+    for (const oldSchemas of [
+      { ...SCHEMAS, controllerJournal: 2 },
+      { ...SCHEMAS, applicationRecords: 2 },
+      { ...SCHEMAS, controllerJournal: 2, applicationRecords: 2 },
+    ]) {
+      installerOps.currentReceipt = () => ({
+        schemas: oldSchemas,
+        manifestDigest: "0".repeat(64),
+        release: "legacy-v1",
+        rollbackTo: ["fixture-v1"],
+      });
+      const forward = await applyUnlocked(
+        { trustKey: f.pub },
+        join(directory, "fixture-v1.manifest.json"),
+        join(directory, "fixture-v1.manifest.sig"),
+        join(directory, "fixture-v1.tar.gz"),
+        { dryRun: true },
+      );
+      assert.equal(forward.dryRun, true);
+      assert.equal(stageCalls, 0);
 
-    // Rollback from schema 2 to schema 3 is incompatible; rollback from schema 3 to schema 3 succeeds
-    await assert.rejects(
-      () =>
-        applyUnlocked(
-          { trustKey: f.pub },
-          join(directory, "fixture-v1.manifest.json"),
-          join(directory, "fixture-v1.manifest.sig"),
-          join(directory, "fixture-v1.tar.gz"),
-          { dryRun: true, rollback: true },
-        ),
-      (err: any) => err instanceof Refused && err.code === "incompatible-schema",
-    );
+      await assert.rejects(
+        () =>
+          applyUnlocked(
+            { trustKey: f.pub },
+            join(directory, "fixture-v1.manifest.json"),
+            join(directory, "fixture-v1.manifest.sig"),
+            join(directory, "fixture-v1.tar.gz"),
+            { dryRun: true, rollback: true },
+          ),
+        (err: any) => err instanceof Refused && err.code === "incompatible-schema",
+      );
+    }
     installerOps.currentReceipt = () => ({
       schemas: SCHEMAS,
       manifestDigest: "0".repeat(64),
