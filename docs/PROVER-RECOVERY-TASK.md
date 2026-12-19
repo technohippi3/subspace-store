@@ -1,9 +1,11 @@
 # Prover recovery task
 
-This is the separate prover-ownership task required before the TypeScript
-controller can replace the Python reference. The local fixtures cover
-submission ownership and receipt recovery. This assessment grants no
-permission to submit, repeat or bill proving work.
+The [installed protocol](spec/CONTROLLER-PREPARATION.md#installed-proof-ownership)
+uses the native next and fulfill endpoints, the controller journal and a
+digest-addressed provider. The controller verifies receipts before applying
+them. The historical UUID service and development runner below have different
+contracts. Hosted provider acceptance and operator recovery remain open.
+This assessment grants no permission to submit, repeat or bill proving work.
 
 ## Provider evidence at the pinned build
 
@@ -242,10 +244,9 @@ The task is complete only when all of the following are demonstrated:
 The local runner fixture now supplies evidence for the journaling,
 lost-reply, pre-dispatch-stop and known-job 404 behavior in criteria 2 through
 5, together with destructive receipt-pull counts, exact bytes and restart
-behavior required by criterion 7. The deployment provider contract,
-cryptographic receipt verification, native batch integration and reviewed
-duplicate suppression required by criteria 1 and 6 remain incomplete, so this
-task remains open.
+behavior required by criterion 7. The installed protocol adds native integration and
+verification. A hosted agreement covering billing, retention and duplicate
+suppression still requires independent acceptance under criteria 1 and 6.
 
 This task does not authorize use of a paid remote prover. Fixture providers
 must be local or explicitly authorized test infrastructure.

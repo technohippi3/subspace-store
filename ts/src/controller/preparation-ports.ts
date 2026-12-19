@@ -19,6 +19,7 @@ export interface PreparationNative {
   readonly provePush?: (space: string) => Result<unknown>;
 }
 export interface PreparationPorts {
+  readonly prover?: import("./prover-http.ts").BatchProver;
   readonly registry: PreparationRegistry;
   readonly native: PreparationNative;
   /** A successful absence is null; RPC failure must fail the Effect. */

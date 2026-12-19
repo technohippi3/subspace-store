@@ -238,6 +238,7 @@ async function createPackageEnv(t: TestContext) {
           const manifestFile = join(output, `${name}.manifest.json`);
           const val = JSON.parse(readFileSync(manifestFile, "utf8"));
           val.schemas.controllerJournal = 2;
+          val.schemas.applicationRecords = 2;
           write(manifestFile, val);
           run([
             "openssl", "pkeyutl", "-sign", "-rawin",
@@ -461,17 +462,20 @@ describe("PackageTests", { concurrency: 1 }, () => {
       legacyNative,
       name => name.startsWith("test") || name === "__pycache__" || name.endsWith(".pyc") || name.endsWith(".py"),
     );
-    writeFileSync(
-      join(legacyNative, "release.ts"),
-      readFileSync(join(legacyNative, "release.ts"), "utf8").replace("controllerJournal: 3,", "controllerJournal: 2,"),
-    );
-    writeFileSync(
-      join(legacyNative, "installer.ts"),
-      readFileSync(join(legacyNative, "installer.ts"), "utf8").replace(
-        "if (!rollback && previous.controllerJournal === 2) {\n      previous.controllerJournal = 3;\n    }",
-        "/* schema-2 bootstrap does not advance controllerJournal */",
-      ),
-    );
+    const releasePath = join(legacyNative, "release.ts");
+    const legacyRelease = readFileSync(releasePath, "utf8")
+      .replace("controllerJournal: 4,", "controllerJournal: 2,")
+      .replace("applicationRecords: 3,", "applicationRecords: 2,");
+    assert.match(legacyRelease, /controllerJournal: 2,/);
+    assert.match(legacyRelease, /applicationRecords: 2,/);
+    writeFileSync(releasePath, legacyRelease);
+    const installerPath = join(legacyNative, "installer.ts");
+    const legacyInstaller = readFileSync(installerPath, "utf8");
+    const begin = legacyInstaller.indexOf("    if (!rollback && (previous.controllerJournal");
+    const end = legacyInstaller.indexOf("    requireCondition(canonicalJson(previous)", begin);
+    assert(begin > 0 && end > begin);
+    // The old bootstrap requires exact equality for both schema epochs.
+    writeFileSync(installerPath, legacyInstaller.slice(0, begin) + legacyInstaller.slice(end));
 
     event("state", "package.schema2.copy-bootstrap");
     host.exec(["mkdir", "-p", "/reviewed-schema2/native"]);
@@ -482,8 +486,8 @@ describe("PackageTests", { concurrency: 1 }, () => {
     }
 
     makeRelease("fixture-schema2", { legacyNativeDir: legacyNative });
-    makeRelease("fixture-upgrade3", { prior: "fixture-schema2" });
-    makeRelease("fixture-postabort", { prior: "fixture-upgrade3" });
+    makeRelease("fixture-upgrade4", { prior: "fixture-schema2" });
+    makeRelease("fixture-postabort", { prior: "fixture-upgrade4" });
 
     const oldBootstrap = "/reviewed-schema2/native/installer.ts";
     event("state", "package.schema2.initial-install");
@@ -491,13 +495,13 @@ describe("PackageTests", { concurrency: 1 }, () => {
     assert.equal(first.ready, true);
 
     event("state", "package.schema2.old-bootstrap-refusal");
-    const [refused, refusedCode] = installer("fixture-upgrade3", { bootstrap: oldBootstrap, success: false });
+    const [refused, refusedCode] = installer("fixture-upgrade4", { bootstrap: oldBootstrap, success: false });
     assert.equal(refusedCode, 2);
     assert.equal(refused.code, "unsupported-release-schema");
     assert.equal(installer()[0].release, "fixture-schema2");
 
     event("state", "package.schema2.upgrade");
-    const [upgraded] = installer("fixture-upgrade3");
+    const [upgraded] = installer("fixture-upgrade4");
     assert.equal(upgraded.ready, true);
 
     host.exec(["systemctl", "stop", "subspace-fixture-proxy.service", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
@@ -536,7 +540,7 @@ describe("PackageTests", { concurrency: 1 }, () => {
       0o600,
     );
     const abortRes = run(
-      [process.execPath, join(HERE, "fixture-abort.ts"), join(host.root, "fixture-upgrade3-source"), join(historyDir, "abort.json")],
+      [process.execPath, join(HERE, "fixture-abort.ts"), join(host.root, "fixture-upgrade4-source"), join(historyDir, "abort.json")],
       { timeout: 120 },
     );
     const aborted = JSON.parse(abortRes.stdout.toString("utf8")) as Record<string, any>;
@@ -554,7 +558,8 @@ describe("PackageTests", { concurrency: 1 }, () => {
     event("state", "package.schema2.verify");
     const receipt = JSON.parse(host.exec(["cat", "/srv/subspace-store/lifecycle/installed.json"]).stdout.toString("utf8"));
     assert.equal(receipt.checkpoint.controllerJournal, aborted.journalPosition);
-    assert.equal(receipt.schemas.controllerJournal, 3);
+    assert.equal(receipt.schemas.controllerJournal, 4);
+    assert.equal(receipt.schemas.applicationRecords, 3);
 
     const cpDir = `/srv/subspace-store/checkpoints/${receipt.checkpoint.name}`;
     const queryScript = [

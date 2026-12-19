@@ -11,7 +11,7 @@ import { Effect } from "effect";
 // The entire generated Cargo.lock is pinned, including libveritas 0.4.4,
 // spaces_nums 0.4.2 and qrcode 0.14.1 and their registry checksums. A reviewed
 // dependency change must update this digest; no partial TOML parser is used.
-export const EXPORT_LOCK_SHA256 = "4cdc54536c167ae77136efece13190c0b20bacc35a07cecfccfdfc070cbc6e8e";
+export const EXPORT_LOCK_SHA256 = "778a33e8206cf0d1a54fd631e4645040ee5dd5eef3da8bcde3311f78ed0936a3";
 export class NativeBuildError extends Error {}
 export interface BuildCommand {
   binary: string;

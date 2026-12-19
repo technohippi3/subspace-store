@@ -222,6 +222,7 @@ export class Hosts {
     this.values = {
       "operator-token": "fixture-operator-service-token-32-bytes",
       "registry-token": "fixture-registry-service-token-32-bytes",
+      "prover-token": randomBytes(32).toString("hex"),
       "tls-cert": readFileSync(this.cert, "utf8"),
       "tls-key": readFileSync(this.tlsKey, "utf8"),
       "recovery-ssh-key": readFileSync(this.clientKey, "utf8"),

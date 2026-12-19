@@ -92,6 +92,7 @@ export function maintenanceView(config: Record<string, unknown>, release: string
     const role = join(secrets.outputRoot, "maintenance");
     runtimeRecord.credentials = { operator: join(role, "operator-token"), subs: join(role, "registry-token") };
     runnerRecord.store.operator_token_file = join(role, "operator-token");
+    if (runnerRecord.prover) runnerRecord.prover.token_file = join(role, "prover-token");
     const recovery: unknown = readJsonFile(config.recoveryConfig as string);
     require(object(recovery));
     const recoveryRecord = recovery as Record<string, unknown>;

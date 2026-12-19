@@ -20,7 +20,7 @@ const server=http.createServer((request,response)=>{
  if(request.url==="/stop"){response.end();setImmediate(()=>process.exit(0));return;}
  if(request.url!=="/config"){response.statusCode=404;response.end();return;}
  response.setHeader("content-type","application/json");
- response.end(JSON.stringify({registry_auth_token_set:rows.registry_auth_token?.length>0,registry_endpoint:wrong?"http://127.0.0.1:1":rows.registry_endpoint,registry_auto_sync:rows.registry_auto_sync!=="0"}));
+ response.end(JSON.stringify({prover_endpoint:rows.prover_endpoint??null,prover_auth_token_set:!!rows.prover_auth_token,registry_auth_token_set:rows.registry_auth_token?.length>0,registry_endpoint:wrong?"http://127.0.0.1:1":rows.registry_endpoint,registry_auto_sync:rows.registry_auto_sync!=="0"}));
  if(process.env.FIXTURE_SUBS_EXIT_AFTER_CONFIG)setImmediate(()=>process.exit(Number(process.env.FIXTURE_SUBS_EXIT_AFTER_CONFIG)));
 });
 process.on("SIGTERM",()=>{server.close();process.exit(0)});
@@ -84,7 +84,6 @@ test("O126: native subs startup binds the registry before accepting the service"
     symlinkSync(release, current, "dir");
     const config = JSON.parse(readFileSync(join(artifact, "installation.json"), "utf8")) as Record<string, any>;
     for (const [key, value] of Object.entries({ baseDirectory: base, currentPath: current, storeConfig: join(etc, "store.json"), runnerConfig: join(etc, "runner.json") })) config[key] = value;
-    config.proverUrl = "http://127.0.0.1:18111";
     (config.services as any).subs.command = ["bin/node", "native/subs-start.ts", "--config", join(etc, "installation.json")];
     writeFileSync(join(etc, "installation.json"), JSON.stringify(config), { mode: 0o644 });
     writeFileSync(join(etc, "store.json"), JSON.stringify({ listen: { subs: 18949 } }), { mode: 0o644 });
@@ -108,6 +107,8 @@ test("O126: native subs startup binds the registry before accepting the service"
     const started = await startupReceipt(startedRun, join(installation, "started.json"));
     assert.equal((started.rows as Record<string, string>).registry_endpoint, "http://127.0.0.1:18949");
     assert.equal((started.rows as Record<string, string>).registry_auto_sync, "0");
+    assert(!Object.hasOwn(started.rows as object, "prover_endpoint"));
+    assert(!Object.hasOwn(started.rows as object, "prover_auth_token"));
     assert.deepEqual((started.args as string[]).slice(0, 2), ["--port", "17777"]);
     assert.ok((started.descriptors as string[]).includes(writerLock));
     assert.ok((started.descriptors as string[]).includes(join(lifecycle, "maintenance.lock")));

@@ -232,7 +232,7 @@ export function config(path: string): Record<string, any> {
     "recoveryConfig", "walletBackupDirectory", "network", "minimumFreeBytes",
     "services", "commands", "operator", "publicOrigin", "tls",
   ];
-  const optionalFields = new Set(["profile", "nativeRpc", "proverUrl"]);
+  const optionalFields = new Set(["profile", "nativeRpc"]);
   requireCondition(value !== null && typeof value === "object" && !Array.isArray(value) && value.version === 1);
   const keys = Object.keys(value);
   requireCondition(
@@ -282,7 +282,7 @@ export function config(path: string): Record<string, any> {
     }
   }
   if ("profile" in value) {
-    requireCondition(value.profile === "existing-native-linux-x86_64-systemd255" && "nativeRpc" in value && "proverUrl" in value);
+    requireCondition(value.profile === "existing-native-linux-x86_64-systemd255" && "nativeRpc" in value);
   }
   requireCondition(
     value.commands &&

@@ -1,12 +1,9 @@
 # Bounded controller preparation
 
-The TypeScript/Effect controller now freezes, stages and makes one local
-commitment for a batch. It stops at `committed_local`; proving, checkpointing,
-native setup, runner selection and installed native qualification remain
-subsequent work. `CONTROLLER-PORT.md` defines the complete delivered scope.
-The active Python controller retains selection, with the runtime safety
-amendments below. These are lifecycle repairs, not new payment rules or a
-change to the independent payment model.
+The TypeScript controller freezes, stages, commits locally, verifies proof
+completion and checkpoints a batch. The installed runner owns proof work.
+These are controller lifecycle rules. The Python reference retains its
+historical provider interface. Payment and eligibility rules are unchanged.
 
 The [mandatory protocol amendment](CONTROLLER-PROTOCOL.md) excludes older
 JSON-only controller builds after abort activation and defines native proof
@@ -207,13 +204,62 @@ is explicit: no proof input is invented and no provider push is made; the
 native pipeline must report zero pending proofs, no active proving job, and
 `proving` as `skipped` or `complete` for that same root and membership. A
 noninitial commitment requires `proving` to be `complete`, never merely
-`skipped`. If a native push is needed, one exact batch/root/proof-index intent
-is journaled and confirmed live before the single forwarding call, and its
-validated response is journaled before polling. An intent without that
-completion is permanent automatic-submission ambiguity and blocks retry even
-when later pipeline state looks plausible. This narrow native fence does not
-claim production prover billing ownership or cryptographic proof verification;
-those remain separate provider/native prerequisites.
+`skipped`. Existing `proof_push_intent` and `proof_push_completion` records
+identify the old protocol. An unanswered push or disappearance at the same
+index requires reconciliation. The controller cannot submit for a commitment
+that has used the old path.
+
+## Installed proof ownership
+
+The runner is the sole submitter. The pinned native process must have no
+prover endpoint, credential or outstanding job. Before starting the service,
+reject existing job keys and clear the old endpoint and credential together.
+Require the live pipeline to report no configured provider and no active
+native job. The runner uses a protected bearer token, an HTTPS origin
+(loopback HTTP is permitted) and explicit `input-sha256` job identifiers.
+There is no automatic fallback to the pinned UUID service.
+
+Read `GET /spaces/:space/proving/next` as a Borsh option. Its exact inner
+bytes become the provider request. Check the native commitment ID, index,
+prior and current roots, proof order, pending count and complete input framing.
+The first noninitial commitment requires a step. Subsequent commitments
+require a step followed by a fold. Verify both input receipts and their
+serialized public commitments before dispatching a fold. The current step
+must match the saved step for this batch byte for byte.
+
+Bind the batch ID, native ID and index, roots, request digest, provider,
+space and kind into the journaled operation. Confirm the exclusive dispatch
+claim before one authenticated submission. Only a 202 pending reply with
+the exact digest acknowledges acceptance. An ambiguous submission, a missing
+job or an interrupted consuming read cannot authorize another billable
+request. Poll a known job only. Read back encrypted receipt objects and
+verify a succinct receipt with the pinned verifier, including both policy
+IDs, kind, initial root and final root. Refuse bodies exceeding 2 MiB,
+including the nine bytes for commitment ID and proof kind.
+
+Recheck the native request and live owner. Record and confirm one
+`proof_fulfill_intent` binding the operation, batch and receipt digest before
+`POST /spaces/:space/proving/fulfill`. On advancement, require the exact
+receipt on the latest unsent commitment in the pinned per-space database.
+Use a read-only connection and check the native ID, index, roots and
+receipt kind. A drained queue or a successful HTTP reply alone is
+insufficient. A step may leave the chain tip receipt reference empty.
+Confirm `proof_fulfilled` only after readback. Reopen may confirm a lost
+reply from that same evidence. An intent without advancement remains
+blocked for manual reconciliation. Never repeat the POST.
+
+Before and after checkpoint and at the first-send fence, recheck completed
+proof history, saved objects, native receipt bytes and verification. Invalid,
+unrelated, uncertain or incomplete proof history blocks recovery readiness.
+These rules require exclusive native writer ownership and an intact
+controller journal. They grant no authority to use a paid service.
+
+| Case | Required evidence |
+| --- | --- |
+| O198 | A lost fulfillment reply advances only on exact native and saved receipt readback. Receipt loss blocks checkpoint and recovery. |
+| O199 | A competing submitter or wrong root refuses before billing. Lost acceptance, failed verification and an unobserved fulfillment remain blocked across reopen without another effect. |
+| O200 | Bearer credentials stay on the provider connection. Enforce digest acceptance, bounded transport and exact latest unsent commitment readback. |
+| O201 | Verify both fold inputs and the exact prior step before dispatch. Preserve order and recheck both receipts at checkpoint. |
 
 The coordinated checkpoint port is a first-party TypeScript adapter, not test
 database seeding. It stops `subs` through the configured command, requires the
@@ -253,8 +299,7 @@ The existing restore helper `subs_holds()` only checks member roots and is
 insufficient here: `/broadcast` selects the latest native commitment, which
 may differ while older member roots remain unchanged. These checks require
 the installation's exclusive native writer; separate HTTP readback is not an
-atomic fence against an unsupported external writer. Durable proof-submission
-ownership and preparation-fence reconciliation remain unfinished. A successful
+atomic fence against an unsupported external writer. The installed controller follows the proof ownership rules above. A successful
 source regression does not qualify native restart or a release package.
 
 The `controller-preparation-*.test.ts` tests use real authenticated store

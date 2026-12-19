@@ -71,8 +71,52 @@ fn native(args: &[String]) -> Result<Value, String> {
     std::fs::write(output.join("verification.json"), serde_json::to_vec_pretty(&report).unwrap()).map_err(|e| e.to_string())?;
     Ok(report)
 }
+// Verify a pinned succinct receipt independently before applying it to subs.
+// Roots are supplied from pinned controller state, never from a provider.
+fn proof(args: &[String]) -> Result<Value, String> {
+    use libveritas::constants::{FOLD_ID, STEP_ID};
+    use libveritas_zk::guest::{Commitment, CommitmentKind};
+    use risc0_zkvm::{InnerReceipt, Receipt};
+    use std::io::Read;
+
+    if args.len() != 5 || std::env::var_os("RISC0_DEV_MODE").is_some() {
+        return Err("invalid verifier arguments or environment".into());
+    }
+    let fold = match args[2].as_str() {
+        "fold" => true,
+        "step" => false,
+        _ => return Err("invalid proof kind".into()),
+    };
+    let mut input = Vec::new();
+    std::io::stdin().take(2 * 1024 * 1024).read_to_end(&mut input)
+        .map_err(|_| "receipt read failed")?;
+    if input.is_empty() || input.len() + 9 > 2 * 1024 * 1024 {
+        return Err("invalid receipt size".into());
+    }
+    let receipt: Receipt = borsh::from_slice(&input).map_err(|_| "invalid receipt")?;
+    if !matches!(receipt.inner, InnerReceipt::Succinct(_)) {
+        return Err("expected a succinct receipt".into());
+    }
+    receipt.verify(if fold { FOLD_ID } else { STEP_ID }).map_err(|_| "unverified receipt")?;
+    let fact: Commitment = receipt.journal.decode().map_err(|_| "invalid journal")?;
+    if fact.policy_step != STEP_ID || fact.policy_fold != FOLD_ID
+        || matches!(fact.kind, CommitmentKind::Fold) != fold
+        || hex(&fact.initial_root) != args[3] || hex(&fact.final_root) != args[4] {
+        return Err("commitment differs from request".into());
+    }
+    Ok(json!({"kind": args[2], "initial": args[3], "root": args[4],
+        "commitment": hex(&borsh::to_vec(&fact).map_err(|_| "invalid commitment")?)}))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("proof") {
+        match proof(&args) {
+            Ok(report) => println!("{}", report),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("qr") {
         use std::io::Read;
         let mut url = String::new();

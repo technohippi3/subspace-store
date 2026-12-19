@@ -14,10 +14,6 @@ type RunnerConfig = {
   readonly subs: { readonly url: string; readonly data_dir: string };
 };
 
-function fail(): never {
-  throw Error("refused");
-}
-
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -40,7 +36,7 @@ function fsyncDirectory(path: string): void {
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-export function prepareConfig(storeConfig: string, proverUrl: unknown, dataDirectory: string, credentialDirectory: string): void {
+export function prepareConfig(storeConfig: string, dataDirectory: string, credentialDirectory: string): void {
   const token = protectedFile(join(credentialDirectory, "registry-token"), 256);
   require(token.length >= 32 && token.length <= 256);
   const runtime: unknown = readJsonFile(storeConfig);
@@ -61,12 +57,15 @@ export function prepareConfig(storeConfig: string, proverUrl: unknown, dataDirec
     database.exec("pragma synchronous=full");
     database.exec("begin immediate");
     database.exec("create table if not exists config(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
+    // Existing jobs require reconciliation with the old controller. Never
+    // erase job ownership or start a second submitter during an upgrade.
+    require(!database.prepare("select 1 from config where key glob 'job:*' limit 1").get());
+    database.exec("delete from config where key in ('prover_endpoint','prover_auth_token')");
     const insert = database.prepare("insert or replace into config values(?,?)");
     for (const [name, data] of Object.entries({
       registry_endpoint: endpoint,
       registry_auth_token: new TextDecoder("utf-8", { fatal: true }).decode(token).trim(),
       registry_auto_sync: "0",
-      prover_endpoint: typeof proverUrl === "string" ? proverUrl : fail(),
     })) insert.run(name, data);
     database.exec("commit");
   } finally {
@@ -97,7 +96,8 @@ async function configured(storeConfig: string, url: string): Promise<void> {
   const raw = Buffer.concat(chunks);
   require(raw.length <= 65536);
   const result: unknown = JSON.parse(raw.toString("utf8"));
-  require(object(result) && result.registry_auth_token_set === true && result.registry_endpoint === endpoint && result.registry_auto_sync === false);
+  require(object(result) && result.registry_auth_token_set === true && result.registry_endpoint === endpoint && result.registry_auto_sync === false &&
+    result.prover_endpoint === null && result.prover_auth_token_set === false);
 }
 
 async function stopChild(child: ChildProcess, exitResult: Promise<unknown>): Promise<void> {
@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     const dataLock = openSync(join(runner.subs.data_dir, "writer.lock"), constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
     fds.push(dataLock);
     flock(dataLock, "--exclusive");
-    prepareConfig(config.storeConfig, config.proverUrl, runner.subs.data_dir, credentialDirectory);
+    prepareConfig(config.storeConfig, runner.subs.data_dir, credentialDirectory);
     const subsUrl = new URL(runner.subs.url);
     const port = subsUrl.port || (subsUrl.protocol === "http:" ? "80" : subsUrl.protocol === "https:" ? "443" : "");
     require(port !== "");

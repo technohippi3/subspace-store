@@ -67,19 +67,17 @@ mandatory versions and features with the same framing rules as the controllers.
 
 ## Package compatibility
 
-Signed package metadata now declares `controllerJournal:3`. All other schema
-fields remain unchanged. The current installer explicitly permits the
-one-way `controllerJournal:2` to `3` transition, subject to existing signed
-release ancestry and readiness gates. It never grants the reverse transition.
-The current verifier rejects an older signed schema-2 release. Older
-installers reject a schema-3 installed receipt against a schema-2 target
-before staging or service changes. The raw journal frame independently blocks
-old controllers when launched directly or against an older controller DB.
+Signed package metadata now declares controller journal epoch 4 for
+controller-owned fulfillment and application-record epoch 3 for durable
+pending receipts. Journal epoch 3 introduced the mandatory abort frame.
+Upgrade from controller epoch 2 or 3 and application epoch 2 only with
+signed release ancestry and readiness checks. Rollback requires exact
+epoch agreement. The raw abort frame independently blocks old controllers
+when launched directly or against an older controller database.
 
-The bootstrap installer is separately provisioned; applying a payload does not
-replace it. An unchanged schema-2 bootstrap also rejects a schema-3 target with
-`unsupported-release-schema` before staging. Before the first 2-to-3 update,
-provision the reviewed schema-3 bootstrap and all sibling modules through the
+The bootstrap installer is separately provisioned. An older bootstrap
+refuses the new manifest with `unsupported-release-schema` before staging.
+Provision the reviewed epoch 4 bootstrap and all sibling modules through the
 independently trusted bootstrap path. Select that explicit path for manual and
 Alchemy operations. Its dry-run must accept the signed successor and its ancestry
 before maintenance begins. Never weaken the old verifier or edit an installed

@@ -1,7 +1,12 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { httpBatchProver, validProver, type BatchProver } from "../../src/controller/prover-http.ts";
+import { advanceProof, proofOutstanding, requireAppliedProof } from "../../src/controller/batch-prover.ts";
+import type { ReceiptBlobs } from "../../src/controller/journal.ts";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
@@ -173,7 +178,9 @@ test("O189: native recovery distinguishes lost push replies, vanished jobs and c
     space.root = space.chain = "b".repeat(64); space.txid = "c".repeat(64); space.idx = 0;
     saveNative(f.root, state);
     const subject = { ...k, ports: { ...k.ports, checkpoint: checkpointPort,
-      preparation: { ...k.ports.preparation, native: httpPreparationNative(native.url) } } };
+      preparation: { ...k.ports.preparation, native: { ...httpPreparationNative(native.url),
+        // Reproduce the old submitter only for the legacy history fixture.
+        provePush: (space: string) => k.ports.preparation.native.provePush!(encodeURIComponent(space)) } } } };
     await using(subject, c => c.freeze("@space", ["o1"]));
     await using(subject, c => c.stage("b1"));
     await using(subject, c => c.commitLocal("b1"));
@@ -209,5 +216,263 @@ test("O189: native recovery distinguishes lost push replies, vanished jobs and c
     else await assert.rejects(using(subject, c => c.continuePreparation("b1")), /reconciliation/);
     assert.equal(readNative(f.root).pushes, 1);
     assert.equal(k.calls.broadcasts, 0);
+  });
+});
+
+const digest = (input: Buffer) => createHash("sha256").update(input).digest("hex");
+function stepRequest(previous: string, root: string) {
+  const vector = (value: string) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(value.length);
+    return Buffer.concat([length, Buffer.from(value)]);
+  };
+  const header = Buffer.alloc(18);
+  header.writeBigInt64LE(2n, 1);
+  header.writeBigInt64LE(1n, 9);
+  header[17] = 1;
+  return Buffer.concat([header, vector(previous), vector(root), vector("exclusion"), vector("batch")]);
+}
+
+async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unverified" | "before") {
+  await withPreparation(t, async (k, f, native) => {
+    const state = readNative(f.root), space = state.spaces["@space"]!, prior = "b".repeat(64);
+    space.root = space.chain = prior; space.txid = "c".repeat(64); space.idx = 0;
+    saveNative(f.root, state);
+    const blobs = new Map<string, Buffer>(), receipt = Buffer.from("step receipt");
+    const receiptBlobs: ReceiptBlobs = {
+      put(_operation, _index, bytes) { blobs.set(digest(bytes), bytes); return digest(bytes); },
+      get(_operation, _index, hash) { return blobs.get(hash)!; },
+    };
+    Object.assign(k.journal, { receiptBlobs });
+    let root = "", submissions = 0, reads = 0, writes = 0, applied = false, matches = false;
+    let configured = true, wrongRoot = true;
+    const prover: BatchProver = {
+      endpoint: "https://provider.invalid", lock: join(f.root, "billing.lock"),
+      provider: {
+        async submit(input, identity) {
+          ++submissions;
+          assert.deepEqual(input, stepRequest(prior, root));
+          assert.equal(identity.inputDigest, digest(input));
+          if (failure === "unknown") throw Error("lost acceptance");
+          return digest(input);
+        },
+        async job(id) { return { job_id: id, job_type: "step", status: "complete" }; },
+        async receipt() { ++reads; return receipt; },
+      },
+      async next() { return applied ? null : stepRequest(prior, wrongRoot ? prior : root); },
+      verify(kind, initial, current, bytes) {
+        assert.deepEqual([kind, initial, current, bytes], ["step", prior, root, receipt]);
+        if (failure === "unverified") throw Error("invalid proof");
+        return Buffer.alloc(161);
+      },
+      async fulfill(label, bytes) {
+        ++writes;
+        assert.equal(label, "@space");
+        assert.deepEqual(bytes, Buffer.concat([Buffer.from([2]), Buffer.alloc(8), receipt]));
+        assert.equal(k.journal.entries().at(-1)?.kind, "proof_fulfill_intent");
+        applied = failure !== "before";
+        throw Error("lost fulfillment reply");
+      },
+      applied(identity, bytes) { return matches && identity.commitment === root && receipt.equals(bytes); },
+    };
+    const subject = { ...k, ports: { ...k.ports, checkpoint: checkpointPort,
+      preparation: { ...k.ports.preparation, native: httpPreparationNative(native.url), prover } } };
+    await using(subject, c => c.freeze("@space", ["o1"]));
+    await using(subject, c => c.stage("b1"));
+    root = (await using(subject, c => c.commitLocal("b1"))).root!;
+    native.control.transform = (path, body) => {
+      if (!path.endsWith("/pipeline")) return body;
+      const row = body as { steps: object };
+      return { ...row, prover_configured: configured, pending_proofs: applied ? 0 : 1,
+        proof_index: applied ? null : 1, proof_total: applied ? null : 1,
+        steps: { ...row.steps, proving: applied ? "complete" : "pending" } };
+    };
+    const prove = () => using(subject, c => c.prove("b1"));
+    await assert.rejects(prove(), /ownership/);
+    configured = false;
+    await assert.rejects(prove(), /request differs/);
+    assert.equal(submissions, 0);
+    wrongRoot = false;
+    await assert.rejects(prove());
+    await assert.rejects(prove());
+    const peer = { get: async (path: string) => (await fetch(native.url + path)).json(),
+      post: () => { throw Error("unexpected recovery write"); } };
+    const report = async () => {
+      const host = new RecoveryHostController({ databasePath: k.database, journal: k.journal,
+        store: { boundEntries: true, order: () => ({ name: "n0@space", status: "converted", recipient_spk: scripts(1)[0]! }) },
+        btc: { call: () => { throw Error("unexpected RPC"); } }, spaced: { call: () => ({ state_root: prior }) },
+        subs: peer, subsRead: peer, operatorWallet: "fixture", snapshotDir: f.root });
+      try { return await host.recoveryReport(); } finally { host.close(); }
+    };
+    const waiting = await report();
+    assert.equal(waiting.ready, false);
+    assert.match(JSON.stringify(waiting.waiting), failure === "unknown" ? /submission or receipt uncertain/ : /fulfillment incomplete/);
+    if (failure === "lost") {
+      matches = true;
+      assert.equal((await prove()).state, "proved");
+      assert.equal((await report()).ready, true);
+      matches = false;
+      await assert.rejects(using(subject, c => c.checkpoint("b1")), /receipt readback differs/);
+      matches = true;
+      blobs.clear();
+      assert.equal((await report()).ready, false);
+      await assert.rejects(prove());
+    }
+    assert.deepEqual([submissions, reads, writes], [1, failure === "unknown" ? 0 : 1, ["lost", "before"].includes(failure) ? 1 : 0]);
+    assert.equal(k.calls.broadcasts, 0);
+  });
+}
+
+test("O198: reconcile lost fulfillment only from the exact verified native receipt and saved encrypted object", async (t) => {
+  await controlledStep(t, "lost");
+});
+
+test("O199: controller proof uncertainty blocks recovery and cannot repeat a submission, receipt pull or fulfillment", async (t) => {
+  for (const mode of ["unknown", "unverified", "before"] as const) await controlledStep(t, mode);
+});
+
+test("O200: native proof transport confines bearer auth, enforces the fulfillment limit and reads the exact commitment", async (t) => {
+  await withPreparation(t, async (_k, f) => {
+    const token = randomBytes(32).toString("hex"), file = join(f.root, "billing-token");
+    writeFileSync(file, token, { mode: 0o600 });
+    const prior = "a".repeat(64), root = "b".repeat(64), step = stepRequest(prior, root), id = digest(step);
+    const receipt = Buffer.from("verified"), limit = 2 * 1024 * 1024;
+    let sends = 0, claims = 0, malformed = false;
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const part of req) chunks.push(Buffer.from(part));
+      const bytes = Buffer.concat(chunks);
+      if (req.url?.startsWith("/spaces/")) {
+        assert.equal(req.headers.authorization, undefined);
+        if (req.url === "/spaces/%40space/proving/next") {
+          res.end(Buffer.concat([Buffer.from([1]), step]));
+          return;
+        }
+        assert.equal(req.url, "/spaces/%40space/proving/fulfill");
+        ++sends;
+        assert.equal(bytes.length, limit);
+        res.end(JSON.stringify({ success: true }));
+        return;
+      }
+      assert.equal(req.headers.authorization, "Bearer " + token);
+      if (req.url === "/prove") {
+        ++claims;
+        assert.deepEqual(bytes, step);
+        res.writeHead(202);
+        res.end(JSON.stringify({ job_id: malformed ? digest(receipt) : id, status: "pending" }));
+        return;
+      }
+      if (req.url === "/jobs/" + id + "/receipt") {
+        res.end(malformed ? Buffer.alloc(limit - 8) : receipt);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    t.after(() => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }));
+    const endpoint = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const config = { endpoint, token_file: file, auth: "bearer", jobIdFormat: "input-sha256", verifier: "/unused" } as const;
+    for (const invalid of [{ endpoint: "http://provider.invalid" }, { auth: "none" }, { jobIdFormat: "uuid" }])
+      assert.equal(validProver({ ...config, ...invalid }), false);
+    const port = httpBatchProver(config, endpoint, f.root, f.root);
+    const identity = { space: "@space", kind: "step", inputDigest: id, endpoint, commitment: root,
+      billing: { id: "0200000000000000", index: 1, previous: prior } } as const;
+    assert.deepEqual(await port.next("@space"), step);
+    assert.equal(await port.provider.submit(step, identity), id);
+    assert.equal(await port.provider.job(id, identity), null);
+    assert.deepEqual(await port.provider.receipt(id, identity), receipt);
+    malformed = true;
+    await assert.rejects(port.provider.submit(step, identity), /acceptance differs/);
+    await assert.rejects(port.provider.receipt(id, identity), /oversized/);
+    await port.fulfill("@space", Buffer.alloc(limit));
+    await assert.rejects(port.fulfill("@space", Buffer.alloc(limit + 1)), /size/);
+    assert.deepEqual([claims, sends], [2, 1]);
+
+    const dir = join(f.root, "@space");
+    mkdirSync(dir);
+    const db = new DatabaseSync(join(dir, "subs.db"));
+    try {
+      db.exec("create table commitments(id,idx,root,prev_root,commit_txid,step_receipt_id,aggregate_receipt_id); create table receipts(id,kind,data)");
+      db.prepare("insert into commitments values(2,1,?,?,null,4,null)").run(root, prior);
+      db.prepare("insert into receipts values(4,'step',?)").run(receipt);
+      assert.equal(port.applied(identity, receipt), true);
+      assert.equal(port.applied(identity, step), false);
+      assert.equal(port.applied({ ...identity, kind: "fold" }, receipt), false);
+      assert.equal(port.applied({ ...identity, commitment: prior }, receipt), false);
+      db.exec("insert into commitments values(3,2,null,null,null,null,null)");
+      assert.equal(port.applied(identity, receipt), false);
+      db.exec("delete from commitments where idx=2; update commitments set commit_txid='sent'");
+      assert.equal(port.applied(identity, receipt), false);
+    } finally { db.close(); }
+  });
+});
+
+test("O201: a fold binds both verified commitments and the exact prior step before dispatch and checkpoint", async (t) => {
+  await withPreparation(t, async (k, f) => {
+    const prior = "b".repeat(64), root = "c".repeat(64), initial = "a".repeat(64);
+    const b = checkpoint({ state: "committed_local", root, prior_root: prior });
+    const step = stepRequest(prior, root);
+    step.writeBigInt64LE(2n, 9);
+    const header = Buffer.from(step.subarray(0, 154));
+    header[0] = 1;
+    const acc = Buffer.from("previous"), result = Buffer.from("first"), folded = Buffer.from("fold");
+    const previous = Buffer.alloc(161), current = Buffer.alloc(161, 1);
+    Buffer.from(initial, "hex").copy(previous, 64);
+    const vector = (bytes: Buffer) => Buffer.concat([Buffer.from([bytes.length, 0, 0, 0]), bytes]);
+    const fold = Buffer.concat([header, vector(acc), previous, vector(result), current]);
+    const blobs = new Map<string, Buffer>();
+    const receiptBlobs: ReceiptBlobs = {
+      put(_op, _index, bytes) { blobs.set(digest(bytes), bytes); return digest(bytes); },
+      get(_op, _index, key) { return blobs.get(key)!; },
+    };
+    const journal = Object.assign(k.journal, { receiptBlobs });
+    const claims: string[] = [], writes: number[] = [];
+    let request: Buffer | null = step, missing = false;
+    const port: BatchProver = {
+      endpoint: "https://provider.invalid", lock: join(f.root, "proof.lock"),
+      provider: {
+        async submit(bytes, identity) { claims.push(identity.kind); return digest(bytes); },
+        async job(id, identity) { return { job_id: id, job_type: identity.kind, status: "complete" }; },
+        async receipt(_id, identity) { return identity.kind === "step" ? result : folded; },
+      },
+      async next() { return request; },
+      verify(kind, start, end, bytes) {
+        if (bytes.equals(acc)) { assert.deepEqual([kind, start, end], ["step", initial, prior]); return previous; }
+        if (bytes.equals(result)) { assert.deepEqual([kind, start, end], ["step", prior, root]); return current; }
+        assert.deepEqual([kind, start, end, bytes], ["fold", initial, root, folded]);
+        return Buffer.alloc(161);
+      },
+      async fulfill(_space, body) {
+        writes.push(body[8]!);
+        request = body[8] === 0 ? fold : null;
+      },
+      applied: (identity, bytes) => !missing && bytes.equals(identity.kind === "step" ? result : folded),
+    };
+    const fact = (left: number) => ({ root, pending: true, txid: null, commitmentIdx: 2, staged: 0,
+      pendingProofs: left, proofIndex: left ? 3 - left : null, proofTotal: left ? 2 : null,
+      provingJobActive: false, proverConfigured: false,
+      steps: { local: "complete", proving: left ? "pending" : "complete", broadcast: "pending",
+        confirmed: "pending", finalized: "pending", published: "pending" } });
+    const run = (left: number) => advanceProof(b, fact(left), journal, port, { active: () => true });
+    await run(2);
+    await run(2);
+    request = Buffer.concat([fold, Buffer.from([0])]);
+    await assert.rejects(run(1), /trailing/);
+    request = Buffer.from(fold);
+    request[request.length - 1] = 2;
+    await assert.rejects(run(1), /verified commitments/);
+    assert.deepEqual(claims, ["step"]);
+    request = fold;
+    await run(1);
+    assert.match(proofOutstanding(journal.entries(), b, journal)!, /incomplete/);
+    await run(1);
+    await run(0);
+    assert.equal(proofOutstanding(journal.entries(), b, journal), null);
+    requireAppliedProof(b, fact(0), journal, port);
+    missing = true;
+    assert.throws(() => requireAppliedProof(b, fact(0), journal, port), /readback differs/);
+    assert.deepEqual(claims, ["step", "fold"]);
+    assert.deepEqual(writes, [0, 1]);
   });
 });

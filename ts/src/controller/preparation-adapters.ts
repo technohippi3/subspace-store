@@ -101,7 +101,6 @@ export function httpPreparationNative(url: string): PreparationNative & { releas
     sync: () => post("/registry/sync", {}),
     park,
     commit: space => post(`/spaces/${escaped(space)}/commit`, {}),
-    provePush: space => post(`/spaces/${escaped(space)}/proving/push`, {}),
   };
 }
 /** Chain commitment fact used only as the prior-root cross-check. */

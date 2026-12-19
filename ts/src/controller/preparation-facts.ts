@@ -31,7 +31,7 @@ export function pageFact(value: unknown, space: string, page: number, filter: "s
 export interface PipelineFact {
   root: string | null; txid: string | null; pending: boolean; staged: number; commitmentIdx: number | null;
   steps: { local: string; proving: string; broadcast: string; confirmed: string; finalized: string; published: string };
-  pendingProofs?: number; proofIndex?: number | null; provingJobActive?: boolean; proofTotal?: number | null;
+  proverConfigured?: boolean; pendingProofs?: number; proofIndex?: number | null; provingJobActive?: boolean; proofTotal?: number | null;
 }
 export function pipelineFact(value: unknown): PipelineFact {
   const row = object(value, "has_pending,staged_count,commitment_idx,root,txid,steps"), steps = object(row.steps, "local,proving,broadcast,confirmed,finalized,published");
@@ -39,13 +39,15 @@ export function pipelineFact(value: unknown): PipelineFact {
       (row.root === null ? row.txid !== null || row.commitment_idx !== null || row.has_pending || steps.local !== "pending" : !count(row.commitment_idx) || steps.local !== "complete") ||
       Object.values(steps).some(value => !["complete", "in_progress", "pending", "skipped"].includes(String(value))))
     refuse("invalid native preparation pipeline", "invalid");
-  if (Object.hasOwn(row, "pending_proofs") && !count(row.pending_proofs) ||
+  if (Object.hasOwn(row, "prover_configured") && typeof row.prover_configured !== "boolean" ||
+      Object.hasOwn(row, "pending_proofs") && !count(row.pending_proofs) ||
       Object.hasOwn(row, "proof_index") && row.proof_index !== null && !count(row.proof_index) ||
       Object.hasOwn(row, "proving_job_active") && typeof row.proving_job_active !== "boolean" ||
       Object.hasOwn(row, "proof_total") && row.proof_total !== null && !count(row.proof_total))
     refuse("invalid native proving pipeline", "invalid");
   return { root: row.root as string | null, txid: row.txid as string | null, pending: row.has_pending, staged: row.staged_count as number,
     commitmentIdx: row.commitment_idx as number | null, steps: steps as PipelineFact["steps"],
+    ...(Object.hasOwn(row, "prover_configured") ? { proverConfigured: row.prover_configured as boolean } : {}),
     ...(Object.hasOwn(row, "pending_proofs") ? { pendingProofs: row.pending_proofs as number } : {}),
     ...(Object.hasOwn(row, "proof_index") ? { proofIndex: row.proof_index as number | null } : {}),
     ...(Object.hasOwn(row, "proving_job_active") ? { provingJobActive: row.proving_job_active as boolean } : {}),

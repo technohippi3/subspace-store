@@ -8,6 +8,7 @@ import { ControllerError, refuse } from "./errors.ts";
 import { NO_ATTACH } from "./issuance.ts";
 import { journalEvidence, latest, type ControllerEvent, type ControllerJournal } from "./journal.ts";
 import { proofPushHistory } from "./preparation.ts";
+import { orphanProof, proofOutstanding } from "./batch-prover.ts";
 import { provingPipelineFact } from "./preparation-facts.ts";
 import { preparationHistory, requirePreparationIdle } from "./preparation-history.ts";
 import { type Batch } from "./records.ts";
@@ -642,6 +643,10 @@ export class RecoveryHostController {
 
   private async batchReadiness(b: Batch, history: readonly ControllerEvent[]): Promise<readonly [string, string]> {
     const st = b.state;
+    try {
+      const pending = proofOutstanding(history, b, this.journal);
+      if (pending) return ["waiting", pending];
+    } catch { return ["waiting", "controller proof history or receipt unavailable"]; }
     if (history.some(e => e.bid === b.bid && (e.kind === "proof_push_intent" || e.kind === "proof_push_completion"))) {
       try {
         const pushes = proofPushHistory(history, b.bid, b.space, b.root ?? "");
@@ -693,6 +698,7 @@ export class RecoveryHostController {
       history = this.journal.entries();
       const prep = preparationHistory(history);
       const ids = new Set(this.batches().map(b => b.bid));
+      if (orphanProof(history, this.batches())) waiting.push("prover history has no corresponding batch or operation");
       if (history.some(e => (e.kind === "proof_push_intent" || e.kind === "proof_push_completion") &&
           (typeof e.bid !== "string" || !ids.has(e.bid)))) waiting.push("proof history has no corresponding local batch");
       if (prep.owner !== null || prep.unresolved !== null) {

@@ -10,17 +10,11 @@ release/rebuild in `ENTRY-RELEASE.md`, B5's durable throttle and
 interrupted-answer rules A20–A22. Uncertain-broadcast readback is composed
 behind normalized positive-evidence ports, but no real chain, mempool, wallet
 or `subs` readback adapter is supplied. Safe precommit retirement requires
-concrete native preparation readback. Proving is limited to the journal-backed
-submission-ownership seam in `../PROVER-RECOVERY-TASK.md`: the attended
-development runner can submit operator-supplied proof bytes through an injected
-provider port, inspect journaled uncertainty or a known job ID, and recover a
-destructive provider receipt as bounded, chunked opaque journaled bytes. It does not construct
-native proofs or cryptographically verify receipts through that provider seam.
-Separately, `CONTROLLER-PREPARATION.md` now defines the narrow batch proof
-transition: an initial commitment explicitly needs no push, a noninitial
-commitment requires exact native pipeline completion behind journaled
-non-retrying push evidence, and neither rule qualifies production prover
-billing or cryptographic proof verification. Commitment
+concrete native preparation readback. The installed runner owns native step and fold
+submission, encrypted receipt storage, verification and exact fulfillment
+readback as specified in `CONTROLLER-PREPARATION.md`. The separate development
+runner retains its explicit input-file interface. Hosted billing behavior and
+replacement-host readiness require separate acceptance. Commitment
 watching is composed behind normalized Core/spaced observation ports and the
 store's bound commitment receipts. Certificate verification is composed behind
 normalized message, anchor and verifier ports; no production `subs` message

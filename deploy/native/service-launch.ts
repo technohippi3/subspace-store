@@ -45,7 +45,6 @@ type InstallationConfig = {
   };
   readonly profile?: string;
   readonly nativeRpc?: unknown;
-  readonly proverUrl?: unknown;
   _file: string;
 };
 
@@ -100,7 +99,7 @@ export function installationConfig(path: string): InstallationConfig {
   const required = ["version", "installation", "baseDirectory", "releaseDirectory", "currentPath", "runtimeDirectory",
     "trustKey", "storeConfig", "runnerConfig", "secretsConfig", "recoveryConfig", "walletBackupDirectory", "network",
     "minimumFreeBytes", "services", "commands", "operator", "publicOrigin", "tls"];
-  require(object(value) && hasExactKeys(value, required, ["profile", "nativeRpc", "proverUrl"]) && value.version === 1);
+  require(object(value) && hasExactKeys(value, required, ["profile", "nativeRpc"]) && value.version === 1);
   require(typeof value.installation === "string" && ID.test(value.installation));
   require(value.network === "regtest" || value.network === "mainnet");
   for (const name of ["baseDirectory", "releaseDirectory", "currentPath", "runtimeDirectory", "trustKey", "storeConfig",
@@ -121,7 +120,7 @@ export function installationConfig(path: string): InstallationConfig {
     }
   }
   if (Object.hasOwn(value, "profile")) {
-    require(value.profile === "existing-native-linux-x86_64-systemd255" && Object.hasOwn(value, "nativeRpc") && Object.hasOwn(value, "proverUrl"));
+    require(value.profile === "existing-native-linux-x86_64-systemd255" && Object.hasOwn(value, "nativeRpc"));
   }
   require(object(value.commands) && hasExactKeys(value.commands, ["preflight", "reconcile", "controllerReadiness"]));
   require(object(value.operator) && hasExactKeys(value.operator, ["url", "credentialFile"]));

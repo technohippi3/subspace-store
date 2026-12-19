@@ -67,7 +67,10 @@ export class RecoveryInventoryRegistry implements RegistryPort {
   }
 }
 
+import { validProver, type BatchProverConfig } from "./prover-http.ts";
+
 export interface HostConfig {
+  readonly prover?: BatchProverConfig;
   readonly version?: number;
   readonly network: "regtest" | "mainnet";
   readonly maintenance_lock?: string;
@@ -184,7 +187,12 @@ export function checkHostConfig(raw: unknown): HostConfig {
       throw new ConfigError(`${path.join(".")} must be ${WHAT[kind]}`);
     }
   }
+  if ("prover" in config && (!validProver(config.prover) || !("recovery_backend" in config))) {
+    throw new ConfigError("controller proving requires the pinned provider contract and remote recovery");
+  }
   const subs = config.subs as Record<string, unknown>;
+  if (config.prover && (subs.write_url ?? subs.url) !== subs.url)
+    throw new ConfigError("controller proving requires a single native endpoint");
   const capabilities = subs.capabilities;
   if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities) ||
       typeof (capabilities as Record<string, unknown>).attach_txid !== "boolean") {

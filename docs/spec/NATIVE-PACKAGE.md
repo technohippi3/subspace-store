@@ -51,6 +51,10 @@ semantics and rebuild_guard/restore-provenance controller semantics. These
 are RC compatibility labels, not stored record version numbers. A rollback
 target that ignores them is unsupported regardless of matching SQLite DDL.
 
+Application epoch 3 covers pending receipts. Controller journal epoch 4
+adds proof fulfillment to the abort framing introduced in epoch 3.
+Follow the one-way bootstrap transition in `CONTROLLER-PROTOCOL.md`.
+
 The supported helper/client pair uses8192 page entries with unchanged8MiB
 encrypted response bytes,12MiB transport output,16MiB decoded record/page
 bytes,24MiB CLI messages and512MiB total adapter replay. Both adapters still
@@ -60,8 +64,8 @@ first profile pins the complete pair atomically and never falls back.
 The fixture retains a month of legacy empty tip writes even when the
 current store would coalesce them. Measure that workload and a newly
 created history on intended storage before selecting admission limits. Use a
-provisional engineering target below five seconds per live guard, leaving
-time for two proofs and other work within a 15-second request. Measure
+one-second target per live guard as specified in `RECOVERY-BACKEND.md`.
+Allow for two separate proofs and other work within a 15-second request. Measure
 whole HTTP requests separately. A successful local replay alone does not
 establish serving latency or replacement-host acceptance.
 

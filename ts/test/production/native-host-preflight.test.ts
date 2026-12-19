@@ -96,7 +96,7 @@ test("O141: native host preflight verifies coherent disposable native nodes with
     commands: { preflight: ["bin/node", "native/host-preflight.ts", "--config", "${INSTALLATION_CONFIG}"], reconcile: [], controllerReadiness: [] },
     operator: { url: "http://127.0.0.1:19000", credentialFile: join(etc, "operator-token") }, publicOrigin: "https://fixture.test",
     tls: { certificateFile: join(etc, "tls-cert"), privateKeyFile: join(etc, "tls-key"), caFile: join(etc, "tls-ca.pem"), listenPort: 8443, listenAddress: "127.0.0.1" },
-    nativeRpc: { core: { url: coreUrl, wallet: "store", cookiePath: coreCookie }, spaced: { url: spacedUrl, cookiePath: spacedCookie } }, proverUrl: "http://127.0.0.1:18111" });
+    nativeRpc: { core: { url: coreUrl, wallet: "store", cookiePath: coreCookie }, spaced: { url: spacedUrl, cookiePath: spacedCookie } } });
   const command = [join(release, "bin/node"), join(release, "native/host-preflight.ts"), "--config", configPath];
   const run = async (equals = false) => await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolveRun, rejectRun) => {
     const child = spawn(command[0]!, equals ? [command[1]!, `--config=${configPath}`] : command.slice(1), { cwd: release, env: { PATH: "/tmp/no-python-path", TMPDIR: "/tmp", HOME: "/tmp" }, stdio: ["ignore", "pipe", "pipe"] });

@@ -53,8 +53,17 @@ The current installer permits a listed forward upgrade from epoch 2 and
 refuses rollback across that boundary even if the release is listed.
 Update the bootstrap, store and controller together before writing an
 intent receipt. Old stores cannot decode the new record, even after clear.
+Controller-journal epoch 4 adds the installed proof fulfillment intent and
+verified outcome. A listed upgrade from epoch 2 or 3 is forward only.
+Reconcile old proof jobs before migration. Regenerate the runner and
+installation configurations together. Only the runner receives the
+provider origin, `input-sha256` mode and the maintenance role's
+`prover-token` path. Use HTTPS outside loopback. The pinned native
+service refuses outstanding job keys and removes its old provider settings
+before startup. Do not route the runner to a UUID-only provider.
+
 Controller-journal epoch 3 adds the mandatory abort-protocol framing boundary.
-The first 2-to-3 update also requires the separately reviewed bootstrap
+Updating from epoch 2 or 3 requires the separately reviewed bootstrap
 transition in `OPERATIONS.md`; replacing a payload does not replace bootstrap
 code. Maintenance checkpoints use the separately reviewed bootstrap's data
 parser, without executing a payload decoder, and retain complete-prefix and

@@ -165,11 +165,17 @@ const server = createServer(async (req, res) => {
           return;
         }
         if (parsedUrl.pathname === "/config") {
-          reply({ registry_auth_token_set: true, registry_auto_sync: false, registry_endpoint: settings.registryUrl });
+          reply({ registry_auth_token_set: true, registry_auto_sync: false, registry_endpoint: settings.registryUrl,
+            prover_endpoint: null, prover_auth_token_set: false });
           return;
         }
         if (parsedUrl.pathname === "/status") {
           reply({ ready: true, network: settings.spacesNetwork });
+          return;
+        }
+        if (parsedUrl.pathname.endsWith("/proving/next") && space.idx === 0) {
+          res.writeHead(200, { "Content-Type": "application/octet-stream" });
+          res.end(Buffer.from([0]));
           return;
         }
         if (parsedUrl.pathname.endsWith("/pipeline")) {
@@ -182,7 +188,8 @@ const server = createServer(async (req, res) => {
             root: space.root,
             txid: space.txid,
             pending_proofs: space.root === null || proven ? 0 : 1,
-            proof_index: space.idx,
+            proof_index: proven ? null : 1,
+            prover_configured: false,
             proving_job_active: false,
             proof_total: null,
             steps: Object.fromEntries(
@@ -314,12 +321,6 @@ const server = createServer(async (req, res) => {
           space.pending = true;
           writeSubsState(subsState);
           reply({ space: spaceName, prev_root: prev, root: nextRoot, handles_committed: count, is_initial: prev === null });
-          return;
-        }
-        if (parsedUrl.pathname.endsWith("/proving/push")) {
-          space.provingComplete = true;
-          writeSubsState(subsState);
-          reply({ job_id: "00000000-0000-4000-8000-000000000001", message: "recorded proof accepted" });
           return;
         }
         if (parsedUrl.pathname.endsWith("/rollback-local")) {

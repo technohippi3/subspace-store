@@ -31,11 +31,13 @@ import type {
   SupersessionChainPorts,
   WalletSpendReadback,
 } from "./ports.ts";
+import { httpBatchProver } from "./prover-http.ts";
 import { httpPreparationNative, httpPreparationRegistry, operatorToken } from "./preparation-adapters.ts";
 import { hash, outpoint, type Batch } from "./records.ts";
 import { HttpRegistry } from "./registry-client.ts";
 
 export interface HostAdapterConfig {
+  readonly prover?: import("./prover-http.ts").BatchProverConfig;
   readonly store: {
     readonly url: string;
     readonly operator_token_file: string;
@@ -419,6 +421,7 @@ export function buildHostControllerPorts(
     height,
     release: writeNative.release,
     preparation: {
+      ...(config.prover && { prover: httpBatchProver(config.prover, readOrigin, config.controller.dir, config.subs.data_dir) }),
       registry: {
         converted: () => httpPreparationRegistry(config.store.url, config.store.operator_token_file).converted(),
         inspect: oid => httpPreparationRegistry(config.store.url, config.store.operator_token_file).inspect(oid),
@@ -433,7 +436,6 @@ export function buildHostControllerPorts(
         sync: () => writeNative.sync(),
         park: (space, labels, parked) => writeNative.park(space, labels, parked),
         commit: space => writeNative.commit(space),
-        provePush: space => writeNative.provePush!(space),
       },
       chainRoot: space =>
         tryEffect("spaced chain root unavailable", async (): Promise<string | null> => {

@@ -14,7 +14,7 @@ function rows(directory: string): Record<string, { mode: number; bytes: string }
   }));
 }
 
-test("O141: native profile generation matches the Python reference byte-for-byte with Python unavailable", (t) => {
+test("O141: native profile moves prover access to the runner and preserves all other reference bytes", (t) => {
   const repository = resolve(import.meta.dirname, "../../..");
   const referenceBytes = readFileSync(new URL("../fixtures/native-profile-reference.json", import.meta.url));
   assert.equal(createHash("sha256").update(referenceBytes).digest("hex"), "a8216cc6b5b26cd822214c3fdd7830b0be75b31b92994a51e6b94c54d50960da");
@@ -23,6 +23,19 @@ test("O141: native profile generation matches the Python reference byte-for-byte
     outputs: Record<string, ReturnType<typeof rows>>;
     mutations: Record<string, boolean>;
   };
+  // Keep the independently captured baseline immutable. Apply only the
+  // three expected wire changes to its exact serialized output.
+  for (const output of Object.values(reference.outputs)) {
+    const host = output["installation.json"]!, runner = output["runner.json"]!, secrets = output["secrets.json"]!;
+    const { proverUrl, currentPath } = JSON.parse(host.bytes);
+    const role = JSON.parse(secrets.bytes).outputRoot + "/maintenance";
+    const prover = { auth: "bearer", endpoint: proverUrl, jobIdFormat: "input-sha256",
+      token_file: role + "/prover-token", verifier: currentPath + "/bin/subspace-export" };
+    host.bytes = host.bytes.replace(`"proverUrl":${JSON.stringify(proverUrl)},`, "");
+    runner.bytes = runner.bytes.replace(/"(public_pilot|recovery_backend)":/, `"prover":${JSON.stringify(prover)},$&`);
+    secrets.bytes = secrets.bytes.replace(/"maintenance":\{"operator-token":\{[^}]+\},/, section =>
+      section + section.slice('"maintenance":{'.length).replaceAll("operator-token", "prover-token"));
+  }
   assert.equal(spawnSync(process.execPath, ["--version"], { encoding: "utf8" }).stdout.trim(), "v24.14.0");
   const generator = join(repository, "deploy/native/profile.ts");
   const work = mkdtempSync(join(tmpdir(), "native-profile-generate-"));
@@ -64,7 +77,7 @@ test("O141: native profile generation matches the Python reference byte-for-byte
       assert.ok(!secrets.includes("\x7f"));
     }
     assert.equal(lstatSync(output).mode & 0o777, 0o755);
-    console.log(`native profile generator matched Python reference bytes for ${fixture}`);
+    console.log(`native profile generator matched updated bytes for ${fixture}`);
   }
   const linkedNative = join(work, "current");
   symlinkSync(join(repository, "deploy/native"), linkedNative, "dir");

@@ -241,6 +241,7 @@ test("forward upgrades from either epoch 2 are explicit and rollback cannot cros
     installerOps.stage = () => { stageCalls++; return ""; };
     for (const oldSchemas of [
       { ...SCHEMAS, controllerJournal: 2 },
+      { ...SCHEMAS, controllerJournal: 3 },
       { ...SCHEMAS, applicationRecords: 2 },
       { ...SCHEMAS, controllerJournal: 2, applicationRecords: 2 },
     ]) {

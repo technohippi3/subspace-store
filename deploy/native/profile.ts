@@ -412,7 +412,12 @@ function validate(input: unknown): Input {
     require(typeof node.cookiePath === "string" && isAbsolute(node.cookiePath));
   }
   const publicOrigin = endpoint(p.publicOrigin, ["https"]);
-  for (const field of ["relayUrl", "proverUrl"]) endpoint(p[field], ["http", "https"]);
+  endpoint(p.relayUrl, ["http", "https"]);
+  const prover = endpoint(p.proverUrl, ["http", "https"]);
+  require(prover.scheme === "https" || prover.hostname === "127.0.0.1" || prover.hostname === "::1",
+    "prover-requires-https-or-loopback");
+  const origin = new URL(p.proverUrl).origin;
+  require(p.proverUrl === origin || p.proverUrl === origin + "/", "invalid-prover-origin");
   require(object(p.secrets));
   endpoint(p.secrets.endpoint, ["https"]);
   exact(p.recovery, ["host", "port", "user", "knownHostsFile"]);
@@ -454,11 +459,13 @@ export function generate(source: string, destinationInput: string): Record<strin
     subs: { url: `http://127.0.0.1:${portNumber("subs")}`, write_url: `http://127.0.0.1:${portNumber("subs")}`, data_dir: `${base}/subs`,
       stop_command: [`${current}/bin/node`, `${current}/native/subs-fence.ts`, "--config", `${etc}/installation.json`, "stop"],
       start_command: [`${current}/bin/node`, `${current}/native/subs-fence.ts`, "--config", `${etc}/installation.json`, "start"], command_timeout: 40, ready_timeout: 120, capabilities: { attach_txid: true } },
+    prover: { endpoint: p.proverUrl, jobIdFormat: "input-sha256", auth: "bearer",
+      token_file: `${secretRoot}/maintenance/prover-token`, verifier: `${current}/bin/subspace-export` },
     relay: { url: p.relayUrl }, verifier: `${current}/bin/subspace-verifier` };
   if (p.network === "mainnet") runner.public_pilot = { version: 1, space: p.spaced.space,
     minimum_fee_rate_sat_vb: p.minimumFeeRateSatVb, maximum_fee_rate_sat_vb: p.maximumFeeRateSatVb };
   const roles: Record<string, string[]> = { store: ["operator-token", "registry-token", "recovery-ssh-key", "recovery-key"], subs: ["registry-token"], proxy: ["tls-cert", "tls-key"],
-    maintenance: ["operator-token", "registry-token", "recovery-ssh-key", "recovery-key"] };
+    maintenance: ["operator-token", "prover-token", "registry-token", "recovery-ssh-key", "recovery-key"] };
   const secrets = { version: 1, source: "infisical", endpoint: p.secrets.endpoint, projectId: p.secrets.projectId, environment: p.secrets.environment,
     outputRoot: secretRoot, caFile: p.secrets.caFile, roles: Object.fromEntries(Object.entries(roles).map(([role, names]) => [role,
       Object.fromEntries(names.map(name => [name, { name, path: p.secrets.path, encoding: name === "recovery-key" ? "base64-key32" : "text" }]))])) };
@@ -477,7 +484,7 @@ export function generate(source: string, destinationInput: string): Record<strin
         [name, ["bin/node", "native/" + file, "--config", "${INSTALLATION_CONFIG}"]])) },
     operator: { url: runner.store.url, credentialFile: `${secretRoot}/maintenance/operator-token` }, publicOrigin: origin,
     tls: { certificateFile: `${secretRoot}/proxy/tls-cert`, privateKeyFile: `${secretRoot}/proxy/tls-key`, caFile: p.tlsCAFile, listenPort: ports.https, listenAddress: "0.0.0.0" },
-    nativeRpc: { core: { url: p.core.url, wallet: p.core.wallet, cookiePath: p.core.cookiePath }, spaced: { url: p.spaced.url, cookiePath: p.spaced.cookiePath } }, proverUrl: p.proverUrl };
+    nativeRpc: { core: { url: p.core.url, wallet: p.core.wallet, cookiePath: p.core.cookiePath }, spaced: { url: p.spaced.url, cookiePath: p.spaced.cookiePath } } };
   const recovery = { ...p.recovery, version: 1, installation: identifier, identityFile: "", encryptionKeyFile: "", connectTimeoutSeconds: 5, operationTimeoutSeconds: 30 };
   publicDirectory(destination, true);
   for (const [name, value] of [["installation", installation], ["store", runtime], ["runner", runner], ["secrets", secrets]] as const) {

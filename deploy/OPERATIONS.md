@@ -86,12 +86,20 @@ A compatible rollback uses that command with `--rollback` and the earlier
 verified artifact. Both its compatibility epochs and signed whitelist must match.
 Current databases and wallet history survive the rollback.
 
-Before the first controller-journal schema-2 to schema-3 update, provision a new
+Before updating from controller journal epoch 2 or 3 to 4, provision a new
 versioned bootstrap directory containing the reviewed installer and all sibling
 modules. Verify its file inventory through the same independent review and trust
 path used for initial bootstrap provisioning. Keep the existing release public
 key. A payload update does not replace this separately provisioned bootstrap;
-the old verifier will refuse the schema-3 manifest with unsupported-release-schema.
+an old verifier refuses the epoch 4 manifest with `unsupported-release-schema`.
+
+Reconcile every prior proof job and interrupted submission before updating.
+Keep admission paused. Generate the runner, installation and maintenance
+credential references together. Only the runner receives the HTTPS provider
+origin and maintenance `prover-token` path. Check digest-addressed acceptance
+on a disposable network first. Refuse startup if any old job key remains.
+Verify that the native service has no provider endpoint or token. Never clear
+an unknown job by hand to force an upgrade.
 
 Point `bootstrap_installer` to that reviewed successor and run the following
 preflight with the exact signed update inputs before maintenance. For Alchemy,

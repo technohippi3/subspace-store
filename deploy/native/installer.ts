@@ -240,8 +240,8 @@ export async function applyUnlocked(
   const old = installerOps.currentReceipt(value);
   if (old && old.manifestDigest !== manifest._digest) {
     const previous = { ...old.schemas };
-    if (!rollback && previous.controllerJournal === 2) {
-      previous.controllerJournal = 3;
+    if (!rollback && (previous.controllerJournal === 2 || previous.controllerJournal === 3)) {
+      previous.controllerJournal = 4;
     }
     if (!rollback && previous.applicationRecords === 2) {
       previous.applicationRecords = 3;

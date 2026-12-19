@@ -101,7 +101,6 @@ function prepareLayout(): Layout {
     recoveryConfig: join(etc, "recovery-maintenance.json") })) config[key] = value;
   config.profile = "existing-native-linux-x86_64-systemd255";
   config.nativeRpc = { core: { url: "http://127.0.0.1:18443", cookiePath: coreCookie }, spaced: { url: "http://127.0.0.1:7224", cookiePath: spacedCookie } };
-  config.proverUrl = "http://127.0.0.1:18111";
   const configPath = join(etc, "installation.json");
   write(configPath, config, 0o644);
   write(join(etc, "secrets.json"), { version: 1, outputRoot: credentials }, 0o600);

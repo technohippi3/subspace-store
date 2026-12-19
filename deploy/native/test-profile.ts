@@ -155,6 +155,10 @@ test("explicit profile has shipped commands, remote-only refs, trusted export or
   assert.throws(() => generate(join(f.root, "input.json"), out));
 
   rmSync(out, { recursive: true, force: true });
+  const endpoint = f.input.proverUrl;
+  f.input.proverUrl = "http://provider.invalid";
+  assert.throws(() => f.make());
+  f.input.proverUrl = endpoint;
   f.input.limits.maximumOrders = 10001;
   assert.throws(() => f.make());
   f.input.limits.maximumOrders = 10000;
@@ -328,9 +332,11 @@ test("owner review after tenth conversion is preserved, offline view cleans up, 
     cdb.exec("create table config(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
     cdb.prepare("insert into config values(?,?)").run("registry_auto_sync", "1");
     cdb.prepare("insert into config values(?,?)").run("retained-setting", "retain");
+    cdb.prepare("insert into config values(?,?)").run("prover_endpoint", "http://127.0.0.1:18111");
+    cdb.prepare("insert into config values(?,?)").run("prover_auth_token", "obsolete");
     cdb.close();
   }
-  prepareConfig(runtimeFile, "http://127.0.0.1:18111", subsData, creds);
+  prepareConfig(runtimeFile, subsData, creds);
   {
     const cdb = new DatabaseSync(join(subsData, "config.db"));
     const rows = Object.fromEntries(
@@ -338,8 +344,13 @@ test("owner review after tenth conversion is preserved, offline view cleans up, 
     );
     assert.equal(rows.registry_auto_sync, "0");
     assert.equal(rows["retained-setting"], "retain");
+    assert(!("prover_endpoint" in rows) && !("prover_auth_token" in rows));
+    cdb.prepare("insert into config values(?,?)").run("job:fixture", "outstanding");
+    assert.throws(() => prepareConfig(runtimeFile, subsData, creds));
+    assert(cdb.prepare("select 1 from config where key='job:fixture'").get());
+    cdb.exec("delete from config where key='job:fixture'");
     cdb.exec("alter table config add column unsupported text");
     cdb.close();
   }
-  assert.throws(() => prepareConfig(runtimeFile, "http://127.0.0.1:18111", subsData, creds));
+  assert.throws(() => prepareConfig(runtimeFile, subsData, creds));
 });

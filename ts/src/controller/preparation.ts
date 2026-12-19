@@ -1,3 +1,4 @@
+import { advanceProof, requireAppliedProof } from "./batch-prover.ts";
 import { Effect } from "effect";
 import { canonicalHandle } from "../recipient.ts";
 import type { BatchDatabase } from "./database.ts";
@@ -75,7 +76,7 @@ export class BatchPreparation {
   constructor(db: BatchDatabase, journal: ControllerJournal, policy: RebuildPolicy, ports: PreparationPorts | undefined,
       proving?: { readonly pollMilliseconds?: number; readonly timeoutMilliseconds?: number }) {
     this.db = db; this.journal = journal; this.policy = policy; this.configured = ports; this.barrier = new PreparationBarrier(journal);
-    const poll = proving?.pollMilliseconds ?? 100, timeout = proving?.timeoutMilliseconds ?? 10 * 60_000;
+    const poll = proving?.pollMilliseconds ?? (ports?.prover ? 2000 : 100), timeout = proving?.timeoutMilliseconds ?? 10 * 60_000;
     if (!Number.isSafeInteger(poll) || poll < 1 || poll > 60_000 || !Number.isSafeInteger(timeout) || timeout < poll || timeout > 6 * 3600 * 1000)
       refuse("invalid native proving timing", "invalid");
     this.proofPollMilliseconds = poll; this.proofTimeoutMilliseconds = timeout;
@@ -296,13 +297,34 @@ export class BatchPreparation {
         const pipeline = yield* readback.proving(b, bindings, root);
         const initial = b.prior_root === null, step = pipeline.steps.proving;
         const complete = pipeline.pendingProofs === 0 && (initial ? ["complete", "skipped"].includes(step) : step === "complete");
+        if (!initial && !ports.prover && !ports.native.provePush)
+          return yield* Effect.fail(new ControllerError({ code: "restore_required", message: "controller proving is not configured" }));
+        if (ports.prover) {
+          yield* checked("exclude a legacy proof submitter", () => {
+            if (ports.native.provePush || proofPushHistory(self.journal.entries(), bid, b.space, root).completed.size)
+              refuse("legacy proof work requires reconciliation", "restore_required");
+          });
+          const active = () => {
+            const current = self.db.get(bid);
+            return current.root === root && current.state === b.state && !current.recovery_paused &&
+              !current.intent && !possibleSend(current);
+          };
+          yield* Effect.tryPromise({
+            try: signal => advanceProof(b, pipeline, self.journal, ports.prover!, { active: () => !signal.aborted && active() }),
+            catch: err => err instanceof ControllerError ? err :
+              new ControllerError({ code: "unavailable", message: "controller proof service unavailable" }),
+          });
+          yield* checked("recheck proof ownership", () => {
+            if (!active()) refuse("batch changed during proving", "restore_required");
+          });
+        }
         if (complete) {
           if (b.state === "proved") return b;
           const proved = yield* checked("record native proof completion", () => self.db.patch(bid, { state: "proved" }));
           yield* checked("acknowledge native proof completion", () => self.journal.append(proved));
           return proved;
         }
-        if (!initial && !pipeline.provingJobActive) {
+        if (!ports.prover && !initial && !pipeline.provingJobActive) {
           const pushes = yield* checked("inspect native proof push history", () =>
             proofPushHistory(self.journal.entries(), bid, b.space, root));
           yield* checked("require native proof index", () => {
@@ -326,21 +348,23 @@ export class BatchPreparation {
         if (!b.root || bindings.length !== b.members.length || bindings.some((order, index) => order.oid !== b.members[index]))
           refuse("invalid live commitment fence", "invalid");
       });
-      yield* new PreparationReadback(self.ports()).committed(b, bindings, b.root!);
+      const ports = self.ports();
+      const fact = yield* new PreparationReadback(ports).committed(b, bindings, b.root!);
+      if (ports.prover) yield* checked("recheck native receipts", () => requireAppliedProof(b, fact, self.journal, ports.prover!));
     });
   }
   /** Read-only checkpoint inspection with the same local/native commitment identity
    * required before issuance. It grants no send permission by itself. */
   inspectCheckpoint(bid: string): Result<Batch> {
     const self = this; return Effect.gen(function* () {
-      const ports = yield* checked("validate checkpoint inspection", () => { self.ready(bid); return self.ports(); });
+      yield* checked("validate checkpoint inspection", () => self.ready(bid));
       const b = self.db.get(bid);
       yield* checked("validate inspectable checkpoint", () => {
         if (b.state !== "checkpointed" || b.intent || possibleSend(b) || b.recovery_paused || !b.root)
           refuse("batch is not an available checkpoint");
       });
       const bindings = yield* self.bindings(b, true);
-      yield* new PreparationReadback(ports).committed(b, bindings, b.root!);
+      yield* self.requireLiveCommitment(b, bindings);
       return b;
     });
   }
@@ -349,19 +373,18 @@ export class BatchPreparation {
    * readback on both sides. A lost or changed commitment never becomes checkpointed. */
   checkpoint(bid: string): Result<CheckpointResult> {
     const self = this; return Effect.gen(function* () {
-      const ports = yield* checked("validate checkpoint admission", () => { self.ready(bid); return self.ports(); });
+      yield* checked("validate checkpoint admission", () => self.ready(bid));
       const checkpoints = yield* checked("require coordinated checkpoint port", () =>
         self.checkpointPorts ?? refuse("coordinated checkpoint port is not configured", "unavailable"));
       const b = self.db.get(bid);
       yield* checked("validate proved batch for checkpoint", () => {
         if (b.state !== "proved" || !b.root || b.intent || possibleSend(b) || b.recovery_paused) refuse("batch is not proved");
       });
-      const bindings = yield* self.bindings(b, true), root = b.root!, readback = new PreparationReadback(ports);
-      yield* readback.committed(b, bindings, root);
+      yield* self.requireLiveCommitment(b, yield* self.bindings(b, true));
       const controllerEvidence = journalEvidence(self.journal.entries());
       const snapshot = yield* checkpoints.snapshot(bid, { sequence: controllerEvidence.sequence, hash: controllerEvidence.sha256 });
       yield* checked("validate coordinated checkpoint result", () => validateSnapshot(snapshot));
-      yield* readback.committed(self.db.get(bid), yield* self.bindings(b, true), root);
+      yield* self.requireLiveCommitment(b, yield* self.bindings(b, true));
       const complete = yield* checked("record coordinated checkpoint", () => self.db.patch(bid, { state: "checkpointed" }));
       yield* checked("acknowledge coordinated checkpoint", () => self.journal.append(complete));
       return { batch: complete, snapshot };

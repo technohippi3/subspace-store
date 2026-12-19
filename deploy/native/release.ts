@@ -33,7 +33,7 @@ export const SCHEMAS: Record<string, number> = {
   store: 1,
   controller: 1,
   storeJournal: 2,
-  controllerJournal: 3,
+  controllerJournal: 4,
   applicationRecords: 3,
   controllerRecords: 2,
   recoveryEnvelope: 1,
