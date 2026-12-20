@@ -35,7 +35,9 @@ const { MAX_PLAIN, RecoveryClient, sha } = clientTransport as {
   sha: (data: Buffer) => string;
 };
 
-const [configFile, root] = process.argv.slice(2);
+const [configFile, root, workload] = process.argv.slice(2);
+const paid = workload === "--paid-history";
+const converted = paid ? 10 : 5;
 if (!configFile || !root) throw Error("usage: prepare.ts <configFile> <root>");
 const client = new RecoveryClient(JSON.parse(readFileSync(configFile, "utf8")));
 mkdirSync(root, { mode: 0o700 });
@@ -50,7 +52,7 @@ const durable = (path: string, bytes: Buffer) => {
   }
 };
 const state: any = decode([], 1_000_000, configuration({ version: 1, policy: refundPolicy, merchantDestinations: [] }));
-const operatingDays = 30, blocksPerDay = 144;
+const operatingDays = paid ? 180 : 30, blocksPerDay = 144;
 const tipChanges = operatingDays * blocksPerDay;
 const historyTime = tipChanges * 600, currentTime = historyTime + 200000;
 state.settings.lastTime = 0;
@@ -94,7 +96,7 @@ const globalRows = encode(state);
 append(globalRows);
 // Keep a month of legacy tip writes in the stress history. New installations
 // skip these empty advances, but existing stores still need to restore them.
-for (let n = 1; n <= tipChanges; n++) {
+for (let n = 1; n <= (paid ? 0 : tipChanges); n++) {
   refresh(state, n * 600, { tip: 100 + n, outputs: [] });
   append([{ kind: "sales_settings", key: "global", value: { ...state.settings } }]);
 }
@@ -111,7 +113,7 @@ for (let i = 0; i < 10000; i++) {
   append([row(), { kind: "refund_account", key: order.id, value: state.accounts.at(-1) }]);
   if (i < 8000) {
     order.status = "quoted";
-    order.quotedAt = i < 5 ? currentTime - 1 : historyTime + 1000 + i;
+    order.quotedAt = i < converted ? currentTime - 1 : historyTime + 1000 + i;
     order.quotedPrice = order.price = 1000;
     order.destination = { address: "historical-fixture-" + i, script: "0014" + (i + 1).toString(16).padStart(40, "0") };
     state.accounts.at(-1).ceiling = refundPolicy.buyerFeeCeiling;
@@ -127,9 +129,9 @@ for (let i = 0; i < 10000; i++) {
   }
 }
 refresh(state, currentTime, {
-  tip: 100 + tipChanges,
-  outputs: state.orders.slice(0, 5).map((o: any, i: number) => ({
-    outpoint: "fixture-output-" + i,
+  tip: paid ? 100 : 100 + tipChanges,
+  outputs: state.orders.slice(0, converted).map((o: any, i: number) => ({
+    outpoint: paid ? (i + 1).toString(16).padStart(64, "0") + ":0" : "fixture-output-" + i,
     script: o.destination.script,
     sats: 1000,
     confirmations: 3,
@@ -144,6 +146,23 @@ append(
       (r.kind === "sales_order" && Number(r.key.slice(1)) <= 2000),
   ),
 );
+if (paid) {
+  // Generate only steady active payments. This workload does not simulate
+  // reorgs or refunds. Check the projected rows through the application decoder.
+  if (state.settings.conversions.length !== converted || !state.settings.paused ||
+      state.payments.length !== converted) throw Error("paid history did not reach the review pause");
+  for (let n = 1; n <= tipChanges; n++) {
+    state.settings.tip = 100 + n;
+    state.settings.lastTime = currentTime + 600 * n;
+    for (const payment of state.payments) payment.confirmations++;
+    append([{ kind: "sales_settings", key: "global", value: { ...state.settings } },
+      ...state.payments.map((p: any) => ({ kind: "payment", key: p.outpoint, value: { ...p } }))]);
+  }
+  const projected = encode(state);
+  const checked = decode(projected, 1_000_000, configuration({ version: 1, policy: refundPolicy, merchantDestinations: [] }));
+  if (checked.payments.length !== converted || checked.payments.some((p: any) => p.confirmations !== 3 + tipChanges))
+    throw Error("paid history lost payment depth");
+}
 for (const dir of ["store", "blobs", ""]) {
   const fd = openSync(join(root, dir), "r");
   try {
@@ -157,8 +176,8 @@ console.log(
     orders: 10000,
     invoices: 8000,
     cancelled: 6000,
-    unpaid: 1995,
-    converted: 5,
+    unpaid: 2000 - converted,
+    converted,
     operatingDays, tipChanges,
     entries: sequence,
     plaintextBytes: totalBytes,

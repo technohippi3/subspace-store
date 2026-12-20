@@ -8,9 +8,12 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readSync, writeSync } from "node:fs";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
+  BLOCK,
+  PAGE_BYTES,
+  fdChild,
   decode,
   digest,
   directory,
@@ -149,8 +152,7 @@ export function acquireProtocolLock(lockFd: number): void {
 
 // Each worker uses inherited directory descriptors and a disjoint range
 // of whole blocks. The caller has checked every filename under the lock.
-interface Scan {
-  root: number; parent: number; after: number; end: number; installation: string;
+interface Scan extends Range {
   deadline: bigint;
 }
 function scanRange({ root, parent, after, end, installation, deadline }: Scan) {
@@ -186,7 +188,7 @@ async function prefixDigests(root: number, parent: number, head: number, install
   const deadline = process.hrtime.bigint() + 1_500_000_000n;
   const first = { root, parent, installation, after: 0, end: head, deadline };
   if (head < MAX_PAGE) return scanRange(first);
-  const stride = Math.ceil(head / (4 * 256)) * 256;
+  const stride = Math.ceil(head / (4 * BLOCK)) * BLOCK;
   const tasks: Promise<Buffer>[] = [];
   // Give the unsynced tail to the already running thread so its file
   // syncs overlap worker startup and the scans of earlier full blocks.
@@ -232,6 +234,85 @@ async function confirmStore(root: number, request: Record<string, unknown>, inst
     } finally { closeSync(blobs); }
   }
   return { head, proof: proof.digest("hex"), data: last.toString("base64") };
+}
+
+type PageEntry = ReturnType<typeof journalPage>["entries"][number];
+interface Range { root: number; parent: number; after: number; end: number; installation: string }
+
+function readRange({ root, parent, after, end, installation }: Range): PageEntry[] {
+  const names = new Array<string>(end);
+  for (let i = after; i < end; i++) names[i] = filename(i + 1);
+  const page = journalPage(root, parent, "store", names, after, end - after, installation);
+  requireCondition(page.entries.length === end - after, "journal-changed");
+  return page.entries;
+}
+
+function readWorker(range: Range): Promise<PageEntry[]> {
+  return new Promise((resolve, reject) => {
+    const thread = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { kind: "read-store", range } });
+    let data: PageEntry[] | undefined, failed = false;
+    thread.once("message", (value: unknown) => { if (Array.isArray(value)) data = value; });
+    thread.once("error", () => { failed = true; });
+    thread.once("exit", code => {
+      if (failed || code || !data || data.length !== range.end - range.after) reject(new Refused("storage-unavailable"));
+      else resolve(data);
+    });
+  });
+}
+
+// Only the size plan uses lstat. Every returned envelope still goes through
+// journalPage's descriptor, content, durability and manifest checks.
+async function storePage(root: number, request: Record<string, unknown>, installation: string) {
+  exact(request, "version op stream after limit");
+  const after = integer(request.after), limit = integer(request.limit, 1, MAX_PAGE);
+  const parent = directory(root, "store");
+  try {
+    const names = entries(parent), head = names.length;
+    requireCondition(after <= head, "journal-gap");
+    const bound = Math.min(head, after + limit);
+    if (bound - after < 4 * BLOCK) return journalPage(root, parent, "store", names, after, limit, installation);
+    let end = after, size = 0, alignedSize = 0;
+    for (; end < bound; end++) {
+      const info = lstatSync(fdChild(parent, names[end]!));
+      requireCondition(info.isFile() && info.size <= MAX_OBJECT, "unsafe-object");
+      if (size + info.size > PAGE_BYTES) break;
+      size += info.size;
+      if ((end + 1) % BLOCK === 0) alignedSize = size;
+    }
+    // A byte cutoff must not leave a cold block split between pages. A
+    // subsequent live confirmation has a bounded initialization budget.
+    const alignedEnd = end - end % BLOCK;
+    if (end < bound && alignedEnd > after) {
+      end = alignedEnd;
+      size = alignedSize;
+    }
+    if (end - after < 4 * BLOCK) return journalPage(root, parent, "store", names, after, end - after, installation);
+
+    // Only full blocks can create a manifest. Align every interior split so
+    // no two tasks can publish the same name under the shared protocol lock.
+    const tasks: Promise<PageEntry[]>[] = [];
+    const stride = Math.ceil((end - after) / (4 * BLOCK)) * BLOCK;
+    let start = after;
+    for (let stop = Math.ceil(after / BLOCK) * BLOCK + stride; stop < end; stop += stride) {
+      tasks.push(readWorker({ root, parent, after: start, end: stop, installation }));
+      start = stop;
+    }
+    tasks.push(Promise.resolve().then(() => readRange({ root, parent, after: start, end, installation })));
+    const results = await Promise.allSettled(tasks);
+    const page = results.flatMap(result => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+    let bytes = 0;
+    for (const [i, item] of page.entries()) {
+      requireCondition(item.sequence === after + i + 1, "journal-gap");
+      bytes += Buffer.byteLength(item.data, "base64");
+    }
+    requireCondition(page.length === end - after && bytes === size && bytes <= PAGE_BYTES, "journal-changed");
+    if (end < head) read(parent, names[head - 1]!);
+    storageOps.fsync(parent);
+    return { entries: page, head };
+  } finally { closeSync(parent); }
 }
 
 export function journal(root: number, request: Record<string, unknown>, installation: string): Record<string, unknown> {
@@ -438,6 +519,7 @@ export async function dispatch(root: number, request: unknown, installation: str
   );
   const req = request as Record<string, unknown>;
   const operation = req.op;
+  if (operation === "journal-read" && req.stream === "store") return storePage(root, req, installation);
   if (operation === "journal-confirm") return confirmStore(root, req, installation);
   if (operation === "journal-append" || operation === "journal-read" || operation === "journal-head") {
     return journal(root, req, installation);
@@ -559,7 +641,9 @@ async function main(): Promise<void> {
   }
 }
 
-if (!isMainThread && workerData?.kind === "confirm-store") {
+if (!isMainThread && workerData?.kind === "read-store") {
+  parentPort!.postMessage(readRange(workerData.range as Range));
+} else if (!isMainThread && workerData?.kind === "confirm-store") {
   try {
     const bytes = scanRange(workerData.scan as Scan);
     parentPort!.postMessage(bytes, [bytes.buffer]);

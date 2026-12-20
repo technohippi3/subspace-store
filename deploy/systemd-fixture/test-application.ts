@@ -573,6 +573,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
 
     const finalCalls = JSON.parse(host.exec(["cat", "/fixture/rpc-calls.json"]).stdout.toString("utf8")) as Record<string, number>;
     assert.equal(finalCalls.getnewaddress, 2);
+    assert.ok(finalCalls.retainedAndNew! >= 1, "missing ownership checks for cancelled and new invoices");
     for (const forbidden of ["createwallet", "importdescriptors", "walletpassphrase", "signrawtransactionwithwallet", "sendrawtransaction"]) {
       assert.equal(Object.hasOwn(finalCalls, forbidden), false);
     }

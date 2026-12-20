@@ -164,3 +164,57 @@ test("Z18: the store passes historical destinations and retains prior state acro
   assert(f.calls.filter(c => c.method === "getnewaddress").every(c => c.path === "/wallet/merchant"));
   assert.equal(f.state.hash, hash);
 });
+
+test("Z13: bounded ownership batches reject missing, foreign, repeated and ambiguous replies", async (t) => {
+  const f = await rpcFixture(t, call => ({ result: call.params[0] }));
+  const rpc = new BitcoinRpc(f.config);
+  const read = () => run(rpc.addressInfo(["first", "second"]));
+  assert.deepEqual(await read(), ["first", "second"]);
+  for (const transform of [
+    (r: unknown[]) => r[0], (r: unknown[]) => r.slice(1), (r: unknown[]) => [...r, r[0]],
+    (r: unknown[]) => [r[0], r[0]], (r: unknown[]) => [null, r[1]],
+    (r: unknown[]) => [r[0], { jsonrpc: "2.0", id: "foreign", result: "second" }],
+    (r: unknown[]) => [r[0], { ...r[1] as object, jsonrpc: "1.0" }],
+    (r: unknown[]) => [r[0], { ...r[1] as object, error: { code: -5 } }],
+  ]) {
+    f.batch.transform = transform;
+    await assert.rejects(read(), /protocol/);
+  }
+  const before = f.authentication.length;
+  for (const n of [0, 101]) await assert.rejects(run(rpc.addressInfo(Array(n).fill("fixture"))), /protocol/);
+  assert.equal(f.authentication.length, before);
+  f.batch.transform = r => r;
+  await assert.rejects(run(new BitcoinRpc({ ...f.config, maximumBytes: 16 }).addressInfo(["one", "two"])), /protocol/);
+});
+
+test("Z13: every destination is checked inside the tip window in ordered bounded groups", async (t) => {
+  const f = await nodeFixture(t), core = await run(CoreAdapter.make(f.coreConfig));
+  f.state.txids = [];
+  const destinations = Array.from({ length: 202 }, (_, i) =>
+    ({ address: "fixture-" + i, script: "0014" + (i + 1).toString(16).padStart(40, "0") }));
+  const byAddress = new Map(destinations.map(d => [d.address, d]));
+  let failure = "";
+  f.state.mutate = call => {
+    if (call.method !== "getaddressinfo") return;
+    const d = byAddress.get(String(call.params[0]))!;
+    if (d === destinations[99]) writeFileSync(f.config.cookiePath, "__cookie__:" + randomUUID());
+    const fault = d === destinations[150] ? failure : "";
+    if (fault === "rpc") return { code: -28 };
+    return { result: { address: fault === "address" ? "wrong" : d.address,
+      scriptPubKey: fault === "script" ? script : d.script, ismine: fault !== "owner" } };
+  };
+  const observe = () => run(core.snapshot(destinations));
+  assert.deepEqual((await observe()).outputs, []);
+  assert.deepEqual(f.batches, [100, 100, 2]);
+  const calls = f.calls.filter(c => c.method === "getaddressinfo");
+  assert.equal(new Set(calls.map(c => c.id)).size, destinations.length);
+  assert.deepEqual(calls.map(c => c.params[0]), destinations.map(d => d.address));
+  assert(calls.every(c => c.path === "/wallet/merchant"));
+  assert(f.authentication.every(Boolean));
+  for (failure of ["address", "script", "owner", "rpc"]) {
+    f.batches.length = 0;
+    await assert.rejects(observe(), failure === "rpc" ? /rejected/ : /does not own/);
+    assert.deepEqual(f.batches, [100, 100]);
+    assert.equal(f.calls.at(-1)?.method, "getaddressinfo");
+  }
+});

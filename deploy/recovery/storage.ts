@@ -78,7 +78,7 @@ export function decode(value: unknown, sha: unknown): Buffer {
   return data;
 }
 
-function fdChild(parentFd: number, name: string): string {
+export function fdChild(parentFd: number, name: string): string {
   return `/proc/self/fd/${parentFd}/${name}`;
 }
 
@@ -203,7 +203,8 @@ export function publish(parent: number, name: string, data: Buffer): void {
 
 // Immutable manifests cover aligned blocks only. They are private helper
 // metadata outside both streams. A partial block takes the cold path.
-const BLOCK = 256;
+export const BLOCK = 256;
+export const PAGE_BYTES = 8 * MAX_OBJECT;
 const STAMP_BYTES = 64;
 export function journalPage(root: number, parent: number, stream: string, names: readonly string[],
     after: number, limit: number, installation: string,
@@ -247,7 +248,7 @@ export function journalPage(root: number, parent: number, stream: string, names:
         requireCondition(prior.subarray(offset, offset + 32).equals(digest), "journal-marker-conflict");
         return prior.subarray(offset + 32, offset + STAMP_BYTES).equals(metadata);
       } : undefined);
-      if (!consume && result.length && total + data.length > 8 * MAX_OBJECT) break;
+      if (!consume && result.length && total + data.length > PAGE_BYTES) break;
       total += data.length;
       scanned++;
       const hash = digest ?? createHash("sha256").update(data).digest();
@@ -272,19 +273,19 @@ export function journalPage(root: number, parent: number, stream: string, names:
 
 export function entries(parent: number): string[] {
   const values: string[] = [];
+  let count = 0;
   for (const item of readdirSync(`/proc/self/fd/${parent}`, { withFileTypes: true })) {
     if (item.name.startsWith(".pending-")) continue;
-    requireCondition(
-      values.length < MAX_SEQUENCE &&
-        /^[0-9]{16}\.json$/.test(item.name) &&
-        item.isFile() &&
-        !item.isSymbolicLink(),
-      "journal-corrupt",
-    );
-    values.push(item.name);
+    requireCondition(count < MAX_SEQUENCE && /^[0-9]{16}\.json$/.test(item.name) &&
+      item.isFile() && !item.isSymbolicLink(), "journal-corrupt");
+    const sequence = Number(item.name.slice(0, 16));
+    requireCondition(sequence >= 1 && sequence <= MAX_SEQUENCE && values[sequence - 1] === undefined, "journal-gap");
+    values[sequence - 1] = item.name;
+    count++;
   }
-  values.sort();
-  requireCondition(values.every((name, i) => name === filename(i + 1)), "journal-gap");
+  // Each canonical sequence is unique. The maximum equals the count only
+  // if every position from one through the observed head exists.
+  requireCondition(values.length === count, "journal-gap");
   return values;
 }
 

@@ -114,6 +114,53 @@ function makeHelperFixture(t: TestContext) {
   return { temp, root, command, request, append, upload, makeManifest };
 }
 
+test("parallel store replay preserves ordering, aligned witnesses, the byte cutoff and the real head", async t => {
+  const { root, request } = makeHelperFixture(t);
+  const store = join(root, "store");
+  mkdirSync(store, { mode: 0o700 });
+  for (let n = 1; n <= 1400; n++) {
+    writeFileSync(join(store, filename(n)), Buffer.from("entry-" + n), { mode: 0o600 });
+  }
+  const page = { stream: "store", after: 3, limit: 1280 };
+  const result = request("journal-read", page);
+  assert.equal(result.head, 1400);
+  assert.equal(result.entries.length, page.limit);
+  for (const [i, item] of result.entries.entries()) {
+    const n = page.after + i + 1, data = Buffer.from("entry-" + n);
+    assert.deepEqual(item, { sequence: n, sha256: sha(data), data: data.toString("base64") });
+  }
+  const witnesses = () => readdirSync(root).filter(name => name.startsWith(".durable-")).sort();
+  const markers = witnesses();
+  assert.deepEqual(markers, [257, 513, 769, 1025].map(n => ".durable-v1-store-" + filename(n)));
+  // A worker must refuse changed content. A partial page must still check the
+  // true head, even if it lies beyond the range computed by the last worker.
+  const path = join(store, filename(264));
+  writeFileSync(path, "tampered");
+  request("journal-read", page, false);
+  writeFileSync(path, "entry-264");
+  chmodSync(join(store, filename(1400)), 0o644);
+  request("journal-read", page, false);
+  chmodSync(join(store, filename(1400)), 0o600);
+  assert.deepEqual(request("journal-read", page).entries, result.entries);
+  assert.deepEqual(witnesses(), markers);
+
+  const second = makeHelperFixture(t);
+  mkdirSync(join(second.root, "store"), { mode: 0o700 });
+  const bytes = Buffer.alloc(8000, 17);
+  for (let n = 1; n <= 1050; n++) writeFileSync(join(second.root, "store", filename(n)), bytes, { mode: 0o600 });
+  const fd = openRoot(second.root);
+  try {
+    const query = { version: 1, op: "journal-read", stream: "store", limit: 8192 };
+    const first = await dispatch(fd, { ...query, after: 0 }, "fixture-installation");
+    const items = first.entries as {sequence: number; data: string}[];
+    assert.equal(items.length, 1024);
+    assert.equal(items.at(-1)!.sequence, 1024);
+    assert.equal(first.head, 1050);
+    const rest = await dispatch(fd, { ...query, after: items.length }, "fixture-installation");
+    assert.equal((rest.entries as unknown[]).length, 26);
+  } finally { closeSync(fd); }
+});
+
 test("both journals acknowledge exact retries and page", (t) => {
   const f = makeHelperFixture(t);
   for (const stream of ["store", "controller"]) {

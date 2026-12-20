@@ -181,7 +181,9 @@ test("Core 31.2 regtest observes payments, reorgs, spent receipts and mempool re
     assert.deepEqual(addressBook, []);
     const reader = yield* CoreAdapter.make({ ...config, wallet: "recovered", network: "regtest" });
     assert.equal(typeof unlabelled, "string");
-    const found = yield* reader.snapshot([{ address: unlabelled as string, script: addressInfo.scriptPubKey as string }]);
+    // Exercise an actual JSON-RPC batch on the restored descriptor wallet.
+    const unused = yield* reader.newDestination();
+    const found = yield* reader.snapshot([unused, { address: unlabelled as string, script: addressInfo.scriptPubKey as string }]);
     assert.equal(found.outputs.reduce((sum, o) => sum + o.sats, 0), 1_000);
     // The application sends through its journal gate, with a lost first reply.
     yield* store.listName("refund@space", 10_000);

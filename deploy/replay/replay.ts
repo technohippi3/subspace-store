@@ -31,7 +31,9 @@ function walkFiles(dir: string): string[] {
   return out.sort();
 }
 
-export async function replay(repositoryInput: string): Promise<void> {
+export async function replay(repositoryInput: string, paidHistory = false): Promise<void> {
+  const label = paidHistory ? "paid-180d" : "O149";
+  const workload = paidHistory ? ["--paid-history"] : [];
   const repository = resolve(repositoryInput);
   const host = await Hosts.create({ enableApi: false, enableNative: false });
   try {
@@ -103,7 +105,7 @@ export async function replay(repositoryInput: string): Promise<void> {
       SUBSPACE_PACKAGE_NODE: node,
     };
 
-    const prepared = spawnSync(node, [join(source, "prepare.ts"), cfgFile, join(host.root, "ciphertext")], {
+    const prepared = spawnSync(node, [join(source, "prepare.ts"), cfgFile, join(host.root, "ciphertext"), ...workload], {
       env,
       timeout: 180_000,
       maxBuffer: 16 * 1024 * 1024,
@@ -134,7 +136,7 @@ export async function replay(repositoryInput: string): Promise<void> {
     mkdirSync(target, { mode: 0o700 });
 
     const began = performance.now();
-    const child = spawn("timeout", ["180", node, join(source, "run.ts"), cfgFile, target], {
+    const child = spawn("timeout", ["180", node, join(source, "run.ts"), cfgFile, target, ...workload], {
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -178,7 +180,7 @@ export async function replay(repositoryInput: string): Promise<void> {
 
     if (exitCode !== 0) {
       const failure: Record<string, any> = {
-        scope: "fresh actual production restoreApplication over encrypted pinned OpenSSH",
+        scope: (paidHistory ? "paid-180d " : "") + "fresh actual production restoreApplication over encrypted pinned OpenSSH",
         childNode: { executable: node, version: nodeVersion },
         wallMilliseconds: Math.round(elapsedSec * 1000),
         stdoutTail: (first + tail).slice(-4000),
@@ -220,16 +222,16 @@ export async function replay(repositoryInput: string): Promise<void> {
       const output = process.env.SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY;
       if (output) {
         mkdirSync(output, { recursive: true });
-        write(join(output, "O149-live-replay-failure.json"), failure);
+        write(join(output, label + "-live-replay-failure.json"), failure);
         if (existsSync(partial)) {
-          copyFileSync(partial, join(output, "O149-partial-timings.json"));
+          copyFileSync(partial, join(output, label + "-partial-timings.json"));
         }
       }
       throw Error(`actual production replay failed childNode=${nodeVersion}: ${stderrAcc.slice(-2000)}`);
     }
 
     const evidence = {
-      scope: "fresh actual production restoreApplication over encrypted pinned OpenSSH",
+      scope: (paidHistory ? "paid-180d " : "") + "fresh actual production restoreApplication over encrypted pinned OpenSSH",
       source: generation,
       sourceHashes: hashes,
       childNode: { executable: node, version: nodeVersion },
@@ -241,7 +243,7 @@ export async function replay(repositoryInput: string): Promise<void> {
     const output = process.env.SUBSPACE_PACKAGE_EVIDENCE_DIRECTORY;
     if (output) {
       mkdirSync(output, { recursive: true });
-      write(join(output, "O149-live-replay.json"), evidence);
+      write(join(output, label + "-live-replay.json"), evidence);
     }
     process.stdout.write(JSON.stringify(evidence) + "\n");
     if (elapsedSec >= 60) {
@@ -255,12 +257,14 @@ export async function replay(repositoryInput: string): Promise<void> {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   let sourceRoot: string | undefined;
+  let paidHistory = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--source-root" && argv[i + 1]) sourceRoot = argv[++i];
-    else throw Error("usage: replay.ts --source-root <path>");
+    else if (argv[i] === "--paid-history") paidHistory = true;
+    else throw Error("usage: replay.ts --source-root <path> [--paid-history]");
   }
-  if (!sourceRoot) throw Error("usage: replay.ts --source-root <path>");
-  await replay(sourceRoot);
+  if (!sourceRoot) throw Error("usage: replay.ts --source-root <path> [--paid-history]");
+  await replay(sourceRoot, paidHistory);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

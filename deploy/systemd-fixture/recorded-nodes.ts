@@ -388,6 +388,27 @@ const server = createServer(async (req, res) => {
       return;
     }
     const body = JSON.parse(rawBody.toString("utf8") || "{}") as { id?: unknown; method: string; params?: unknown[] };
+    const addressInfo = (address: string) => ({
+      address, scriptPubKey: state.addresses?.[address] ?? settings.paymentScript, ismine: true,
+    });
+    if (Array.isArray(body)) {
+      // The installed observer batches only wallet ownership checks. Exercise
+      // ID matching by returning them in reverse order.
+      if (body.length < 2 || body.length > 100 || new Set(body.map(r => r?.id)).size !== body.length ||
+          body.some(r => r?.jsonrpc !== "2.0" || typeof r.id !== "string" || r.method !== "getaddressinfo" ||
+            !Array.isArray(r.params) || r.params.length !== 1 || typeof r.params[0] !== "string" ||
+            !Object.hasOwn(state.addresses ?? {}, r.params[0]))) {
+        reply({}, 400);
+        return;
+      }
+      calls.getaddressinfo = (calls.getaddressinfo ?? 0) + body.length;
+      const checked = new Set(body.map(r => r.params[0]));
+      if (checked.has("fixture-payment-address") && checked.has("fixture-payment-address-2"))
+        calls.retainedAndNew = (calls.retainedAndNew ?? 0) + 1;
+      writeFileSync(settings.callsFile, JSON.stringify(calls));
+      reply(body.map(r => ({ jsonrpc: "2.0", id: r.id, result: addressInfo(r.params[0]) })).reverse());
+      return;
+    }
     const method = body.method;
     const params = body.params ?? [];
     calls[method] = (calls[method] ?? 0) + 1;
@@ -450,9 +471,7 @@ const server = createServer(async (req, res) => {
         break;
       }
       case "getaddressinfo": {
-        const addr = String(params[0] ?? "");
-        const script = state.addresses?.[addr] ?? settings.paymentScript;
-        value = { address: addr, scriptPubKey: script, ismine: true };
+        value = addressInfo(String(params[0] ?? ""));
         break;
       }
       case "listsinceblock": {

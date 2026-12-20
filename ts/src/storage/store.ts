@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Data, Effect } from "effect";
 import { decode, entry, validateChanges, type Change, type Entry, type Json } from "./codec.ts";
 import { FileJournal, type Journal } from "./journal.ts";
+import { SshJournal } from "./ssh-journal.ts";
 import { ownDatabase } from "./ownership.ts";
 
 export class StorageError extends Data.TaggedError("StorageError")<{
@@ -122,7 +123,13 @@ export class DurableStore {
       let previousStage: Stats | undefined;
       try {
         const journal = config.makeJournal?.() ?? new FileJournal(config.journalDirectory);
-        const history = journal.read().map(value => decode(JSON.stringify(value)));
+        // The built-in SSH reader returns newly decoded records, retaining only
+        // immutable identities. Isolate and revalidate all other implementations,
+        // including adapters that override read() on that class.
+        const reader = journal.read;
+        const history = reader === SshJournal.prototype.read && journal instanceof SshJournal
+          ? reader.call(journal)
+          : reader.call(journal).map(value => decode(JSON.stringify(value)));
         const existing = existsSync(config.database);
         if (config.requireRestore && !existing) throw Error("recovery requires an existing restored database");
         if (config.restore && ["", "-wal", "-shm", "-journal"].some(suffix => lstatSync(config.database + suffix, { throwIfNoEntry:false }) !== undefined))
@@ -225,11 +232,25 @@ export class DurableStore {
     this.db.exec("begin immediate");
     try {
       this.db.exec("delete from records");
-      for (let i = 0; i < Math.max(local.length, history.length); i++) {
+      const insert = this.db.prepare("insert into outbox values(?,?,1)");
+      const acknowledge = this.db.prepare("update outbox set acknowledged=1 where seq=?");
+      for (const value of history) {
+        const saved = local[value.seq - 1];
+        if (!saved) insert.run(value.seq, JSON.stringify(value));
+        else if (!saved.acknowledged) acknowledge.run(value.seq);
+      }
+      // Retain the entire outbox. Only the final change to each key is
+      // observable in the rebuilt projection, including a pending local tail.
+      const put = this.db.prepare("insert into records values(?,?,?,?)");
+      const projected = new Set<string>();
+      for (let i = Math.max(local.length, history.length) - 1; i >= 0; i--) {
         const value = decoded[i] ?? history[i]!;
-        this.db.prepare("insert into outbox values(?,?,?) on conflict(seq) do update set " +
-          "acknowledged=excluded.acknowledged").run(value.seq, JSON.stringify(value), history[i] ? 1 : 0);
-        this.put(value);
+        for (const { kind, key, value: record } of value.changes) {
+          const id = JSON.stringify([kind, key]);
+          if (projected.has(id)) continue;
+          put.run(kind, key, JSON.stringify(record), value.seq);
+          projected.add(id);
+        }
       }
       this.db.exec("commit");
     } catch (error) { this.db.exec("rollback"); throw error; }
@@ -291,7 +312,8 @@ export class DurableStore {
         const verified = this.journal.confirmedHistory?.();
         const history = verified ?? this.journal.read();
         const checked = (seq: number) => verified ? verified[seq - 1]! : decode(JSON.stringify(history[seq - 1]));
-        const local = this.db.prepare("select max(seq) as seq, max(case when acknowledged=1 then seq else 0 end) as ack from outbox").get()!;
+        const local = this.db.prepare("select (select max(seq) from outbox) as seq, " +
+          "coalesce((select max(seq) from outbox where acknowledged=1),0) as ack").get()!;
         if (history.length > (local.seq as number) || history.length < (local.ack as number))
           throw Error("journal head differs from this database; restart and reconcile before progress");
         const head = history.at(-1);
@@ -343,8 +365,11 @@ export class DurableStore {
   }
   status() {
     return attempt("status", () => {
-      const saved = this.saved();
-      return { seq: saved.length, journalFailure: this.journalFailure, acknowledged: saved.filter(row => row.acknowledged === 1).length,
+      // Count from the acknowledgment index without materializing historical
+      // payloads on every request. Startup separately validates continuity.
+      const totals = this.db.prepare("select count(*) as total, " +
+        "count(*) filter (where acknowledged=1) as acknowledged from outbox").get()!;
+      return { seq: Number(totals.total), journalFailure: this.journalFailure, acknowledged: Number(totals.acknowledged),
         restoreRequired: this.db.prepare("select restored from store_meta where id=1").get()?.restored === 1 };
     });
   }

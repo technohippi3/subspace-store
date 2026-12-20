@@ -277,3 +277,35 @@ test("Z7: a pinned Python live-store backup replays the newer acknowledged journ
   }));
   assert.equal(new FileJournal(f.journalDirectory).read().length, 2);
 });
+
+test("Z5: replay projects the last write per key and retains every outbox entry including a pending tail", async (t) => {
+  const f = fixture(t), journal = new FailingJournal(f.journalDirectory);
+  const config = { ...f, makeJournal: () => journal };
+  const different = { kind: "order", key: "one@space", value: null };
+  await use(config, store => Effect.gen(function* () {
+    yield* store.commit([name(1), different]);
+    yield* store.commit([name(2)]);
+    journal.down = true;
+    assert.deepEqual(yield* store.commit([name(3)]), { seq: 3, acknowledged: false });
+  }));
+  await use(config, store => Effect.gen(function* () {
+    assert.deepEqual(yield* store.get("name", "one@space"), { seq: 3, acknowledged: false, value: { price: 3 } });
+    assert.deepEqual(yield* store.get("order", "one@space"), { seq: 1, acknowledged: true, value: null });
+    assert.equal((yield* store.status()).acknowledged, 2);
+  }));
+  journal.down = false;
+  await use(config, store => Effect.gen(function* () {
+    assert.equal((yield* store.status()).acknowledged, 3);
+    assert.equal(yield* store.confirmAll([1, 2, 3]), true);
+  }));
+  const replay = journal.read();
+  assert.deepEqual(replay.map(item => item.changes[0]!.value), [{ price: 1 }, { price: 2 }, { price: 3 }]);
+  const db = new DatabaseSync(f.database, { readOnly: true });
+  try {
+    const saved = db.prepare("SELECT payload FROM outbox ORDER BY seq").all();
+    assert.deepEqual(saved.map(row => decode(String(row.payload))), replay);
+  } finally { db.close(); }
+  // Even a superseded, no-longer-visible change must pass verification.
+  const broken: Journal = { read: () => [{ ...replay[0]!, changes: [name(99)] }, ...replay.slice(1)], append: () => undefined };
+  await assert.rejects(use({ ...config, makeJournal: () => broken }, store => store.status()), /checksum/);
+});

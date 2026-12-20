@@ -25,6 +25,24 @@ function endpoint(config: RpcConfig): string {
   }
   return url.href;
 }
+export const ADDRESS_BATCH_SIZE = 100;
+interface Request { jsonrpc: "2.0"; id: string; method: string; params: readonly unknown[] }
+
+function result(method: string, decoded: unknown, id: string, ok: boolean, batch: boolean) {
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) throw error(method, "protocol");
+  const reply = decoded as { jsonrpc?: unknown; id?: unknown; error?: unknown; result?: unknown };
+  if (reply.id !== id || (batch && (reply.jsonrpc !== "2.0" || ("error" in reply) === ("result" in reply))))
+    throw error(method, "protocol");
+  if (reply.error !== null && reply.error !== undefined) {
+    if ("result" in reply && reply.result !== null) throw error(method, "protocol");
+    const code = (reply.error as { code?: unknown }).code;
+    if (!Number.isSafeInteger(code)) throw error(method, "protocol");
+    throw error(method, "rejected", code as number);
+  }
+  if (!ok || !("result" in reply)) throw error(method, "protocol");
+  return reply.result;
+}
+
 export class BitcoinRpc {
   private readonly config: RpcConfig;
   private readonly url: string;
@@ -34,16 +52,28 @@ export class BitcoinRpc {
       if (!Number.isSafeInteger(n) || n < 1) throw error("configuration", "protocol");
   }
   call(method: string, ...params: readonly unknown[]): Effect.Effect<unknown, RpcError> {
+    return this.send(method, () => [{ jsonrpc: "2.0", id: randomUUID(), method, params }], false)
+      .pipe(Effect.map(results => results[0]));
+  }
+  // Only repeated read-only ownership checks use the batched transport.
+  addressInfo(addresses: readonly string[]): Effect.Effect<unknown[], RpcError> {
+    const method = "getaddressinfo";
+    return this.send(method, () => {
+      if (!addresses.length || addresses.length > ADDRESS_BATCH_SIZE) throw error(method, "protocol");
+      return addresses.map(address => ({ jsonrpc: "2.0", id: randomUUID(), method, params: [address] }));
+    }, true);
+  }
+  private send(method: string, build: () => Request[], batch: boolean) {
     const self = this;
     return Effect.tryPromise({ try: async signal => {
       if (!/^[a-z][a-z0-9]*$/.test(method)) throw error("configuration", "protocol");
       const cookie = (await readFile(self.config.cookiePath, "utf8")).trim();
       if (cookie.length > 4096 || !/^[^:\s]+:[^\s]+$/.test(cookie)) throw error(method, "transport");
-      const id = randomUUID();
+      const requests = build();
       const response = await fetch(self.url, { method: "POST", redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(self.config.timeoutMs ?? 10_000)]),
         headers: { ...SINGLE_USE, "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(cookie).toString("base64") },
-        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
+        body: JSON.stringify(batch ? requests : requests[0]) });
       const maximum = self.config.maximumBytes ?? 16_777_216;
       if (Number(response.headers.get("content-length") ?? 0) > maximum || !response.body) {
         await response.body?.cancel(); throw error(method, "protocol");
@@ -70,17 +100,14 @@ export class BitcoinRpc {
             return value;
           });
       } catch { throw error(method, "protocol"); }
-      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) throw error(method, "protocol");
-      const reply = decoded as { id?: unknown; error?: unknown; result?: unknown };
-      if (reply.id !== id) throw error(method, "protocol");
-      if (reply.error !== null && reply.error !== undefined) {
-        if ("result" in reply && reply.result !== null) throw error(method, "protocol");
-        const code = (reply.error as { code?: unknown }).code;
-        if (!Number.isSafeInteger(code)) throw error(method, "protocol");
-        throw error(method, "rejected", code as number);
+      if (!batch) return [result(method, decoded, requests[0]!.id, response.ok, false)];
+      if (!Array.isArray(decoded) || decoded.length !== requests.length) throw error(method, "protocol");
+      const byId = new Map<string, unknown>();
+      for (const reply of decoded) {
+        if (typeof reply?.id !== "string" || byId.has(reply.id)) throw error(method, "protocol");
+        byId.set(reply.id, reply);
       }
-      if (!response.ok || !("result" in reply)) throw error(method, "protocol");
-      return reply.result;
+      return requests.map(({ id }) => result(method, byId.get(id), id, response.ok, true));
     }, catch: cause => cause instanceof RpcError ? cause : error(method, "transport") });
   }
 }

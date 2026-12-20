@@ -29,7 +29,7 @@ const { refundPolicy } = (await import(new URL("./test/production/application-fi
 };
 import { startRestoreTiming } from "./timing.mts";
 
-const [configFile, root] = process.argv.slice(2);
+const [configFile, root, workload] = process.argv.slice(2);
 if (!configFile || !root) throw Error("usage: run.ts <configFile> <root>");
 mkdirSync(join(root, "journal"), { mode: 0o700 });
 const command = new RecoveryCommand(
@@ -66,7 +66,7 @@ try {
   );
   assert.equal(receipt.acknowledged, true);
   assert.equal(receipt.orders.total, 10000);
-  assert.equal(receipt.orders.unknown_payment_history, 7995);
+  assert.equal(receipt.orders.unknown_payment_history, workload === "--paid-history" ? 7990 : 7995);
   assert.equal(receipt.sales_paused, true);
   assert.equal(receipt.restore_required, true);
 } catch (error) {
@@ -90,14 +90,21 @@ const measurements = await Effect.runPromise(
       let started = performance.now();
       yield* storage.status();
       const statusMilliseconds = performance.now() - started;
-      started = performance.now();
-      const acknowledged = yield* storage.confirm(position.sequence);
-      const liveGuardMilliseconds = performance.now() - started;
-      assert.equal(acknowledged, true);
+      const samples: number[] = [];
+      for (let i = 0; i < (workload === "--paid-history" ? 3 : 1); i++) {
+        started = performance.now();
+        const acknowledged = yield* storage.confirm(position.sequence);
+        samples.push(Math.round(performance.now() - started));
+        assert.equal(acknowledged, true);
+      }
       return {
         phase: "guard",
         statusMilliseconds: Math.round(statusMilliseconds),
-        liveGuardMilliseconds: Math.round(liveGuardMilliseconds),
+        liveGuardMilliseconds: samples[0],
+        ...(workload === "--paid-history" && {
+          liveGuardSamplesMilliseconds: samples,
+          allGuardsWithinTarget: samples.every(ms => ms < 1000),
+        }),
         scope: "actual DurableStore.confirm current-head full-live-prefix guard; lower bound for a guarded request, not an HTTP latency claim",
       };
     }),

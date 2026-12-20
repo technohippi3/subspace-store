@@ -278,3 +278,37 @@ test("O196: empty blocks stay in memory while hold heights, depth and chain retr
     assert.equal((saved!.value as {tip:number}).tip, f.node.tip);
   }));
 });
+
+test("O196: retained payment and mined refund depths survive a day of blocks and restart", async (t) => {
+  const f = sendingFixture(t);
+  let token = "";
+  await use(f, store => Effect.gen(function* () {
+    const first = yield* Effect.promise(() => settledRefund(store, f));
+    token = first.token;
+    const txid = first.group.txid!;
+    yield* store.broadcastOperatorRefund(first.group.id, txid);
+    f.observations.set(txid, { txid, seen: "mined", confirmations: 6, blockHash: tipHash, inputsAvailable: false, conflicts: [] });
+    yield* store.observe();
+    const start = f.journal.read().length;
+    for (let i = 1; i <= 144; i++) {
+      f.node.tip++;
+      f.node.now += 600;
+      f.node.outputs[0]!.confirmations++;
+      f.observations.get(txid)!.confirmations++;
+      yield* store.observe();
+    }
+    const updates = f.journal.read().slice(start);
+    assert.equal(updates.length, 144);
+    for (const [i, entry] of updates.entries()) {
+      for (const kind of ["payment", "refund_observation"]) {
+        const row = entry.changes.find(c => c.kind === kind);
+        assert.equal((row?.value as { confirmations: number }).confirmations, i + 7);
+      }
+    }
+    assert.equal(f.sent.length, 1);
+  }));
+  await use(f, store => Effect.gen(function* () {
+    assert.equal((yield* store.order(token)).refunded_sats, 10000);
+    assert.equal(f.sent.length, 1);
+  }));
+});

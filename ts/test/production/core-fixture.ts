@@ -10,7 +10,8 @@ export interface Reply { result?: unknown; code?: number; message?: string; stat
 export async function rpcFixture(t: TestContext, handler: (call: Call) => Reply | Promise<Reply>) {
   const root = mkdtempSync(join(tmpdir(), "core-rpc-")), cookiePath = join(root, "cookie");
   writeFileSync(cookiePath, `__cookie__:${randomUUID()}`, { mode: 0o600 });
-  const calls: Call[] = [], authentication: boolean[] = [];
+  const calls: Call[] = [], authentication: boolean[] = [], batches: number[] = [];
+  const batch = { transform: (replies: unknown[]): unknown => replies.reverse() };
   const server = createServer((request, response) => {
     void (async () => {
       try {
@@ -20,6 +21,18 @@ export async function rpcFixture(t: TestContext, handler: (call: Call) => Reply 
         if (!authorized) { response.writeHead(401); response.end(); return; }
         const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
         const input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Omit<Call, "path">;
+        if (Array.isArray(input)) {
+          batches.push(input.length);
+          const replies: unknown[] = [];
+          for (const item of input) {
+            const call: Call = { ...item, path: request.url ?? "" }; calls.push(call);
+            const reply = await handler(call);
+            replies.push({ jsonrpc: "2.0", id: reply.id ?? call.id, ...(reply.code === undefined
+              ? { result: reply.result ?? null } : { error: { code: reply.code } }) });
+          }
+          response.end(JSON.stringify(batch.transform(replies)));
+          return;
+        }
         const call = { ...input, path: request.url ?? "" }; calls.push(call);
         const result = await handler(call);
         if (response.destroyed) return;
@@ -36,7 +49,7 @@ export async function rpcFixture(t: TestContext, handler: (call: Call) => Reply 
     server.closeAllConnections(); await closed; rmSync(root, { recursive: true, force: true });
   });
   const address = server.address(); if (!address || typeof address === "string") throw Error("missing test listener");
-  return { root, calls, authentication, config: { url: `http://127.0.0.1:${address.port}/`, cookiePath } };
+  return { root, calls, authentication, batch, batches, config: { url: `http://127.0.0.1:${address.port}/`, cookiePath } };
 }
 function end(response: ServerResponse): void { if (!response.destroyed) { response.writeHead(500); response.end(); } }
 

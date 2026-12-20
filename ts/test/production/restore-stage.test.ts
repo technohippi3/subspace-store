@@ -63,7 +63,16 @@ test("H5: malformed journal restores clean up only newly owned stages while ambi
 import {DurableStore} from ${JSON.stringify(new URL("../../src/storage/store.ts",import.meta.url).href)};
 import {restoreApplication} from ${JSON.stringify(new URL("../../src/application/recovery.ts",import.meta.url).href)};
 const fault=process.argv[2];
-if(fault==="during-replay"){const put=DurableStore.prototype.put;DurableStore.prototype.put=function(value){put.call(this,value);if(value.seq===2)process.kill(process.pid,"SIGKILL");};}
+import {StatementSync} from "node:sqlite";
+if(fault==="during-replay"){
+  // Kill inside the active projection transaction, after two real inserts.
+  const execute=StatementSync.prototype.run;let writes=0;
+  StatementSync.prototype.run=function(...args){
+    const result=execute.apply(this,args);
+    if(this.sourceSQL.startsWith("insert into records ") && ++writes===2)process.kill(process.pid,"SIGKILL");
+    return result;
+  };
+}
 else {const flush=DurableStore.prototype.flushSync;let calls=0;DurableStore.prototype.flushSync=function(){const value=flush.call(this);if(++calls===1)process.kill(process.pid,"SIGKILL");return value;};}
 await Effect.runPromise(Effect.scoped(restoreApplication(JSON.parse(process.argv[1]))));`;
   const child=spawnSync(process.execPath,["--input-type=module","-e",script,JSON.stringify(config),fault],{encoding:"utf8",timeout:10000});

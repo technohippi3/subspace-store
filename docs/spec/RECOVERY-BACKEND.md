@@ -242,8 +242,28 @@ client/helper and OpenSSH qualifications remain separately identified.
 | O159 | Version 1 retains its original FileJournal history and rejects an implicit backend protocol change. |
 | O186 | Idle observations, public reads and outage ticks keep time monotonic in the running store without a write per elapsed second. A real transition or crossed time boundary persists the clock with its state. A restart cannot reopen an expired quote. |
 | O187 | A ten-member entry uses one fresh full-prefix proof per receipt. Arming verifies both sides of the write and fails closed on lost evidence. |
-| O196 | Empty block advances do not grow the journal. Payment depth, a height-based hold expiry and a retreat below the durable tip remain durable. |
+| O196 | Empty block advances do not grow the journal. Payment depth, a height-based hold expiry and a retreat below the durable tip remain durable. A day of blocks advances mined refund and payment depths across restart without repeating the broadcast. |
 | O197 | A fresh single-request confirmation rejects earlier corruption, a lost append reply with a changed head, a stale proof, altered chunks, a different key and unavailability. Reopen and exact retry recover the bound prefix. |
 | O181 | Actual concurrent helper processes and OpenSSH store/controller clients serialize transient lock contention; a two-second held-lock timeout returns storage-busy before publication and leaves original history unchanged. |
 | O182 | A real live SQLite acknowledgment advances after an initial pending snapshot copy; only a fresh complete copy with exact remote proof uploads. Persistent pending suffix, malformed markers, remote failure and mismatched bytes retain stopped subs and proved state without upload or local repair. |
 | O183 | Native @space tree/index/database paths round trip byte-for-byte through the encrypted client and actual OpenSSH helper; hostile paths, oversized components and @ installation/snapshot identifiers remain refused. |
+
+## Bounded store replay
+
+The helper may split a large store read across at most four ranges under
+one installation lock. Validate the complete namespace and the requested
+page bounds first. File sizes may guide the split. They never certify
+content or durability. Align internal boundaries on 256-entry blocks so
+only one worker can publish a given witness. When the encrypted byte limit
+cuts a large page short, end at the last complete block boundary if that
+still advances the cursor. Each range uses the ordinary
+descriptor and durability checks. Join every worker, including on failure,
+before releasing descriptors or the lock. Refuse a failed range, changed
+page size or noncontiguous result. Return one ordered page within the
+existing byte and count bounds. Check the actual head even on short pages.
+
+The store validates every envelope and the whole chain before projecting
+the last write per record identity. The built-in SSH reader performs that
+validation while decoding the authenticated page. Retain every outbox
+entry, its sequence and acknowledgment state, including a pending local
+tail. A superseded change still participates in history validation.

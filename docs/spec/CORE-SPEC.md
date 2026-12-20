@@ -12,7 +12,7 @@ regtest, a deployment or buyer acceptance.
 Core 31.2, the repository pin, is required. Configure the expected network
 and existing descriptor wallet explicitly. RPC uses HTTP on loopback only,
 with no URL credentials, redirects or remote control-plane connection.
-The cookie is reread for every call, including after node restart. Cookies
+The cookie is reread for every HTTP request, including after node restart. Cookies
 remain local startup-generated credentials, as the Infisical contract says.
 Requests have unique response identifiers, bounded response sizes and a
 timeout; Effect interruption aborts the request. Errors retain only method,
@@ -26,6 +26,15 @@ the observed tip. Missing/error responses never mean zero payments. The
 caller retains its previous persisted observation when the read fails.
 All recorded destinations, including cancelled orders, must still belong
 to the payment wallet with their expected scripts.
+
+Within every complete read, issue ownership lookups in sequential groups
+of at most 100. Each group of two or more uses one bounded JSON-RPC 2.0
+batch containing only `getaddressinfo`. Match replies by unique request ID
+regardless of order. Require exactly one successful result per request.
+An unexpected, repeated, missing or malformed reply, a failed item, or
+any mismatch in address, script or ownership fails the entire read. Do
+not fall back to previously checked destinations. Allocation, signing and
+dispatch never use this batching path.
 
 ## Complete receipt observations
 

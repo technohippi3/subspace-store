@@ -2,7 +2,7 @@ import { bindIdentity, descriptorFingerprint, type InstallationIdentity } from "
 import { Effect } from "effect";
 import { ApplicationError, destination, verified, type Destination, type Output, type Snapshot } from "../application/records.ts";
 import { validP2tr } from "../recipient.ts";
-import { BitcoinRpc, type RpcConfig } from "./rpc.ts";
+import { ADDRESS_BATCH_SIZE, BitcoinRpc, type RpcConfig } from "./rpc.ts";
 import { amount, hex, integer, invalid, object } from "./validation.ts";
 import type { ChainCheckpoint } from "../application/certificate-records.ts";
 
@@ -92,18 +92,28 @@ export class CoreAdapter {
       return block === checkpoint.hash;
     });
   }
-  private owned(address: string, script?: string) {
+  private checkOwner(info: unknown, address: string, script?: string) {
+    const value = object(info);
+    const result = { address, script: value.scriptPubKey };
+    destination(result);
+    if (value.address !== address || value.ismine !== true || (script !== undefined && result.script !== script))
+      invalid("payment wallet does not own a recorded destination");
+    return result;
+  }
+  private owned(address: string) {
+    return this.rpc(this.wallet, "getaddressinfo", address).pipe(
+      Effect.flatMap(info => verified(() => this.checkOwner(info, address))));
+  }
+  private checkDestinations(destinations: readonly Destination[]) {
     const self = this;
     return Effect.gen(function* () {
-      const info = yield* self.rpc(self.wallet, "getaddressinfo", address);
-      return yield* verified(() => {
-        const value = object(info);
-        const result = { address, script: value.scriptPubKey };
-        destination(result);
-        if (value.address !== address || value.ismine !== true || (script !== undefined && result.script !== script))
-          invalid("payment wallet does not own a recorded destination");
-        return result;
-      });
+      for (let offset = 0; offset < destinations.length; offset += ADDRESS_BATCH_SIZE) {
+        const group = destinations.slice(offset, offset + ADDRESS_BATCH_SIZE);
+        const replies = group.length === 1
+          ? [yield* self.rpc(self.wallet, "getaddressinfo", group[0]!.address)]
+          : yield* self.wallet.addressInfo(group.map(d => d.address)).pipe(Effect.mapError(e => unavailable(e.message)));
+        yield* verified(() => group.forEach((d, i) => self.checkOwner(replies[i], d.address, d.script)));
+      }
     });
   }
   private discovery(destinations: readonly Destination[]) {
@@ -158,7 +168,7 @@ export class CoreAdapter {
     const self = this;
     return Effect.gen(function* () {
       const tip = yield* self.ready();
-      for (const d of destinations) yield* self.owned(d.address, d.script);
+      yield* self.checkDestinations(destinations);
       const history = yield* self.discovery(destinations), transactions = new Map<string, Transaction>();
       if (history.hash !== tip.hash) return null;
       const ids = history.ids;

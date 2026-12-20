@@ -55,10 +55,10 @@ Application epoch 3 covers pending receipts. Controller journal epoch 4
 adds proof fulfillment to the abort framing introduced in epoch 3.
 Follow the one-way bootstrap transition in `CONTROLLER-PROTOCOL.md`.
 
-The supported helper/client pair uses8192 page entries with unchanged8MiB
-encrypted response bytes,12MiB transport output,16MiB decoded record/page
-bytes,24MiB CLI messages and512MiB total adapter replay. Both adapters still
-check every live prefix. An old1024-only helper refuses new requests; the
+The helper and client allow up to 8,192 entries and 8 MiB of encrypted
+objects per page, 12 MiB of transport output, 16 MiB per decoded record or
+page, 24 MiB per CLI message and 512 MiB per replay. Both adapters still
+check every live prefix. A helper limited to 1,024 entries refuses the new requests; the
 first profile pins the complete pair atomically and never falls back.
 
 The fixture retains a month of legacy empty tip writes even when the
@@ -68,6 +68,14 @@ one-second target per live guard as specified in `RECOVERY-BACKEND.md`.
 Allow for two separate proofs and other work within a 15-second request. Measure
 whole HTTP requests separately. A successful local replay alone does not
 establish serving latency or replacement-host acceptance.
+
+For a separate retained-history diagnostic, run
+`node deploy/replay/replay.ts --source-root . --paid-history`. It keeps
+10,000 orders, 8,000 invoices and ten conversions at the review pause.
+It advances all ten payment depths over 180 days at 144 blocks per day.
+The generated history assumes a stable chain without refunds. Measure
+mined refund history and reorgs separately. The `paid-180d` report uses
+the same timing thresholds and cannot replace the default O149 receipt.
 
 An installation may complete as paused bootstrap with no listings and
 explicit_limits=false. It reports waitingSellerSetup and productionReady=false.
