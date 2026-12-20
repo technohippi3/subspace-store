@@ -1,7 +1,9 @@
+import assert from "node:assert/strict";
 import { test } from 'node:test';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { cpSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { statSync, cpSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -183,4 +185,77 @@ test("O216: an installed replacement preserves a delivered sale through review, 
   await qualifyPlatform();
   const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
   if (report.restoredDeliveryReviewAcrossRetry !== true) throw Error("installed delivery review was not exercised");
+});
+
+test("O218: the installed command boundary restores a journal larger than its stdout allowance", async (t) => {
+  const { command } = await import("../../../deploy/native/common.ts");
+  const { entry } = await import("../../src/storage/codec.ts");
+  const { fixture, setup, use } = await import("./application-fixture.ts");
+  const f = fixture(t);
+  await use(f, store => setup(store, 1));
+  const { store, seq: start, hash } = f.journal.read().at(-1)!;
+  const database = join(f.root, "replacement.db");
+  let previous = hash;
+  const count = 120;
+  for (let seq = 1; seq <= count; seq++) {
+    const changes = Array.from({length: 500}, (_, n) => {
+      const handle = "n" + n + "@space";
+      return {kind: "listing", key: handle, value: {handle, space: "space", price: 1500 + seq}};
+    });
+    const row = entry(store, start + seq, previous, changes);
+    f.journal.append(row);
+    previous = row.hash;
+  }
+  const config = join(f.root, "runtime.json");
+  writeFileSync(config, JSON.stringify({
+    ...f.config, database, version: 1, network: "regtest", merchantDestinations: [], pollMilliseconds: 2000,
+    listen: {buyer: 19051, operator: 19052, subs: 19053},
+    core: {url: "http://127.0.0.1:19054", cookiePath: join(f.root, "cookie"), wallet: "store"},
+    credentials: {operator: join(f.root, "operator"), subs: join(f.root, "subs")},
+  }), {mode: 0o600});
+  const result = JSON.parse(command([process.execPath, join(repository, "ts/src/main.ts"), "restore", config],
+    {cwd: join(repository, "ts"), timeout: 300}).toString());
+  assert(result.acknowledged && result.sales_paused && result.restore_required && !result.ready);
+  const databaseBytes = statSync(database).size;
+  assert(databaseBytes > 4 * 1024 * 1024);
+  t.diagnostic("Recovered " + result.sequence + " acknowledged records in a " + databaseBytes + " byte database");
+  const db = new DatabaseSync(database, {readOnly: true});
+  try {
+    assert.equal(db.prepare("select store from store_meta where id=1").get()?.store, store);
+    assert.equal(db.prepare("select count(*) as n from outbox").get()?.n, result.sequence);
+    assert.equal(db.prepare("select count(*) as n from records where kind='listing'").get()?.n, 500);
+  } finally { db.close(); }
+});
+
+test("O218: the installed wrapper restores a native database larger than its reply ceiling through a retry", async () => {
+  await qualifyPlatform();
+  const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
+  assert(report.restoredSubsDatabaseBytes > 4 * 1024 * 1024);
+  assert(report.preparedPausedAcrossRetryBeforeAttendedIssue);
+});
+
+test("O218: command and seller output ceilings still refuse oversized or failed children", async () => {
+  const { command, Refused } = await import("../../../deploy/native/common.ts");
+  const { runCaptured } = await import("../../../deploy/native/seller.ts");
+  const output = (size: number) => [process.execPath, "-e", "process.stdout.write(Buffer.alloc(" + size + ", 97))"];
+  const refused = (code: string) => (error: unknown) =>
+    error instanceof Refused && error.code === code && error.details === null;
+  const maximum = 4 * 1024 * 1024;
+  assert.equal(command(output(maximum)).length, maximum);
+  assert.throws(() => command(output(maximum + 1)), refused("oversize-response"));
+  assert.equal(command(output(17), {maximum: 17}).length, 17);
+  assert.throws(() => command(output(18), {maximum: 17}), refused("oversize-response"));
+  assert.throws(() => command([process.execPath, "-e", "process.stdout.write('partial');process.exit(1)"]),
+    refused("command-refused"));
+  assert.throws(() => command([process.execPath, "-e", "setInterval(()=>{},1000)"], {timeout: 1}),
+    refused("command-unavailable"));
+  // An exited command with a live descendant holding stdout has no complete reply.
+  const openPipe = [
+    'const sub = require("node:child_process").spawn(process.execPath, ["-e","setTimeout(()=>{},1800)"],',
+    '  {stdio:["ignore","inherit","ignore"]});',
+    'sub.unref(); process.stdout.write("partial"); process.exit(0);',
+  ].join("\n");
+  assert.throws(() => command([process.execPath, "-e", openPipe], {timeout: 1}), refused("command-unavailable"));
+  assert.equal((await runCaptured(output(maximum), undefined, 10_000)).length, maximum);
+  await assert.rejects(runCaptured(output(maximum + 1), undefined, 10_000));
 });

@@ -528,6 +528,9 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     const rPrepared = runnerCli("prepare", "@space");
     assert.equal(rPrepared.bid, "b1");
     assert.equal(rPrepared.state, "checkpointed");
+    const snapshotSize = () => Number(host.exec(["stat", "-c", "%s", `${base}/subs/@space/subs.db`]).stdout.toString().trim());
+    const snapshotBytes = snapshotSize();
+    assert(snapshotBytes > 4 * 1024 * 1024);
     // Lose a seller before the entry exists. Repeat recovery with the
     // restored controller still present, then use the ordinary attended CLI.
     host.exec(["systemctl", "stop", "subspace-fixture-proxy.service", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
@@ -535,6 +538,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const [prepared] = invoke(["recover", "--confirm", "fixture"], { timeout: 300 });
       assert.equal(prepared.recovered, true);
+      assert.equal(snapshotSize(), snapshotBytes);
       for (const report of [prepared, invoke(["status"])[0]]) {
         assert.equal(report.diagnostic, "prepared-pending");
         assert.equal(report.reviewRequired, true);
@@ -685,6 +689,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       releaseInputs,
       configurationOverrides: ["bin/subs uses the recorded RPC fixture behind the installed launcher"],
       installedSubsStartAfterSnapshot: true,
+      restoredSubsDatabaseBytes: snapshotBytes,
       minedIssuancePausedAcrossRetry: true,
       restoredDeliveryReviewAcrossRetry: true,
       preparedPausedAcrossRetryBeforeAttendedIssue: true,

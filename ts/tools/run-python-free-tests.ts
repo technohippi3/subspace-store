@@ -43,7 +43,7 @@ const manifest = JSON.parse(readFileSync(join(root, "test/python-free-manifest.j
 const files = requestedFiles.length ? requestedFiles : manifest;
 if (!files.length || new Set(files).size !== files.length) throw Error("python-free test manifest must contain unique nonempty entries");
 for (const file of files) if (!existsSync(join(root, file))) throw Error(`python-free test missing: ${file}`);
-for (const required of ["/usr/bin/bwrap", "/usr/bin/flock", "/usr/bin/prlimit", "/usr/bin/openssl"]) {
+for (const required of ["/usr/bin/bwrap", "/usr/bin/flock", "/usr/bin/openssl"]) {
   if (!existsSync(required)) throw Error(`python-free prerequisite missing: ${required}`);
 }
 
@@ -74,7 +74,7 @@ const base = [
   "--unshare-all", "--share-net", "--die-with-parent", "--tmpfs", "/", "--dev", "/dev", "--proc", "/proc",
   "--dir", "/usr", "--ro-bind", "/usr/lib", "/usr/lib", "--dir", "/usr/bin",
   "--ro-bind", "/usr/bin/flock", "/usr/bin/flock", "--ro-bind", "/usr/bin/bwrap", "/usr/bin/bwrap",
-  "--ro-bind", "/usr/bin/prlimit", "/usr/bin/prlimit", "--ro-bind", "/usr/bin/openssl", "/usr/bin/openssl",
+  "--ro-bind", "/usr/bin/openssl", "/usr/bin/openssl",
 ];
 if (existsSync("/usr/lib64")) base.push("--ro-bind", "/usr/lib64", "/usr/lib64");
 base.push("--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--dir", "/etc");

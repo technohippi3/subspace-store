@@ -136,7 +136,6 @@ async function packagedNode(layout: Layout, mode: "ok" | "fail", command: string
   const args = [
     "--unshare-all", "--share-net", "--die-with-parent", "--uid", "0", "--gid", "0", "--tmpfs", "/", "--dev", "/dev", "--proc", "/proc",
     "--dir", "/usr", "--ro-bind", "/usr/lib", "/usr/lib", "--dir", "/usr/bin", "--ro-bind", layout.systemctl, "/usr/bin/systemctl",
-    "--ro-bind", "/usr/bin/prlimit", "/usr/bin/prlimit",
   ];
   if (existsSync("/usr/lib64")) args.push("--ro-bind", "/usr/lib64", "/usr/lib64");
   args.push("--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--dir", "/etc");

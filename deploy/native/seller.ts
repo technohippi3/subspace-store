@@ -6,9 +6,9 @@ import { pathToFileURL } from "node:url";
 import { maintenanceView } from "./maintenance-view.ts";
 import { installationConfig, require } from "./service-launch.ts";
 
-async function runCaptured(argumentsList: string[], cwd: string | undefined, timeout: number): Promise<Buffer> {
+export async function runCaptured(argumentsList: string[], cwd: string | undefined, timeout: number): Promise<Buffer> {
   require(argumentsList.length > 0 && argumentsList.every(argument => !argument.includes("\0") && argument.length <= 4096));
-  const child = spawn("/usr/bin/prlimit", ["--fsize=4194304:4194304", "--", argumentsList[0]!, ...argumentsList.slice(1)], {
+  const child = spawn(argumentsList[0]!, argumentsList.slice(1), {
     cwd, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
   });
   const chunks: Buffer[] = [];

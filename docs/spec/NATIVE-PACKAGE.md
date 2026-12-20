@@ -23,6 +23,7 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O204 | Keep native startup fenced through snapshot placement. Recover with the installed launcher, service credentials and a journaled batch after seller loss. | systemd-fixture/test-application.ts uses the shipped installer and service launcher with recorded node RPCs |
 | O212 | Keep an exact prepared replacement paused before the first store entry. Block ordinary updates and early readiness. | Recovery model, installer evidence checks and the installed application VM through retry and later attended issue |
 | O206 | Only attended replacement can keep the store running paused for exactly matched, mined issuance. Missing, stale or ambiguous evidence and every other blocker refuse this path. | TypeScript recovery model, production receipt tests and installed application VM |
+| O218 | Limit stdout independently of the databases, WAL files and snapshots the command or its descendants write. Reject failed, oversized or timed-out replies. | CLI store restore and installed VM native snapshot restore above 4 MiB, plus real child output boundary tests |
 
 New public installation and release directories have mode 0755 regardless of
 the operator's umask. Generated nonsecret configuration and shared lifecycle
@@ -61,7 +62,11 @@ Follow the one-way bootstrap transition in `CONTROLLER-PROTOCOL.md`.
 The helper and client allow up to 8,192 entries and 8 MiB of encrypted
 objects per page, 12 MiB of transport output, 16 MiB per decoded record or
 page, 24 MiB per CLI message and 512 MiB per replay. Both adapters still
-check every live prefix. A helper limited to 1,024 entries refuses the new requests; the
+check every live prefix. Native command responses are limited to 4 MiB
+by default. A journal read can return up to 24 MiB. These limits apply
+to stdout only. Never impose them on files written during recovery. A
+reply at the configured ceiling is valid. Any excess, failed command or
+timeout discards the entire response. A helper limited to 1,024 entries refuses the new requests; the
 first profile pins the complete pair atomically and never falls back.
 
 The fixture retains a month of legacy empty tip writes even when the

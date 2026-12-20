@@ -335,6 +335,9 @@ const server = createServer(async (req, res) => {
           try {
             db.exec("create table if not exists commitments(idx integer unique,root text,prev_root text,commit_txid text);" +
               "create table if not exists handles(name text unique,script_pubkey blob,commitment_idx integer,commitment_root text,parked integer)");
+            // A real snapshot file must be able to grow beyond the CLI response ceiling.
+            db.exec("create table if not exists fixture_history(id integer primary key, payload blob);" +
+              "insert or ignore into fixture_history values(1,zeroblob(5242880))");
             db.prepare("insert into commitments values(?,?,?,null)").run(space.idx, nextRoot, prev);
             const put = db.prepare("insert into handles values(?,?,?,?,?)");
             for (const h of space.handles.filter(v => v.commitment_root === nextRoot))

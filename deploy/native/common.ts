@@ -10,16 +10,13 @@ import {
   fsyncSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
   renameSync,
-  rmSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export const ID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/;
@@ -150,36 +147,23 @@ export const commandOps = {
         args.length > 0 &&
         args.every(a => typeof a === "string" && !a.includes("\0") && a.length <= 4096),
     );
-    const tempDir = mkdtempSync(join(tmpdir(), "subspace-cmd-"));
-    const outPath = join(tempDir, "stdout");
-    const outFd = openSync(outPath, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR, 0o600);
-    try {
-      const wrapped = existsSync("/usr/bin/prlimit")
-        ? ["/usr/bin/prlimit", `--fsize=${maximum}:${maximum}`, "--", ...args]
-        : args;
-      const proc = spawnSync(wrapped[0]!, wrapped.slice(1), {
-        input,
-        stdio: [input !== undefined ? "pipe" : "ignore", outFd, "ignore"],
-        timeout: timeout * 1000,
-        cwd,
-        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-      });
-      if (proc.error || proc.signal) throw new Refused("command-unavailable");
-      requireCondition(proc.status === 0, "command-refused");
-      const info = fstatSync(outFd);
-      requireCondition(info.size <= maximum, "oversize-response");
-      const buf = Buffer.allocUnsafe(info.size);
-      let offset = 0;
-      while (offset < info.size) {
-        const n = readSync(outFd, buf, offset, info.size - offset, offset);
-        if (n === 0) break;
-        offset += n;
-      }
-      return buf.subarray(0, offset);
-    } finally {
-      try { closeSync(outFd); } catch { /* ignore */ }
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    // A file-size resource limit is inherited by SQLite and snapshot writers.
+    // Limit only the response pipe, including when this command is nested.
+    requireCondition(Number.isSafeInteger(maximum) && maximum > 0);
+    const proc = spawnSync(args[0]!, args.slice(1), {
+      input,
+      stdio: [input !== undefined ? "pipe" : "ignore", "pipe", "ignore"],
+      maxBuffer: maximum,
+      timeout: timeout * 1000,
+      cwd,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    });
+    if ((proc.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS")
+      throw new Refused("oversize-response");
+    if (proc.error || proc.signal) throw new Refused("command-unavailable");
+    requireCondition(proc.status === 0, "command-refused");
+    requireCondition(Buffer.isBuffer(proc.stdout) && proc.stdout.length <= maximum, "oversize-response");
+    return proc.stdout;
   },
 };
 
