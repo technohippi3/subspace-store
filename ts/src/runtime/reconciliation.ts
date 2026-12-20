@@ -3,7 +3,8 @@ import { SINGLE_USE } from "../http-client.ts";
 import {confirmControllerReceipt} from "./remote-controller-proof.ts";
 import { readFileSync, openSync, closeSync, fsyncSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { runControllerRecovery } from "./controller-recovery.ts";
+import { preparedPipeline, excludePreparedSpend } from "./prepared-recovery.ts";
+import { runControllerRecovery, completePreparedReplay } from "./controller-recovery.ts";
 import { Effect } from "effect";
 import { ApplicationError, checked } from "../application/records.ts";
 import { fields, proofHash, type ControllerReceipt, type RecoveryInventory } from "../application/reconciliation-records.ts";
@@ -36,6 +37,7 @@ function runController(file:string,config:RuntimeConfig,input:RecoveryInventory)
 function confirmController(h:Host,receipt:ControllerReceipt){
   return checked(()=>{
     if(h.recovery_backend){const b=h.recovery_backend;confirmControllerReceipt(new RecoveryCommand(b.node,b.client,b.config),receipt,proofHash);return;}
+    if(receipt.statement.version===2)throw unavailable();
     const name=h.controller.journal_name??"runner",directory=resolve(h.controller.journal_dir);
     if(existsSync(join(directory,name+".down")))throw unavailable();
     const file=join(directory,name+".jsonl"),lines=readFileSync(file,"utf8").trim().split("\n");
@@ -61,6 +63,11 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
       if(rows.length<100){complete=true;break;}
     }
     if(!complete||s.entries.some(e=>e.walletTxid!==null&&!known.has(e.walletTxid)))throw unavailable();
+    if(s.version===2){
+      if(!h.recovery_backend || wallet.scanning===true)throw unavailable();
+      await excludePreparedSpend(s.prepared,{call:(method,...args)=>rpc(node,method,...args)},
+        {call:(method,...args)=>rpc(spaced,method,...args)},known);
+    }
     for(const row of s.entries)if(row.observation){
       const o=row.observation;let tx:ReturnType<typeof object>;
       if(o.minedHeight!==null){const block=await rpc(node,"getblockhash",o.minedHeight);tx=object(await rpc(node,"getrawtransaction",o.txid,true,block));
@@ -75,6 +82,7 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
       const chain=await rpc(spaced,"getcommitment",row.space);if((chain===null?null:object(chain).state_root)!==row.chainRoot)throw unavailable();
       const response=await fetch(h.subs.url.replace(/\/$/,"")+`/spaces/${row.space}/pipeline`,{redirect:"error",headers:SINGLE_USE,signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw unavailable();const pipeline=object(await response.json());
+      if(s.version===2)preparedPipeline(s.prepared,pipeline);
       if((pipeline.root??null)!==row.subsRoot||(pipeline.txid??null)!==row.subsTxid)throw unavailable();
     }
     if(object(await rpc(node,"getblockchaininfo")).bestblockhash!==s.tipHash||object(object(await rpc(spaced,"getserverinfo")).tip).hash!==s.tipHash)throw unavailable();
@@ -82,5 +90,6 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
 }
 export function controllerRecovery(config:RuntimeConfig,file:string):RecoveryController{
   const h=host(file,config.network,config.recoveryBackend);
-  return {run:input=>runController(file,config,input),verify:receipt=>verify(config,h,receipt),confirm:receipt=>confirmController(h,receipt)};
+  return {run:(input,prepared)=>runController(file,config,{...input,...prepared}),verify:receipt=>verify(config,h,receipt),confirm:receipt=>confirmController(h,receipt),
+    completePrepared:receipt=>checked(()=>completePreparedReplay(file,config,receipt))};
 }

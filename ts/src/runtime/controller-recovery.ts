@@ -15,7 +15,9 @@ import { batch as validBatch, outpoint, type Batch } from "../controller/records
 import { RecoveryCommand, backendReference, sameBackend, type RecoveryBackendReference } from "../storage/ssh-journal.ts";
 import type { Json } from "../storage/codec.ts";
 import type { RecoveryInventory, RecoveryStatement } from "../application/reconciliation-records.ts";
-import { proofHash } from "../application/reconciliation-records.ts";
+import type { PreparedBinding } from "../application/prepared-recovery.ts";
+import { inspectPrepared, missingEntry, excludePreparedSpend, preparedPipeline } from "./prepared-recovery.ts";
+import { proofHash, statement as validateStatement, type ControllerReceipt } from "../application/reconciliation-records.ts";
 import { replacingHost } from "./installation-fence.ts";
 import type { RuntimeConfig } from "./config.ts";
 
@@ -217,7 +219,7 @@ function sameBatchValue(left: Batch, right: Batch): boolean {
   const keys = Object.keys(left).sort() as (keyof Batch)[], encode = (value: Batch) => JSON.stringify(keys.map(key => [key, value[key]]));
   return encode(left) === encode(right);
 }
-export function validateRemoteSnapshotPrefixes(directory: string, positions: { storePosition: number; controllerPosition: number }, command: RecoveryCommand): void {
+export function validateRemoteSnapshotPrefixes(directory: string, positions: { storePosition: number; controllerPosition: number }, command: RecoveryCommand) {
   const store = new DatabaseSync(join(directory, "registry.db"), { readOnly: true });
   try {
     const rows = store.prepare("select seq,payload,acknowledged from outbox order by seq").all() as unknown as { seq: number; payload: string; acknowledged: number }[];
@@ -249,10 +251,11 @@ export function validateRemoteSnapshotPrefixes(directory: string, positions: { s
     }
     if (actual.size !== expected.size || [...actual].some(([bid, value]) => !expected.has(bid) || !sameBatchValue(value, expected.get(bid)!)))
       fail("controller snapshot differs from exact remote prefix");
+    return journalEvidence(entries);
   } finally { controller.close(); }
 }
 
-async function selectSnapshot(host: RunnerHost, pendingSnapshot: string | null, command: RecoveryCommand | undefined, inventory: RecoveryInventory, controllerPosition: number) {
+async function selectSnapshot(host: RunnerHost, pendingSnapshot: string | null, command: RecoveryCommand | undefined, inventory: RecoveryInventory, controllerPosition: number, stages: string[]) {
   const snapshotDirectory = host.controller.snapshot_dir ?? join(host.controller.journal_dir, "snapshots");
   mkdirSync(snapshotDirectory, { recursive: true, mode: 0o700 });
   if (command) {
@@ -262,17 +265,18 @@ async function selectSnapshot(host: RunnerHost, pendingSnapshot: string | null, 
     if (!names.length) fail("no acknowledged coordinated snapshot; nothing was done");
     const name = names.reduce((a, b) => snapshotNumber(a) >= snapshotNumber(b) ? a : b);
     const stage = mkdtempSync(join(snapshotDirectory, ".restore-")), destination = join(stage, name);
+    stages.push(stage);
     const result = command.request<{ snapshot?: unknown; kind?: unknown }>({ op: "snapshot-get", snapshot: name, directory: destination });
     if (result.snapshot !== name || result.kind !== "checkpoint") fail("remote coordinated snapshot identity differs");
     const validated = validateSnapshot(destination, inventory, controllerPosition);
-    validateRemoteSnapshotPrefixes(destination, validated, command);
-    return { directory: destination, validated };
+    const prefix = validateRemoteSnapshotPrefixes(destination, validated, command);
+    return { directory: destination, validated, prefix };
   }
   if (!existsSync(snapshotDirectory)) fail("no coordinated snapshot; nothing was done");
   const names = readdirSync(snapshotDirectory).filter(name => snapshotNumber(name) >= 0 && (!pendingSnapshot || name === pendingSnapshot) && existsSync(join(snapshotDirectory, name, "manifest.json")));
   if (!names.length) fail("no coordinated snapshot; nothing was done");
   const name = names.reduce((a, b) => snapshotNumber(a) >= snapshotNumber(b) ? a : b), directory = join(snapshotDirectory, name);
-  return { directory, validated: validateSnapshot(directory, inventory, controllerPosition) };
+  return { directory, prefix: undefined, validated: validateSnapshot(directory, inventory, controllerPosition) };
 }
 
 async function onBestChain(core: HttpRpcPeer, hash: unknown): Promise<boolean> {
@@ -509,11 +513,12 @@ export async function boundStatement(
   journal: ControllerJournal,
   clients: { core: RpcClientPeer; spaced: RpcClientPeer },
   observeOverride?: (b: Batch) => Promise<RecoveryStatement["entries"][number]["observation"]> | RecoveryStatement["entries"][number]["observation"],
+  prepared?: PreparedBinding,
 ): Promise<RecoveryStatement> {
   const start = object(await clients.core.call("getblockchaininfo"));
   if (start.blocks !== inventory.tipHeight || start.bestblockhash !== inventory.tipHash) fail("store/controller recovery tips differ; retry");
   const wallet = object(await clients.spaced.call("walletgetinfo", host.controller.operator_wallet));
-  if (wallet.tip !== inventory.tipHeight) fail("operator wallet is not synced at the recovery tip");
+  if (wallet.tip !== inventory.tipHeight || (prepared && wallet.scanning === true)) fail("operator wallet is not synced at the recovery tip");
   const known = new Set<string>();
   for (let page = 0; page < 1000; page++) {
     const rows = await clients.spaced.call("walletlisttransactions", host.controller.operator_wallet, 100, page * 100) as unknown;
@@ -522,6 +527,7 @@ export async function boundStatement(
     if ((rows as unknown[]).length < 100) break;
     if (page === 999) fail("operator wallet history exceeds recovery inspection limit");
   }
+  if (prepared) await excludePreparedSpend(prepared, clients.core, clients.spaced, known);
   const rows: RecoveryStatement["entries"] = [];
   for (const e of inventory.entries) {
     const mode = e.closed ? "closed" as const : e.superseded ? "superseded" as const : e.delegate ? "observed" as const : "unsent" as const;
@@ -537,7 +543,10 @@ export async function boundStatement(
       if (fact.minedHeight !== null && fact.rootHeight !== fact.minedHeight) fail("mined commitment is not included by Spaces; recovery waits");
       const depth = fact.minedHeight === null ? null : inventory.tipHeight - fact.minedHeight;
       const phase = depth === null ? "broadcast" as const : depth >= 150 && fact.rootHeight === fact.minedHeight ? "final" as const : "mined" as const;
-      save(db, journal, b.bid, { state: phase, mined_height: fact.minedHeight });
+      if (prepared) {
+        if (phase !== "final" || b.mined_height !== fact.minedHeight || b.txid !== fact.txid)
+          fail("prepared predecessor no longer final");
+      } else save(db, journal, b.bid, { state: phase, mined_height: fact.minedHeight });
     }
     if (walletTxid !== null && !known.has(walletTxid)) fail("operator wallet does not yet know a pending or settled spend; recovery waits");
     rows.push({ entry: e.entry, root: e.root, space: e.space, oids: [...e.oids], delegate: e.delegate, mode, walletTxid, observation: facts });
@@ -554,7 +563,11 @@ export async function boundStatement(
     const matches = db.batches().filter(b => b.space === space && b.root === root && root !== null && !["rebuilt", "superseded"].includes(b.state));
     const last = matches.at(-1);
     let ahead: string | null = null;
-    if (root !== chainRoot) {
+    if (prepared) {
+      preparedPipeline(prepared, pipe);
+      if (last?.bid !== prepared.bid || prepared.priorRoot !== chainRoot || last.txid || subsTxid)
+        fail("prepared local tree changed");
+    } else if (root !== chainRoot) {
       if (!last || last.prior_root !== chainRoot || !last.entry_key) fail("restored subs tree does not match the chain or a known pending entry");
       ahead = (last as NonNullable<typeof last>).entry_key as string;
     }
@@ -578,8 +591,9 @@ export async function boundStatement(
   }
   const end = object(await clients.core.call("getblockchaininfo")), spacedEnd = object(await clients.spaced.call("getserverinfo")), spacedTip = object(spacedEnd.tip);
   if (end.bestblockhash !== inventory.tipHash || spacedTip.hash !== inventory.tipHash) fail("recovery chain changed; retry");
-  return { version: 1, store: inventory.store, sourceSequence: inventory.sourceSequence, sequence: inventory.sequence,
+  const base = { store: inventory.store, sourceSequence: inventory.sourceSequence, sequence: inventory.sequence,
     tipHeight: inventory.tipHeight, tipHash: inventory.tipHash, entries: rows, spaces };
+  return prepared ? { ...base, version: 2, prepared, closures: inventory.closures! } : { ...base, version: 1 };
 }
 
 async function fenceStopped(host: RunnerHost): Promise<void> {
@@ -592,14 +606,14 @@ async function startFenced(host: RunnerHost): Promise<void> {
   await waitSubsReady(host.subs.url, host.subs.ready_timeout ?? 120);
 }
 
-async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, command: RecoveryCommand | undefined, replacement: boolean, clients: { core: HttpRpcPeer; spaced: HttpRpcPeer }): Promise<void> {
+async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, command: RecoveryCommand | undefined, replacement: boolean, clients: { core: HttpRpcPeer; spaced: HttpRpcPeer }, stages: string[]) {
   const pendingValue = db.pendingRecovery();
   if (!pendingValue) fail("controller recovery was not established");
   const pending = pendingValue!;
   if (pending.subs_at === null ? pending.snapshot !== null :
       !Number.isFinite(pending.subs_at) || pending.subs_at <= 0 || !pending.snapshot)
     fail("inconsistent native snapshot placement marker");
-  const selected = await selectSnapshot(host, pending.snapshot, command, inventory, journal.entries().length);
+  const selected = await selectSnapshot(host, pending.snapshot, command, inventory, journal.entries().length, stages);
   const files = Object.fromEntries(Object.entries(selected.validated.files).filter(([path]) => path.startsWith("subs/")));
   if (!Object.keys(files).length) fail("snapshot has no subs files; nothing was copied");
   const data = resolve(host.subs.data_dir), parent = resolve(data, "..");
@@ -640,6 +654,7 @@ async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: B
     object(await subsRequest(host.subs.url, "/status"));
   }
   await requireNetworks(host, inventory, true, clients);
+  return selected;
 }
 
 /** TypeScript replacement for runner.recover_store. The parent has already
@@ -651,6 +666,7 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
   const command = host.recovery_backend ? new RecoveryCommand(host.recovery_backend.node, host.recovery_backend.client, host.recovery_backend.config) : undefined;
   const journal = command ? new RemoteControllerJournal(command) : new FileControllerJournal(host.controller.journal_dir, host.controller.journal_name ?? "runner");
   const db = new BatchDatabase(join(host.controller.dir, "controller.db"));
+  const stages: string[] = [];
   try {
     const replacement = replacingHost(runtime.maintenanceLock);
     const initialEntries = journal.entries(), journaled = latest(initialEntries);
@@ -661,8 +677,9 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
       pending = db.pendingRecovery();
     }
     const clients = { core: new HttpRpcPeer(host.bitcoind.url, host.bitcoind.cookie_file), spaced: new HttpRpcPeer(host.spaced.url, host.spaced.cookie_file) };
+    let selected: Awaited<ReturnType<typeof selectSnapshot>> | undefined;
     if (pending) {
-      await restoreSubs(host, inventory, db, journal, command, replacement, clients);
+      selected = await restoreSubs(host, inventory, db, journal, command, replacement, clients, stages);
       if (!(pending.replayed_at && pending.reconciled_at)) restoreControllerJournalOwned(db, journal);
       for (const recovery of db.pendingRecoveries()) validateCompletedControllerReplay(db, journal, recovery);
     } else if (replacement) {
@@ -682,20 +699,59 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
         space => hostSubsGet(host, `/spaces/${encodeURIComponent(space)}/pipeline`));
       return journalEvidence(history);
     };
-    await checkProofs(true);
-    await reconcileBound(host, inventory, db, journal, clients);
+    const before = await checkProofs(true);
+    const candidate = db.batches().find(b => missingEntry(b, inventory));
+    let prepared: PreparedBinding | undefined;
+    if (candidate && replacement && command && reader && host.prover) {
+      const history = requireLatestJournaledBatchState(db, journal);
+      selected ??= await selectSnapshot(host, null, command, inventory, history.length, stages);
+      const { directory, validated } = selected;
+      if (selected.prefix?.sha256 !== journalEvidence(history, validated.controllerPosition).sha256)
+        fail("coordinated snapshot controller prefix changed");
+      const snapshot = { name: validated.name, digest: sha256(readFileSync(join(directory, "manifest.json"))),
+        controller: validated.controllerPosition, store: validated.storePosition };
+      prepared = await inspectPrepared(candidate, inventory, history, snapshot, host.subs.url, journal,
+        join(directory, "subs"), proofReadback(host.prover, join(directory, "subs")), reader);
+      if (prepared.prefix.sha256 !== before.sha256) fail("controller prefix changed while inspecting preparation");
+    } else await reconcileBound(host, inventory, db, journal, clients);
     await requireNetworks(host, inventory, true, clients);
-    const statement = await boundStatement(host, inventory, db, journal, clients);
+    const statement = await boundStatement(host, inventory, db, journal, clients, undefined, prepared);
     const validated = await checkProofs(false);
     const proof = proofHash(statement);
+    if (prepared) {
+      if (validated.sha256 !== before.sha256) fail("controller prefix changed before prepared recovery");
+      validateStatement({ statement, proofHash: proof, position: validated.sequence + 1 }, inventory);
+    }
     journal.appendEvent("store_reconciliation", { statement: statement as unknown as Json, proofHash: proof });
     const complete = journal.entries(), last = complete.at(-1);
     if (complete.length !== validated.sequence + 1 || last?.kind !== "store_reconciliation" || last.proofHash !== proof ||
         journalEvidence(complete, validated.sequence).sha256 !== validated.sha256)
       fail("controller history changed during reconciliation");
     const finished = db.pendingRecoveries();
-    if (finished.length) db.markReadyAll(finished.map(recovery => recovery.n));
+    if (!prepared && finished.length) db.markReadyAll(finished.map(recovery => recovery.n));
     const position = complete.length;
     return { statement, proofHash: proof, position };
+  } finally {
+    db.close();
+    for (const stage of stages) rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+/** Only the store that confirmed both journals may finish the prepared replay. */
+export function completePreparedReplay(file: string, runtime: RuntimeConfig, receipt: ControllerReceipt) {
+  const host = readHost(file, runtime), backend = host.recovery_backend;
+  if (!backend || !replacingHost(runtime.maintenanceLock) || receipt.statement.version !== 2)
+    throw Error("prepared completion requires installed recovery");
+  const journal = new RemoteControllerJournal(new RecoveryCommand(backend.node, backend.client, backend.config));
+  const db = new BatchDatabase(join(host.controller.dir, "controller.db"));
+  try {
+    const history = requireLatestJournaledBatchState(db, journal), last = history.at(-1);
+    if (history.length !== receipt.position || last?.kind !== "store_reconciliation" ||
+        last.proofHash !== receipt.proofHash || proofHash(last.statement) !== receipt.proofHash ||
+        journalEvidence(history, history.length - 1).sha256 !== receipt.statement.prepared.prefix.sha256)
+      fail("prepared recovery head changed");
+    const pending = db.pendingRecoveries();
+    for (const recovery of pending) validateCompletedControllerReplay(db, journal, recovery);
+    if (pending.length) db.markReadyAll(pending.map(item => item.n));
   } finally { db.close(); }
 }

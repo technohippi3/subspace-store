@@ -5,6 +5,11 @@ completion and checkpoints a batch. The installed runner owns proof work.
 These are controller lifecycle rules. The Python reference retains its
 historical provider interface. Payment and eligibility rules are unchanged.
 
+After [observing a saved preparation](RECONCILIATION.md) the installed runner
+still needs `continue` to checkpoint a proved batch. A checkpointed batch
+needs the ordinary attended `issue` checks, including cancellation and
+known-unsent release. Recovery supplies no arm.
+
 The [mandatory protocol amendment](CONTROLLER-PROTOCOL.md) excludes older
 JSON-only controller builds after abort activation and defines native proof
 that a surviving paid member can complete a fresh batch after abort.

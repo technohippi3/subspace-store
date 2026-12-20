@@ -7,8 +7,8 @@ import { hash, type Batch } from "./records.ts";
 
 /** Complete, bounded public native readback. No head/root absence on transport failure. */
 export class PreparationReadback {
-  private readonly ports: PreparationPorts;
-  constructor(ports: PreparationPorts) { this.ports = ports; }
+  private readonly ports: Pick<PreparationPorts, "chainRoot" | "native">;
+  constructor(ports: Pick<PreparationPorts, "chainRoot" | "native">) { this.ports = ports; }
   list(space: string, filter: "staged" | "committed"): Result<StagedHandle[]> {
     const self = this; return Effect.gen(function* () {
       const result: StagedHandle[] = [], seen = new Set<string>(); let total: number | undefined, pages = 1;
@@ -48,13 +48,14 @@ export class PreparationReadback {
       });
     });
   }
-  members(b: Batch, bindings: readonly OrderBinding[], root: string | null): Result<void> {
+  members(b: Batch, bindings: readonly OrderBinding[], root: string | null, index?: number): Result<void> {
     const self = this; return Effect.gen(function* () {
       for (const order of bindings) {
         const label = order.name.split("@")[0]!, raw = yield* self.ports.native.handle(b.space, label);
         yield* checked("confirm exact preparation member", () => {
           const handle = handleFact(raw, b.space);
-          if (handle.name !== label || handle.script_pubkey !== order.recipient_spk || handle.commitment_root !== root || handle.parked)
+          if (handle.name !== label || handle.script_pubkey !== order.recipient_spk || handle.commitment_root !== root || handle.parked ||
+              (index !== undefined && handle.commitment_idx !== index))
             refuse("native preparation member differs; reconciliation required", "restore_required");
         });
       }
@@ -72,9 +73,9 @@ export class PreparationReadback {
     });
   }
   /** Exact member, complete root membership, current-head and post-member reread checks. */
-  committed(b: Batch, bindings: readonly OrderBinding[], root: string): Result<PipelineFact> {
+  committed(b: Batch, bindings: readonly OrderBinding[], root: string, index?: number): Result<PipelineFact> {
     const self = this; return Effect.gen(function* () {
-      yield* self.members(b, bindings, root);
+      yield* self.members(b, bindings, root, index);
       const staged = yield* self.staged(b.space);
       const committed = (yield* self.list(b.space, "committed")).filter(h => h.commitment_root === root);
       const raw = yield* self.ports.native.pipeline(b.space), pipeline = yield* checked("decode committed pipeline", () => pipelineFact(raw));

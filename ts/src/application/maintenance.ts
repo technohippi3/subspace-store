@@ -4,8 +4,8 @@ import { checkStoredIdentity } from '../bitcoin/identity.ts';
 import { configuration } from '../refunds/book.ts';
 import { allMembers } from '../refunds/families.ts';
 import { ApplicationError, checked, decode, fail, type Record, type State } from './records.ts';
-import { inventory, statement } from './reconciliation-records.ts';
-import type { RecoveryController } from './reconciliation.ts';
+import { completeInventory, statement } from './reconciliation-records.ts';
+import { runRecoveryController, type RecoveryController } from './reconciliation.ts';
 import { persist } from './persistence.ts';
 import { readOnly } from './recovery.ts';
 import { prepareStartupPause } from './startup-pause.ts';
@@ -37,20 +37,25 @@ export function reconcileMaintenance(config: Config, adapters: Adapters, control
     const transient = (state: State) => ({ ...state, recovery: { version: 1 as const, required: true as const, sourceSequence: checkpoint.sequence } });
     const input = yield* checked(() => {
       if (!current.tipHash || !current.state.settings.paused) fail('paused coherent maintenance tip required');
-      return inventory(transient(current.state), checkpoint.store, checkpoint.sequence, current.tipHash);
+      return completeInventory(transient(current.state), checkpoint.store, checkpoint.sequence, current.tipHash);
     });
     if (!(yield* storage.confirm(checkpoint.sequence))) return { ready: false, acknowledged: false, sales_paused: true, waiting: ['store_journal'] };
-    const raw = yield* controller.run(input), proof = yield* checked(() => statement(raw, input));
+    const raw = yield* runRecoveryController(controller,input), proof = yield* checked(() => statement(raw, input));
     yield* controller.verify(proof); yield* controller.confirm(proof);
     const latest = yield* observe(storage, readOnly(adapters)), now = yield* storage.checkpoint();
     yield* checked(() => {
       if (!latest.tipHash || !latest.state.settings.paused || latest.state.recovery?.required) fail('maintenance state changed');
-      const next = inventory(transient(latest.state), now.store, now.sequence, latest.tipHash);
+      const next = completeInventory(transient(latest.state), now.store, now.sequence, latest.tipHash);
       if (JSON.stringify({ ...input, sequence: 0 }) !== JSON.stringify({ ...next, sequence: 0 })) fail('maintenance inventory or tip changed; retry');
     });
     if (!(yield* storage.confirm(now.sequence))) return { ready: false, acknowledged: false, sales_paused: true, waiting: ['store_journal'] };
     yield* controller.confirm(proof);
+    if (proof.statement.version === 2) {
+      if (!controller.completePrepared) return yield* checked(() => fail('prepared replay completion unavailable'));
+      yield* controller.completePrepared(proof);
+    }
     return { ready: true, acknowledged: true, sales_paused: true, waiting: [],
+      ...(proof.statement.version === 2 && { prepared_pending: true }),
       proof_hash: proof.proofHash, controller_sequence: proof.position, source_sequence: checkpoint.sequence };
   });
 }

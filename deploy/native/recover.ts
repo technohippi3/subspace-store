@@ -28,6 +28,7 @@ import {
   syncDirectory,
 } from "./common.ts";
 import { lifecycle, maintenance } from "./host.ts";
+import { requirePausedPrepared } from "./recovery-prepared.ts";
 import { requirePausedIssuance } from "./recovery-issuance.ts";
 import { storePrefix } from "./checkpoint.ts";
 import { acquire } from "./fence.ts";
@@ -286,7 +287,11 @@ export async function recover(
             try {
               const live = await maintenance(value);
               blocked = live.blockers.length > 0;
-              if (!blocked) {
+              if (reconcileResult.prepared_pending === true) {
+                const proof = lifecycle(value, release, "controllerReadiness");
+                requirePausedPrepared(reconcileResult, live, receipt.reviewCount, proof);
+                readyReport = { ...live, productionReady: false, preparedPending: true };
+              } else if (!blocked) {
                 readyReport = await liveReady(value, release, receipt.reviewCount);
               } else {
                 const proof = lifecycle(value, release, "controllerReadiness");
@@ -323,7 +328,8 @@ export async function recover(
         command(["/usr/bin/systemctl", "enable", ...(["store", "subs", "proxy"] as const).map(r => unit(value, r))]);
         return {
           ok: true,
-          ready: !readyReport.issuancePending,
+          ready: !readyReport.issuancePending && !readyReport.preparedPending,
+          ...(readyReport.preparedPending && { diagnostic: "prepared-pending", reviewRequired: true }),
           ...(readyReport.issuancePending && { diagnostic: "issuance-pending", reviewRequired: true }),
           paused: true,
           release: receipt.release,

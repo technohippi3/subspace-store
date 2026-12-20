@@ -98,7 +98,7 @@ through the read-only [proof recovery path](CONTROLLER-PREPARATION.md).
 These are observations. They may never submit, retrieve a provider receipt,
 fulfill, roll back or clear a pending owner.
 
-The controller journals a version-1 statement covering exactly the submitted
+The ordinary controller journals a version-1 statement covering exactly the submitted
 entries and spaces. Its SHA-256 uses recursively sorted object keys and
 compact UTF-8 JSON. The digest detects inconsistent evidence; it is not a
 signature against a compromised host or journal. The store checks exact
@@ -159,6 +159,72 @@ established by this command. Paid sales remain closed.
 and wallet paths, with explicit replacement-credential configuration before
 admission. It does not enlarge the supported uncertain-send histories.
 
+## Observation before the store entry exists
+
+Only installed host replacement with the protected recovery marker, the
+encrypted backend, a configured verifier and one operated space may report
+one prepared batch. Fence the previous host and its access to the journals,
+wallet and native service first. The local lifecycle lock cannot establish
+that an old machine is offline. Repeat all evidence checks when retrying
+with a surviving controller database.
+
+Reconcile the complete acknowledged histories. The newest batch must have
+progressed through frozen, staged, committed locally and proved in order.
+A proved batch has no key. A checkpointed batch may have no key or one
+immutable key already acknowledged before the lost store request. Refuse
+any earlier intent to send, attempt, answer, transaction evidence, delegate,
+rollback, abort, release, pause, conflicting key or conflicting preparation.
+Require a settled local commitment intent, released registry ownership and
+complete proof history. Check every member and recompute the digest from
+the store's canonical handles, recipients and order IDs. A converted or
+cancelled member may be observed. This does not make it eligible to send.
+
+Read every entry and standalone closure, including retired ones. An actual
+entry with the journaled key follows the existing bound recovery rules.
+No entry or closure may claim the prepared root or key. Require exact
+controller counterparts for older entries and closures. A closure without
+an entry requires a rebuilt predecessor. A batch retired before it ever
+committed can have neither a key nor a closure. Allow disjoint final history
+only with fulfilled, incident-free members, matching mined and accepted
+transactions and certificate coverage. Refuse holds, uncertain refunds or
+other unfinished issuance before recording this observation.
+
+Verify the selected coordinated snapshot files and both exact remote
+prefixes. Its controller row must already contain this proved commitment
+or a later matching checkpoint. Check the saved native database even at
+index zero. Require the latest root, previous root, index, no transaction
+and the exact unparked members at that index. Independently exhaust the
+live committed and staged pages, inspect each handle and reread the pipeline.
+Require the pending local tree, zero outstanding proof work and no native
+prover. Verify every required receipt against both the saved and live
+databases and the corresponding controller histories.
+
+The controller and store each require the prior root on chain, absence
+of the prepared root in Spaces, no evidence for it in any inspected Core
+mempool or operator wallet transaction, and the live delegate unspent
+including mempool spends. Use a coherent tip and the installed synced
+transaction index. Unavailable transactions or malformed evidence refuse.
+Unrelated mempool traffic need not stand still. Chain absence alone cannot
+prove a batch unsent.
+
+Keep the exact version-1 inventory fields for the offline compatibility
+bridge. Supply closures, pending ownership and work blockers separately
+to the TypeScript controller. The store compares the full evidence again
+before accepting a statement.
+
+Use statement version 2 only for this observation. It binds the sorted
+closure set and one prepared record with batch, phase, space, root, prior
+root, members, digest, retained key or null, native index, snapshot name,
+manifest digest, both snapshot positions and the exact controller prefix
+before the statement. The space has a null ahead entry and no transaction.
+Require a fresh inventory comparison and both acknowledgments before
+marking controller replay complete and clearing the store latch. Preserve
+the batch, its key and all predecessors unchanged. Never create an entry,
+arm, promote a proved batch, discard work or broadcast during this procedure.
+The [installer](NATIVE-PACKAGE.md) reports prepared-pending and keeps sales
+paused. A missing or older snapshot and a merely committed local batch
+still require an attended disposition outside this procedure.
+
 ## Cases
 
 | Case | Given | When | Then |
@@ -176,6 +242,11 @@ admission. It does not enlarge the supported uncertain-send histories.
 | O205 | process death before and after placement and its database marker, followed by a lost start reply | retry native recovery | preserve the snapshot, establish a new stop before restart, rotate the registry credential and perform no send |
 | O207 | a final predecessor and a later committed batch without its required entry | reconcile against the older snapshot | refuse before transaction adoption and preserve both batch states and the controller journal |
 | O208 | an unarmed entry is present but a member is absent from its native root | reconcile with a final predecessor | retain quarantine and preserve the entire controller journal and both batch states |
+| O209 | proved or checkpointed preparation saved before entry creation | observe the exact remote snapshot on replacement and retry | preserve the batch and optional checkpoint key without any new permission |
+| O210 | ambiguous preparation, changed membership, stale snapshot or prior send evidence | attempt prepared recovery | refuse completion and preserve quarantine |
+| O211 | a pending local root and a synced wallet | check the native pipeline, chain, wallet, mempool and live delegate | require complete proofs and refuse any contradictory spend or unavailable evidence |
+| O213 | a closure exists without an entry | inspect prepared recovery history | require its exact rebuilt predecessor and exclude any overlap with the prepared key or root |
+| O214 | a prepared observation crosses the store and controller completion boundary | inject tip drift, a missing completion handler or lost acknowledgments | keep startup quarantined and all orders intact until a fresh statement and both final confirmations pass |
 | O98 | commitment broadcast reached Core or mempool while its reply was lost | reconcile the journaled issuing batch | adopt the exact delegate/root transaction, capture its bytes and ancestors, and rebroadcast nothing |
 | A51 | matching armed store/controller history | reconcile known original transaction | retain intent/attempted state and fresh observation; no send or new permission |
 | A52 | unknown or conflicting armed identity, or controller journal outage | reconcile | refuse, retaining entry ownership |

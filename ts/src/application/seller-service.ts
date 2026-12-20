@@ -6,7 +6,7 @@ import type { RegistryContext } from "./registry.ts";
 import { active, admission, total } from "./sales.ts";
 import { refunded } from "../refunds/observations.ts";
 import { createRequested, digest, fields, invoiceRestricted, limits, namePolicy, spaceLabel } from "./seller-records.ts";
-import { summary as commitmentSummary } from "./commitment-records.ts";
+import { pendingWork } from "./maintenance-blockers.ts";
 
 export type SellerCommand = { action: "space"; space: string } | { action: "listing"; handle: string; price_sats: number } |
   { action: "reservation"; handle: string; reserved: boolean } | { action: "withdrawal"; handle: string; withdrawn: boolean } |
@@ -58,23 +58,7 @@ export class SellerOperations {
       if(!chain)blockers.push({kind:"chain_unavailable",id:"global"});
       if(!state.settings.paused)blockers.push({kind:"admission_open",id:"global"});
       if(state.recovery?.required)blockers.push({kind:"restore_quarantine",id:"global"});
-      for(const o of state.orders){
-        if(active(state,o))blockers.push({kind:"active_hold",id:o.id});
-        if(o.status==="issuing")blockers.push({kind:"issuing_order",id:o.id});
-      }
-      for(const e of state.entries){
-        if(state.closures.some(v=>v.id===e.id))continue;
-        // refresh revalidates every active conflict proof against this exact
-        // current chain. A retained historical arm is then a closed disposition.
-        if(observed&&state.supersessions.some(s=>s.entry===e.id&&s.active))continue;
-        const commitment=state.commitments.find(v=>v.entry===e.id);
-        const settled=commitment&&commitmentSummary(commitment.observation).phase==="final"&&commitmentSummary(commitment.observation).covered&&
-          e.bindings.every(b=>state.orders.some(o=>o.id===b.id&&o.status==="fulfilled")&&state.fulfillments.some(f=>f.oid===b.id&&f.entry===e.id)&&
-            !state.incidents.some(i=>i.oid===b.id&&i.resolution===null));
-        if(!settled)blockers.push({kind:state.arms.some(a=>a.id===e.id)?"armed_entry":"issuance_entry",id:e.id});
-      }
-      for(const send of state.refundSends){const fact=state.refundObservations.find(o=>o.txid===send.txid);
-        if(!fact||fact.seen==="absent")blockers.push({kind:"uncertain_refund_send",id:send.txid});}
+      blockers.push(...pendingWork(state, !!observed));
       const flushed=yield* c.storage.flush().pipe(Effect.match({onSuccess:value=>value,onFailure:()=>false}));
       const position=yield* c.storage.status();
       const acknowledged=flushed&&(yield* c.storage.confirm(position.seq));

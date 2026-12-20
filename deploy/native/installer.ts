@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 /** One attended native installer; Alchemy invokes this same entrypoint. */
+import { DatabaseSync } from "node:sqlite";
+import { pendingBatches } from "./recovery-prepared.ts";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -142,6 +144,7 @@ export async function liveReady(
     "replacement-not-ready",
   );
   const proof = lifecycle(value, release, "controllerReadiness");
+  requireCondition(proof.preparationActive !== true && proof.diagnostic !== "prepared-pending", "maintenance-blocked");
   return {
     ...report,
     productionReady: proof.productionReady ?? true,
@@ -203,12 +206,13 @@ export async function status(value: Record<string, any>): Promise<Record<string,
     return {
       ok: true,
       ready:
-        Boolean(report.acknowledged) &&
+        proof.preparationActive !== true && proof.diagnostic !== "prepared-pending" && Boolean(report.acknowledged) &&
         report.chain !== null &&
         (report.blockers as { kind: string }[]).every(b => b.kind === "admission_open"),
       paused: report.paused,
       release: receipt.release,
       manifestDigest: receipt.manifestDigest,
+      ...(proof.diagnostic === "prepared-pending" && { diagnostic: "prepared-pending", reviewRequired: true }),
       productionReady: proof.productionReady ?? true,
       waitingSellerSetup: proof.waitingSellerSetup ?? false,
     };
@@ -296,6 +300,10 @@ export async function applyUnlocked(
     const blockers = (before.blockers as { kind: string; id: string }[]).filter(b => b.kind !== "admission_open");
     if (blockers.length > 0) throw new Refused("maintenance-blocked", blockers);
     requireCondition(before.acknowledged && before.chain !== null, "maintenance-blocked");
+    const runner = jsonFile(value.runnerConfig);
+    const db = new DatabaseSync(join(String(runner.controller.dir), "controller.db"), {readOnly:true});
+    try { requireCondition(pendingBatches(db).length === 0, "maintenance-blocked"); }
+    finally { db.close(); }
     await pause(value);
     const after = await maintenance(value);
     requireCondition(after.paused && after.ready && after.blockers.length === 0 && after.acknowledged, "maintenance-blocked");

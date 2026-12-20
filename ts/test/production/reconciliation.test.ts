@@ -59,3 +59,62 @@ test("O92: payment/entry inventory or chain movement during controller inspectio
   await assert.rejects(run(SalesStore.reconcileRecovery(config,f.adapters,c.controller)),/inventory or tip changed/);
   assert.equal((await recovered(config)).status.restoreRequired,true);
 });
+
+import { paidPair } from "./entry-fixture.ts";
+import { mockStatement } from "./reconciliation-fixture.ts";
+import { proofHash } from "../../src/application/reconciliation-records.ts";
+import type { RecoveryController } from "../../src/application/reconciliation.ts";
+import { successorDigest } from "../../src/controller/rebuild-records.ts";
+
+test("O214: prepared replay completes only after final store and controller acknowledgment", async (t) => {
+  for (const fault of ["tip","first","second","store","final","completion","missing"]) {
+    const f = fixture(t);
+    let tipHash = "a".repeat(64), count = 0, finishes = 0, calls = 0, sequence = 7, stop = true;
+    f.adapters.snapshot = () => Effect.succeed({tip:10,tipHash,outputs:structuredClone(f.node.outputs)});
+    await use(f,store => paidPair(store,f));
+    const config = {...f.config,database:join(f.root,"restored.db")};
+    await run(restoreApplication(config));
+    const controller: RecoveryController = {
+      run: (input, extra) => Effect.sync(() => {
+        assert.deepEqual(Object.keys(input).sort(), "entries orders sequence sourceSequence spaces store tipHash tipHeight version".split(" "));
+        assert(extra && !extra.preparedBlocked);
+        const digest = successorDigest(input.orders.map(o => ({oid:o.id,name:o.handle,recipient_spk:o.recipient,status:"converted"})));
+        const prepared = {bid:"b1",state:"checkpointed",entryKey:"2".repeat(32),root:"1".repeat(64),priorRoot:null,
+          oids:["o1","o2"],space:"@space",digest,index:0,prefix:{sequence,sha256:"3".repeat(64)},
+          snapshot:{name:"1-observed",digest:"5".repeat(64),store:1,controller:7}};
+        const statement = {...mockStatement(input),version:2,prepared,closures:extra.closures,
+          spaces:[{space:prepared.space,subsRoot:prepared.root,chainRoot:null,subsTxid:null,ahead:null}]};
+        return {statement,proofHash:proofHash(statement),position:++sequence};
+      }),
+      verify: () => Effect.sync(() => { if (stop && fault === "tip") tipHash = "b".repeat(64); }),
+      confirm: () => Effect.sync(() => {
+        count++;
+        if (stop && ["first","second","final"][count-1] === fault) throw Error("injected head change");
+        if (stop && fault === "store" && count === 2) f.journal.down = true;
+      }),
+    };
+    const complete = () => Effect.sync(() => {
+      assert.equal(count,3);
+      calls++;
+      if (stop && fault === "completion") throw Error("injected completion failure");
+      finishes++;
+    });
+    if (fault !== "missing") controller.completePrepared = complete;
+    const call = () => run(SalesStore.reconcileRecovery(config,f.adapters,controller));
+    if (fault === "store") assert.equal((await call()).acknowledged,false);
+    else await assert.rejects(call());
+    f.journal.down = false;
+    assert.equal(finishes,0);
+    assert.equal(calls,Number(fault === "completion"));
+    const check = await recovered(config);
+    assert(check.status.restoreRequired && check.state.settings.paused);
+    assert(!check.state.entries.length && !check.state.arms.length && check.state.orders.every(o => o.status === "converted"));
+    await assert.rejects(run(SalesStore.open(config,f.adapters)),/controller and chain reconciliation/);
+    stop = false; count = 0;
+    controller.completePrepared = complete;
+    const reply = await call();
+    assert(reply.ready && "prepared_pending" in reply && reply.prepared_pending && reply.sales_paused);
+    assert.equal(finishes,1);
+    assert.equal(sequence,9);
+  }
+});

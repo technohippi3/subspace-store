@@ -7,6 +7,11 @@ in its journal before requesting or looking up a store entry. Root and exact mem
 are bound to it. The store also preserves each member's handle and
 recipient script. All locks and that entry record commit atomically.
 
+A [prepared replacement](RECONCILIATION.md) preserves an acknowledged key even
+when the request never reached the store. Only normal attended issuance can
+subsequently create the entry after fresh checks. A closure for that key
+vetoes recovery.
+
 An exact retry returns the existing result, including when the first HTTP
 response was lost. Reusing the ID for another root, subset or superset
 refuses. A new ID cannot adopt an anonymous lock or another entry's

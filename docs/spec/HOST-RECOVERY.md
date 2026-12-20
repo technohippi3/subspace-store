@@ -6,6 +6,12 @@ Spaces wallets. It adds no permission to send an uncertain transaction and
 does not change the frozen Python store's behavior. The test is isolated
 regtest using fresh fixture wallets. It is not a production installer.
 
+When the installer reports prepared-pending, verify the restored batch through
+runner status before any attended action. Leave sales paused. Follow
+[preparation](CONTROLLER-PREPARATION.md) for continuation. Rehearse the
+older-snapshot refusal separately. A paused restore alone cannot pass the
+replacement-host gate.
+
 ## Recovery inputs and order
 
 The off-host recovery set contains both append-only journals, the latest

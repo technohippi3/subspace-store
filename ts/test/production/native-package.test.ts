@@ -143,6 +143,12 @@ test("O204: installed recovery places the acknowledged snapshot before starting 
       report.remoteHostLossRecoveredWithBroadcastBatch !== true)
     throw Error("installed recovery after a journaled batch was not exercised");
 });
+test("O212: replacement stays paused before its first entry, including a maintenance retry and subsequent attended issue", async () => {
+  await qualifyPlatform();
+  const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
+  if (report.preparedPausedAcrossRetryBeforeAttendedIssue !== true)
+    throw Error("installed prepared recovery was not exercised");
+});
 test('O145: exact scoped host secret retrieval refuses stale fallback and selects attended values explicitly',async()=>{
   await prepare();await run(process.execPath,['--test',join(repository,'ts/test/production/native-secret-fetch.test.ts')],repository);await qualifyPlatform();
 });

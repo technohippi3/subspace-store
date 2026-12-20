@@ -526,6 +526,34 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     const rPrepared = runnerCli("prepare", "@space");
     assert.equal(rPrepared.bid, "b1");
     assert.equal(rPrepared.state, "checkpointed");
+    // Lose a seller before the entry exists. Repeat recovery with the
+    // restored controller still present, then use the ordinary attended CLI.
+    host.exec(["systemctl", "stop", "subspace-fixture-proxy.service", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
+    host.exec(["/usr/local/bin/node", "-e", wipeScript]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [prepared] = invoke(["recover", "--confirm", "fixture"], { timeout: 300 });
+      assert.equal(prepared.recovered, true);
+      for (const report of [prepared, invoke(["status"])[0]]) {
+        assert.equal(report.diagnostic, "prepared-pending");
+        assert.equal(report.reviewRequired, true);
+        assert.equal(report.ready, false);
+        assert.equal(report.productionReady, false);
+        assert.equal(report.paused, true);
+      }
+      assert.equal(status().application_recovery.required, false);
+      const batch = runnerCli("status").batches[0];
+      assert.equal(batch.state, "checkpointed");
+      assert.equal(batch.txid, null);
+      const readBatch = [
+        'const { DatabaseSync } = require("node:sqlite");',
+        'const db = new DatabaseSync(process.argv[1], {readOnly:true});',
+        'const row = db.prepare("select entry_key,attempted,intent from batches where bid=?").get("b1");',
+        'process.stdout.write(JSON.stringify(row)); db.close();',
+      ].join(" ");
+      const result = host.exec(["/usr/local/bin/node", "-e", readBatch, `${base}/controller/controller.db`]);
+      assert.deepEqual(JSON.parse(result.stdout.toString()), {entry_key:null,attempted:0,intent:0});
+      host.exec(["test", "!", "-e", `${base}/recorded/broadcast.json`]);
+    }
     const rIssued = runnerCli("issue", "b1", "--fee-rate", "2", "--confirm", "b1");
     assert.equal(rIssued.bid, "b1");
     assert.equal(rIssued.state, "broadcast");
@@ -597,6 +625,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       configurationOverrides: ["bin/subs uses the recorded RPC fixture behind the installed launcher"],
       installedSubsStartAfterSnapshot: true,
       minedIssuancePausedAcrossRetry: true,
+      preparedPausedAcrossRetryBeforeAttendedIssue: true,
       bootstrapCodeHashes: bootstrapHashes,
       release: releases[1],
       elapsedSeconds: Number(((performance.now() - began) / 1000).toFixed(3)),

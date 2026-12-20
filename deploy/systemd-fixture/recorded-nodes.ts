@@ -323,6 +323,18 @@ const server = createServer(async (req, res) => {
               count++;
             }
           }
+          // Record the pinned SQLite representation as part of the snapshot.
+          const directory = join(settings.subsDirectory, spaceName);
+          mkdirSync(directory, {recursive:true, mode:0o700});
+          const db = new DatabaseSync(join(directory, "subs.db"));
+          try {
+            db.exec("create table if not exists commitments(idx integer unique,root text,prev_root text,commit_txid text);" +
+              "create table if not exists handles(name text unique,script_pubkey blob,commitment_idx integer,commitment_root text,parked integer)");
+            db.prepare("insert into commitments values(?,?,?,null)").run(space.idx, nextRoot, prev);
+            const put = db.prepare("insert into handles values(?,?,?,?,?)");
+            for (const h of space.handles.filter(v => v.commitment_root === nextRoot))
+              put.run(h.name, Buffer.from(h.script_pubkey,"hex"), h.commitment_idx, nextRoot, Number(h.parked));
+          } finally { db.close(); }
           space.root = nextRoot;
           space.txid = null;
           space.pending = true;
@@ -535,6 +547,10 @@ const server = createServer(async (req, res) => {
         break;
       case "getnum":
         value = { txid: delegateTxid, n: 0, spent: null };
+        break;
+      case "gettxout":
+        value = params[0] === delegateTxid && params[1] === 0 && params[2] === true && !readBroadcastState()
+          ? { bestblock: settings.tipHash } : null;
         break;
       case "getrawmempool": {
         const bcast = readBroadcastState();

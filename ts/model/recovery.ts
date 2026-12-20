@@ -36,6 +36,7 @@ export class RecoveryModel {
 /** A replacement can serve an acknowledged pending delivery while still
  * refusing a planned update. No outcome here changes admission or funds. */
 export interface ReplacementCheck {
+  prepared?: PreparedObservation;
   paused: boolean;
   acknowledged: boolean;
   sameTip: boolean;
@@ -52,6 +53,11 @@ export interface ReplacementCheck {
 export function installationOutcome(kind: "update" | "replacement", input: ReplacementCheck) {
   if (!input.paused || !input.acknowledged || !input.sameTip || !input.reviewPreserved ||
       !input.controllerReady || !input.exactProof) return "refuse";
+  if (input.prepared) {
+    if (kind !== "replacement" || input.blockers.length || input.observed.some(o => o.issuing) ||
+        observePrepared(input.prepared).quarantined) return "refuse";
+    return "prepared-pending";
+  }
   if (!input.blockers.length) return "paused";
   if (kind === "update") return "refuse";
   const expected = new Set<string>();
@@ -86,4 +92,33 @@ export function recoveryObservationPlan(batches: readonly {
       throw Error("unverified open entry");
   }
   return entries.filter(e => e.state !== "closed").map(e => e.key);
+}
+
+/** A prepared snapshot is evidence of custody only. It does not authorize
+ * the model to manufacture a missing entry or advance the batch. */
+export interface PreparedObservation {
+  phase: "committed_local" | "proved" | "checkpointed";
+  key: string | null;
+  snapshot: "absent" | "older" | "matching";
+  fenced: boolean;
+  stableUnsentHistory: boolean;
+  bindingsMatch: boolean;
+  members: readonly ("converted" | "cancelled" | "other")[];
+  competingWork: boolean;
+  entry: "absent" | "present" | "closed";
+  acceptedPrior: boolean;
+  rootObserved: boolean;
+  nativeMatches: boolean;
+  receiptsVerified: boolean;
+  journalsCurrent: boolean;
+  storeAcknowledged: boolean;
+}
+export function observePrepared(input: PreparedObservation) {
+  const intact = input.fenced && input.snapshot === "matching" && input.stableUnsentHistory &&
+    input.bindingsMatch && input.members.length > 0 && input.members.every(m => m === "converted" || m === "cancelled") &&
+    !input.competingWork && input.entry === "absent" && input.acceptedPrior && !input.rootObserved &&
+    input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
+  const observed = intact && (input.phase === "checkpointed" || (input.phase === "proved" && input.key === null));
+  return { phase: input.phase, key: input.key, entry: input.entry, paused: true, maySend: false,
+    quarantined: !observed, requiresCheckpoint: input.phase === "proved" };
 }

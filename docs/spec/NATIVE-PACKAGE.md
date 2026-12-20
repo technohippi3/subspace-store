@@ -21,6 +21,7 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O150 | Failed startup remains paused; rollback requires matching compatibility epochs and an explicit signed whitelist. Ordinary update never restores a newly crossed review threshold. | native/test_release.py; native/test_profile.py; systemd-fixture/test_package.py |
 | O184 | After an actual host reboot with an active hold and Infisical unavailable, restoring the ordinary source recreates private runtime storage without installer preparation or attended fallback; the address, review count and hold remain. | systemd-fixture/test_package.py actual guest reboot and per-start fetch units; complete signed application rehearsal additionally required |
 | O204 | Keep native startup fenced through snapshot placement. Recover with the installed launcher, service credentials and a journaled batch after seller loss. | systemd-fixture/test-application.ts uses the shipped installer and service launcher with recorded node RPCs |
+| O212 | Keep an exact prepared replacement paused before the first store entry. Block ordinary updates and early readiness. | Recovery model, installer evidence checks and the installed application VM through retry and later attended issue |
 | O206 | Only attended replacement can keep the store running paused for exactly matched, mined issuance. Missing, stale or ambiguous evidence and every other blocker refuse this path. | TypeScript recovery model, production receipt tests and installed application VM |
 
 New public installation and release directories have mode 0755 regardless of
@@ -135,6 +136,16 @@ check, recovery must obtain a fresh statement on retry. Ordinary status
 still reports a paused store with armed entries as unready when the
 optional issuance evidence is stale. A failed database or journal read
 still fails the readiness check.
+
+A [prepared observation](RECONCILIATION.md) requires zero live store
+blockers, a fresh acknowledged version-2 statement at the journal head,
+the same store, controller batch, members, tip and review floor, and an
+exact store marker after a restore. A maintenance retry checks any prior
+marker and obtains a new statement. A block arriving during these checks
+requires a retry. Report prepared-pending, paused and review required
+with both readiness flags false. Neither ordinary maintenance nor a planned
+update can use this outcome. A live local commitment awaiting entry must
+also block a planned update when the store alone reports no blockers.
 
 The unconditional production wrapper ts/test/production/native-package.test.ts
 executes the component fixtures above. Shared workers execute once per test

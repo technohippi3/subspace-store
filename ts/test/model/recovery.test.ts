@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RecoveryModel, installationOutcome, recoveryObservationPlan } from "../../model/recovery.ts";
+import { RecoveryModel, installationOutcome, recoveryObservationPlan, observePrepared, type PreparedObservation } from "../../model/recovery.ts";
 
 test("O78: journal-only recovery pauses admission and treats an invoice without durable detection as unknown", () => {
   const model = new RecoveryModel([
@@ -75,4 +75,42 @@ test("O208: any unverified open entry blocks the entire observation plan", () =>
     for (const entries of [[prior, invalid], [invalid, prior]])
       assert.throws(() => recoveryObservationPlan(batches, entries), /unverified open entry/);
   }
+});
+
+const prepared: PreparedObservation = { phase:"checkpointed", key:null, snapshot:"matching", fenced:true,
+  stableUnsentHistory:true, bindingsMatch:true, members:["converted","cancelled"], competingWork:false,
+  entry:"absent", acceptedPrior:true, rootObserved:false, nativeMatches:true, receiptsVerified:true,
+  journalsCurrent:true, storeAcknowledged:true };
+
+test("O209: observing a coordinated preparation keeps its phase and key without send permission", () => {
+  for (const phase of ["proved", "checkpointed"] as const) for (const key of phase === "proved" ? [null] : [null, "retained"]) {
+    const result = observePrepared({ ...prepared, phase, key });
+    assert.deepEqual(result, { phase, key, paused:true, quarantined:false, maySend:false, entry:"absent",
+      requiresCheckpoint:phase === "proved" });
+  }
+});
+
+test("O210: incomplete preparation history or a competing entry keeps the model quarantined", () => {
+  const invalid: Partial<PreparedObservation>[] = [
+    { phase:"committed_local" }, { phase:"proved", key:"retained" }, { snapshot:"absent" }, { snapshot:"older" },
+    { fenced:false }, { stableUnsentHistory:false }, { bindingsMatch:false }, { members:[] }, { members:["other"] },
+    { competingWork:true }, { entry:"present" }, { entry:"closed" }, { acceptedPrior:false }, { rootObserved:true },
+    { nativeMatches:false }, { receiptsVerified:false }, { journalsCurrent:false }, { storeAcknowledged:false },
+  ];
+  for (const change of invalid) {
+    const result = observePrepared({ ...prepared, ...change });
+    assert(result.quarantined && result.paused && !result.maySend);
+  }
+});
+
+test("O212: prepared recovery is ineligible for an update even when the store has no blockers", () => {
+  const input = { prepared, paused:true, acknowledged:true, sameTip:true, reviewPreserved:true, controllerReady:true,
+    exactProof:true, blockers:[], observed:[] };
+  assert.equal(installationOutcome("replacement",input),"prepared-pending");
+  assert.equal(installationOutcome("update",input),"refuse");
+  for(const key of ["paused","acknowledged","sameTip","reviewPreserved","controllerReady","exactProof"])
+    assert.equal(installationOutcome("replacement",{...input,[key]:false}),"refuse");
+  for(const kind of ["active_hold","issuance_entry","armed_entry","uncertain_refund_send","unknown"])
+    assert.equal(installationOutcome("replacement",{...input,blockers:[{kind,id:"id"}]}),"refuse");
+  assert.equal(installationOutcome("replacement",{...input,prepared:{...prepared,snapshot:"older"}}),"refuse");
 });

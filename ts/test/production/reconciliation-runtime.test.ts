@@ -869,3 +869,222 @@ test("O207: a later unbound commitment cannot regress a final batch before refus
 test("O208: an unarmed entry missing its native tree cannot regress an earlier final batch", async (t) => {
   await assertPredecessorPreserved(t, "checkpointed", true);
 });
+
+import { script as memberScript } from "./application-fixture.ts";
+import { statement as validatePrepared } from "../../src/application/reconciliation-records.ts";
+import { successorDigest } from "../../src/controller/rebuild-records.ts";
+import { preparedHistory, preparedPipeline, excludePreparedSpend, snapshotCommitment } from "../../src/runtime/prepared-recovery.ts";
+import type { ControllerEvent } from "../../src/controller/journal.ts";
+import type { Batch } from "../../src/controller/records.ts";
+
+function preparedFixture(state: "proved" | "checkpointed" = "checkpointed", entryKey: string | null = null) {
+  const root = "2".repeat(64), space = "@space", tipHash = "a".repeat(64);
+  const orders = (["converted","cancelled"] as const).map((status, i) => ({
+    id:"o"+(i+1), handle:"item"+i+space, recipient:memberScript, status }));
+  const digest = successorDigest(orders.map(o => ({oid:o.id, name:o.handle, recipient_spk:o.recipient, status:o.status})));
+  const input:RecoveryInventory = { version:1, store:"store", sourceSequence:30, sequence:31, tipHash, tipHeight:500,
+    spaces:[space], orders, entries:[], closures:[], pending:[], preparedBlocked:false };
+  const b:Batch = { bid:"b2", space, root, digest, state, members:["o1","o2"], entry_key:entryKey, prior_root:null,
+    attempted:0, intent:0, recovery_paused:0, txid:null, delegate_in:null, fee_rate:null, raw:null, ancestors:null,
+    supersedes:null, release_failed:null, mined_height:null, answer:null };
+  const binding = { version:1, space, bid:b.bid, digest, members:b.members };
+  const batch = (phase:string) => ({kind:"batch",batch:{...b,state:phase,entry_key:phase==="checkpointed"?entryKey:null,
+    root:phase==="frozen"||phase==="staged"?null:root}});
+  const clear = {kind:"preparation_effect",...binding,operation:"pending_clear",labels:[]};
+  const history = [batch("frozen"), { kind:"preparation_pending", ...binding, phase:"owned" },
+    {...clear,phase:"intent",acknowledged:null}, {...clear,phase:"confirmed",acknowledged:true},
+    {kind:"preparation_pending",...binding,phase:"cleared"}, batch("staged"),
+    {kind:"commit_local_intent",bid:b.bid,space}, batch("committed_local"),batch("proved"),
+    ...(state==="checkpointed"?[batch(state)]:[])].map((event,i)=>({...event,seq:i+1})) as ControllerEvent[];
+  const snapshot = {name:"123-remote",store:27,controller:9,digest:"7".repeat(64)};
+  function observe() {
+    const prepared = { ...preparedHistory(b,input,history,snapshot), index:b.prior_root?1:0 };
+    const statement: RecoveryStatement = {version:2,prepared,closures:structuredClone(input.closures!),store:input.store,
+      sourceSequence:30,sequence:31,tipHeight:500,tipHash,entries:[],spaces:[{space,subsRoot:root,
+        chainRoot:b.prior_root,subsTxid:null,ahead:null}]};
+    return statement;
+  }
+  function validate(s: RecoveryStatement = observe()) {
+    return validatePrepared({statement:s,proofHash:proofHash(s),position:history.length+1},input);
+  }
+  return { input,b,history,snapshot,observe,validate };
+}
+
+test("O209: exact snapshot before checkpoint or key publication binds the original unsent batch", () => {
+  for (const state of ["proved","checkpointed"] as const) for (const key of state==="proved"?[null]:[null,"5".repeat(32)]) {
+    const f = preparedFixture(state,key), before = structuredClone(f.history);
+    const proof = f.validate().statement;
+    assert(proof.version === 2);
+    assert.equal(proof.prepared.entryKey,key);
+    assert.equal(proof.prepared.state,state);
+    assert.deepEqual(proof.entries,[]);
+    assert.equal(proof.spaces[0]!.ahead,null);
+    assert.deepEqual(f.history,before);
+    assert.equal(proof.prepared.prefix.sha256,journalEvidence(f.history).sha256);
+    assert.equal(proof.prepared.snapshot.controller,9);
+    f.history.push({kind:"store_reconciliation",seq:f.history.length+1,statement:JSON.parse(JSON.stringify(proof)),proofHash:proofHash(proof)});
+    assert.equal(f.validate().position,f.history.length+1);
+  }
+});
+
+test("O210: conflicting closures, older snapshots, historical sends and false member bindings veto preparation", () => {
+  const key = "5".repeat(32);
+  assert.throws(()=>preparedFixture("proved",key).validate());
+  for (const change of [{intent:1},{attempted:1},{state:"issuing"},{entry_key:key},{recovery_paused:1},
+    {delegate_in:"1".repeat(64)+":0"},{raw:"00"},{ancestors:"[]"},{fee_rate:1},{answer:"uncertain"},
+    {release_failed:"[]"},{txid:"4".repeat(64)},{digest:"3".repeat(64)},{root:"7".repeat(64)}]) {
+    const f=preparedFixture("checkpointed",key);
+    Object.assign(f.history[7]!.batch as object, change);
+    assert.throws(()=>f.validate());
+  }
+  for(const kind of ["preparation_abort","entry_rollback_intent","recovery_attach_txid","delivery","proof_push_intent"]) {
+    const f=preparedFixture();
+    f.history.push({kind,bid:f.b.bid,seq:f.history.length+1});
+    assert.throws(()=>f.validate());
+  }
+  for (const controller of [0,7,8,11]) {
+    const f=preparedFixture(); f.snapshot.controller=controller; assert.throws(()=>f.validate());
+  }
+  for(const status of ["requested","quoted","refund_due","issuing","ready","fulfilled"]) {
+    const f=preparedFixture(), s=f.observe(); f.input.orders[0]!.status=status;
+    assert.throws(()=>f.validate(s));
+  }
+  for(const change of [{digest:"9".repeat(64)}, {oids:["o1","o1"]}, {index:1}, {state:"committed_local"},
+    {entryKey:"invalid"},{prefix:{sequence:4,sha256:"0".repeat(64)}}]) {
+    const f=preparedFixture(), s=f.observe();Object.assign(s.prepared,change);
+    assert.throws(()=>f.validate(s));
+  }
+  for(const change of [{chainRoot:"2".repeat(64)},{ahead:key},{subsTxid:"7".repeat(64)},{subsRoot:null}]) {
+    const f=preparedFixture(), s=f.observe();Object.assign(s.spaces[0]!,change);
+    assert.throws(()=>f.validate(s));
+  }
+  for (const entry of [key, "3".repeat(32)]) {
+    const f=preparedFixture("checkpointed",key), s=f.observe();
+    const binding={entry,root:f.b.root!,space:f.b.space,oids:[...f.b.members]};
+    f.input.closures!.push(binding);
+    assert.throws(()=>f.validate(s));
+    s.closures.push(binding);
+    assert.throws(()=>f.validate(s));
+    assert.throws(()=>f.validate());
+    f.input.closures=[];
+    for(const closed of [false,true]) for(const superseded of [false,true]) {
+      f.input.entries=[{...binding,closed,superseded,revision:0,delegate:null,txid:null,conflictTxid:null}];
+      assert.throws(()=>f.validate());
+    }
+  }
+  const f=preparedFixture(), s=f.observe();
+  f.input.orders[0]!.handle="other@space";
+  assert.throws(()=>f.validate(s));
+});
+
+test("O211: the prepared root must be absent from the chain, wallet and mempool with a live unspent delegate", async () => {
+  const {input,observe}=preparedFixture(), p=observe().prepared, id="6".repeat(64);
+  const pipe = { has_pending:true, staged_count:0, commitment_idx:0, root:p.root, txid:null,
+    pending_proofs:0, proving_job_active:false, prover_configured:false, proof_index:null, proof_total:null,
+    steps:{local:"complete",proving:"skipped",broadcast:"pending",confirmed:"pending",finalized:"pending",published:"pending"} };
+  preparedPipeline(p,pipe);
+  for(const change of [{txid:id},{pending_proofs:1},{has_pending:false},{proving_job_active:true},{prover_configured:true},
+    {commitment_idx:1},{proof_index:1},{steps:{...pipe.steps,proving:"pending"}}]) {
+    assert.throws(()=>preparedPipeline(p,{...pipe,...change}));
+  }
+  for (const defect of ["none","wallet","mempool","chain","delegate","outage","moved","stale","malformed","spent"]) {
+    let reads=0;
+    const rpc={call(method:string,...args:unknown[]){
+      if(method==="getcommitment")return defect==="chain"&&args.length===2?{state_root:p.root}:null;
+      if(method==="getdelegation")return "num";
+      if(method==="getnum")return {txid:id,n:0,spent:defect==="spent"?1:null};
+      if(method==="getrawmempool")return defect==="mempool"||defect==="moved"&&reads++>0?[id]:[];
+      if(method==="gettxout")return defect==="delegate"?null:{bestblock:defect==="stale"?id:input.tipHash};
+      if(method==="getblockchaininfo")return {bestblockhash:input.tipHash};
+      if(method==="getrawtransaction"){
+        if(defect==="outage")throw Error("unavailable");
+        return {txid:id,vin:[{txid:"2".repeat(64),vout:1}],vout:[{scriptPubKey:{hex:"6a5220"+id}},{scriptPubKey:{
+          hex:defect==="wallet"||defect==="mempool"?"6a5220"+p.root:defect==="malformed"?"bad":"00"}}]};
+      }
+      throw Error("unexpected call");
+    }};
+    const check=excludePreparedSpend(p,rpc,rpc,new Set(defect==="mempool"?[]:[id]));
+    if(defect==="none"||defect==="moved")await check;else await assert.rejects(check,/unavailable|evidence/,defect);
+  }
+});
+
+test("O209: the snapshot itself holds the exact initial native commitment even when no receipt is needed", (t) => {
+  const {input,observe} = preparedFixture(), p = observe().prepared;
+  const {root} = fixture(t), dir = join(root,p.space);
+  mkdirSync(dir);
+  assert.throws(()=>snapshotCommitment(root,p,input));
+  const db = new DatabaseSync(join(dir,"subs.db"));
+  try {
+    db.exec("create table commitments(idx,root,prev_root,commit_txid); create table handles(name,script_pubkey,commitment_idx,commitment_root,parked)");
+    db.prepare("insert into commitments values(0,?,null,null)").run(p.root);
+    for (const order of input.orders)
+      db.prepare("insert into handles values(?,?,0,?,0)").run(order.handle.split("@")[0]!,Buffer.from(order.recipient,"hex"),p.root);
+    snapshotCommitment(root,p,input);
+    for (const sql of ["update commitments set idx=1","update commitments set commit_txid='sent'",
+        "update commitments set prev_root='other'","update commitments set root='different'",
+        "update handles set parked=1","update handles set commitment_idx=1","update handles set script_pubkey=x'00'",
+        "insert into handles select 'stray',script_pubkey,0,commitment_root,0 from handles limit 1","delete from handles"]) {
+      db.exec("begin;"+sql+";commit");
+      assert.throws(()=>snapshotCommitment(root,p,input), /incomplete/, sql);
+      db.exec("delete from commitments;delete from handles");
+      db.prepare("insert into commitments values(0,?,null,null)").run(p.root);
+      for(const order of input.orders) db.prepare("insert into handles values(?,?,0,?,0)")
+        .run(order.handle.split("@")[0]!,Buffer.from(order.recipient,"hex"),p.root);
+    }
+  } finally { db.close(); }
+});
+
+import { completeInventory as recoveryInventory } from "../../src/application/reconciliation-records.ts";
+import type { State as RecoveryState } from "../../src/application/records.ts";
+
+test("O213: a standalone closure needs its exact retired predecessor and cannot close the pending key", () => {
+  const f = preparedFixture(), id="a".repeat(32), root="8".repeat(64);
+  const value = recoveryInventory({ recovery:{version:1,required:true,sourceSequence:1}, settings:{tip:500},
+    orders:f.input.orders.map(o=>({...o,grants:[]})), refundSends:[], closures:[{version:1,id,root,oids:["o1"]}], listings:[{space:"space"}],
+    pending:[], entries:[] } as unknown as RecoveryState, "store",31,f.input.tipHash);
+  assert.deepEqual(value.closures,[{entry:id,root,space:f.b.space,oids:["o1"]}]);
+  f.input.closures=value.closures!;
+  assert.throws(()=>f.validate());
+  const old={...f.b,bid:"b1",state:"rebuilt",members:["o1"],entry_key:id,root};
+  f.history.unshift({kind:"batch",seq:1,batch:old});
+  f.history.forEach((row,i)=>Object.assign(row,{seq:i+1}));
+  f.snapshot.controller++;
+  const s=f.validate().statement;
+  assert.equal(s.version,2);
+  Object.assign(old,{state:"rebuilding"}); assert.throws(()=>f.validate());
+  Object.assign(old,{state:"rebuilt",root:f.b.root}); assert.throws(()=>f.validate());
+  Object.assign(old,{root:null,entry_key:null}); assert.throws(()=>f.validate());
+  f.input.closures=[]; f.validate();
+  Object.assign(old,{intent:1}); assert.throws(()=>f.validate());
+});
+
+test("O213: a disjoint final predecessor must be covered and completely delivered before prepared recovery", () => {
+  const f = preparedFixture();
+  const entry = "6".repeat(32), root = "7".repeat(64), txid = "8".repeat(64), delegate = "9".repeat(64)+":0";
+  f.b.prior_root = root;
+  for (const event of f.history) if (event.kind === "batch") Object.assign(event.batch as object,{prior_root:root});
+  const old = {...f.b,bid:"b1",state:"final",members:["o3"],entry_key:entry,root,prior_root:null,
+    txid,delegate_in:delegate,attempted:1,intent:1,mined_height:300};
+  f.history.unshift({kind:"batch",seq:1,batch:old});
+  f.history.forEach((row,i)=>Object.assign(row,{seq:i+1}));
+  f.snapshot.controller++;
+  const order = {id:"o3",handle:"earlier@space",recipient:memberScript,status:"fulfilled",grants:[]};
+  const observation = {txid,tipHeight:500,tipHash:f.input.tipHash,minedHeight:300,rootHeight:300,anchorHeight:460};
+  const state = {recovery:{version:1,required:true,sourceSequence:30},settings:{tip:500},pending:[],
+    orders:[...f.input.orders.map(o=>({...o,grants:[]})),order], closures:[], listings:[{space:"space"}],
+    entries:[{id:entry,root,bindings:[order]}],arms:[{id:entry,delegate}],commitments:[{entry,revision:1,observation}],
+    incidents:[],fulfillments:[{entry,oid:"o3"}],supersessions:[],refundSends:[]} as unknown as RecoveryState;
+  const read = () => Object.assign(f.input, recoveryInventory(state,"store",31,f.input.tipHash));
+  read();
+  const s = f.observe();
+  s.entries.push({entry,root,space:f.b.space,oids:["o3"],delegate,mode:"observed",walletTxid:txid,observation});
+  f.validate(s);
+  order.status="issuing"; read(); assert.throws(()=>f.validate(s));
+  order.status="fulfilled"; state.fulfillments=[]; read(); assert.throws(()=>f.validate(s));
+  state.fulfillments=[{oid:"o3",entry} as RecoveryState["fulfillments"][number]];
+  state.incidents=[{oid:"o3",resolution:null} as RecoveryState["incidents"][number]];
+  read(); assert.throws(()=>f.validate(s));
+  state.incidents=[]; read(); f.validate(s);
+  observation.anchorHeight=410; assert.throws(()=>f.validate(s));
+  observation.anchorHeight=460; order.handle="item0@space"; read(); assert.throws(()=>f.validate(s));
+});

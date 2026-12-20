@@ -134,3 +134,26 @@ test("O206: paused replacement requires an exact mined binding and a live acknow
     try { db.exec(sql); denied(proof); } finally { db.exec("rollback to change; release change"); }
   }
 });
+
+import { requirePausedPrepared } from "../../../deploy/native/recovery-prepared.ts";
+
+test("O212: a prepared replacement requires a current statement, exact marker and zero blockers", () => {
+  const hash="8".repeat(64), tip={height:123,hash:"9".repeat(64)};
+  const result={ready:true,acknowledged:true,mode:"reconcile",sales_paused:true,prepared_pending:true,
+    controller_sequence:100,proof_hash:hash};
+  const live={ready:true,paused:true,acknowledged:true,chain:tip,reviewCount:8,blockers:[]};
+  const evidence={position:100,proof:hash,tip,marked:true};
+  const proof={ready:true,productionReady:false,acknowledged:true,waitingSellerSetup:false,
+    diagnostic:"prepared-pending",prepared:evidence};
+  requirePausedPrepared(result,live,8,proof);
+  requirePausedPrepared({...result,mode:"maintain"},live,8,{...proof,prepared:{...evidence,marked:false}});
+  for (const change of [{ready:false},{acknowledged:false},{sales_paused:false},{mode:"apply"},
+      {prepared_pending:false},{proof_hash:"0".repeat(64)},{controller_sequence:99}])
+    assert.throws(()=>requirePausedPrepared({...result,...change},live,8,proof));
+  for (const change of [{ready:false},{acknowledged:false},{paused:false},{reviewCount:7},{chain:null},
+      {chain:{...tip,height:124}},{blockers:[{kind:"active_hold",id:"o1"}]}])
+    assert.throws(()=>requirePausedPrepared(result,{...live,...change},8,proof));
+  for (const change of [{ready:false},{acknowledged:false},{productionReady:true},{waitingSellerSetup:true},
+      {diagnostic:"ready"},{prepared:undefined},{prepared:{...evidence,marked:false}}])
+    assert.throws(()=>requirePausedPrepared(result,live,8,{...proof,...change}));
+});
