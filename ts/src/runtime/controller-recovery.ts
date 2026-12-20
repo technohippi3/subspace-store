@@ -403,6 +403,8 @@ export async function reconcileBound(host: RunnerHost, inventory: RecoveryInvent
     if (e.delegate && b.delegate_in && e.delegate !== b.delegate_in) fail("controller/store delegate differs");
     if (!e.closed && !e.superseded && e.delegate && b.txid && e.txid && b.txid !== e.txid)
       fail("controller/store transaction differs");
+    if (!e.closed && !e.superseded && !e.delegate && (b.intent || b.attempted))
+      fail("open entry has an attempted intent or missing local tree; manual recovery required");
     return [{ original: b, e }];
   });
   for (const e of inventory.entries) {
@@ -412,6 +414,13 @@ export async function reconcileBound(host: RunnerHost, inventory: RecoveryInvent
   for (const order of inventory.orders)
     if (["issuing", "ready", "fulfilled"].includes(order.status) && !inventory.entries.some(e => e.oids.includes(order.id)))
       fail("unbound issuance history needs manual recovery");
+  // A matching store entry alone cannot establish that the restored
+  // native tree still holds an unarmed commitment. Read all of them
+  // before the first adoption, journal append or state change.
+  for (const { original, e } of pairs) {
+    if (!e.superseded && !e.closed && !e.delegate && !await subsHolds(host, inventory, original))
+      fail("open entry has an attempted intent or missing local tree; manual recovery required");
+  }
   for (const { original, e } of pairs) {
     let b = original;
     if (e.superseded) save(db, journal, b.bid, { state: "superseded", mined_height: null });
@@ -429,8 +438,7 @@ export async function reconcileBound(host: RunnerHost, inventory: RecoveryInvent
       b = db.get(b.bid);
       if (b.state !== "broadcast" || b.txid !== known || b.intent !== 1 || b.attempted !== 1 || b.delegate_in !== e.delegate)
         save(db, journal, b.bid, { state: "broadcast", txid: known, intent: 1, attempted: 1, delegate_in: e.delegate });
-    } else if (b.intent || b.attempted || !await subsHolds(host, inventory, b))
-      fail("open entry has an attempted intent or missing local tree; manual recovery required");
+    }
   }
 }
 

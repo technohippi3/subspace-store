@@ -54,7 +54,7 @@ test("O206: only replacement may restore a paused service for exactly the acknow
 
 test("O207: a missing later binding withholds the complete observation plan", () => {
   const prior = { stage:"committed" as const, key:"entry", binding:"old" };
-  const entries = [{ key:"entry", binding:"old", closed:false }];
+  const entries = [{ key:"entry", binding:"old", state:"armed" as const }];
   assert.deepEqual(recoveryObservationPlan([prior, {stage:"selection", key:null, binding:"new"}], entries), ["entry"]);
   for (const key of [null, "missing", "entry"]) {
     const later = { stage:"committed" as const, key, binding:"new" };
@@ -62,4 +62,17 @@ test("O207: a missing later binding withholds the complete observation plan", ()
     assert.throws(() => recoveryObservationPlan([later, prior], entries), /incomplete/);
   }
   assert.throws(() => recoveryObservationPlan([prior, prior], entries), /ambiguous/);
+});
+
+test("O208: any unverified open entry blocks the entire observation plan", () => {
+  const batches = ["old", "new"].map(key => ({ key, binding: key, stage: "committed" as const }));
+  const prior = { key: "old", binding: "old", state: "armed" as const };
+  const next = { key: "new", binding: "new", state: "unarmed" as const,
+    sendIntent: false, attempted: false, treeMatches: true };
+  assert.deepEqual(recoveryObservationPlan(batches, [prior, next]), ["old", "new"]);
+  for (const change of [{ sendIntent: true }, { attempted: true }, { treeMatches: false }]) {
+    const invalid = { ...next, ...change };
+    for (const entries of [[prior, invalid], [invalid, prior]])
+      assert.throws(() => recoveryObservationPlan(batches, entries), /unverified open entry/);
+  }
 });
