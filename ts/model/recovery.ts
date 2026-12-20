@@ -68,3 +68,18 @@ export function installationOutcome(kind: "update" | "replacement", input: Repla
   for (const blocker of input.blockers) if (!expected.delete(blocker.kind + "/" + blocker.id)) return "refuse";
   return expected.size ? "refuse" : "issuance-pending";
 }
+
+/** The observation plan is all or nothing. A pre-entry commitment is
+ * different from an uncommitted selection or a retired batch. */
+export function recoveryObservationPlan(batches: readonly {
+  stage: "selection" | "committed" | "retired"; key: string | null; binding: string;
+}[], entries: readonly { key: string; binding: string; closed: boolean }[]): string[] {
+  for (const batch of batches) {
+    const row = entries.find(e => e.key === batch.key);
+    if (row ? row.binding !== batch.binding : batch.stage === "committed") throw Error("incomplete inventory");
+  }
+  for (const row of entries) {
+    if (!row.closed && batches.filter(b => b.key === row.key).length !== 1) throw Error("ambiguous binding");
+  }
+  return entries.filter(e => !e.closed).map(e => e.key);
+}

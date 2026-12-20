@@ -119,6 +119,7 @@ function installSignals(child: ChildProcess): void {
 }
 
 async function main(): Promise<void> {
+  let phase = "configuration";
   let child: ChildProcess | undefined;
   let exitResult: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined;
   const fds: number[] = [];
@@ -127,15 +128,20 @@ async function main(): Promise<void> {
     require(args.length === 2 && args[0] === "--config" && typeof args[1] === "string");
     const config = installationConfig(args[1]!);
     const state = lifecyclePaths(config);
+    phase = "maintenance locks";
     fds.push(acquire(state.lock, state.latch), acquire(state.subsLock, state.subsLatch));
+    phase = "runner configuration";
     const runner = runnerConfig(config.runnerConfig);
     const release = realpathSync(config.currentPath);
     const credentialDirectory = process.env.CREDENTIALS_DIRECTORY;
     require(typeof credentialDirectory === "string" && credentialDirectory.startsWith("/"));
+    phase = "writer lock";
     const dataLock = openSync(join(runner.subs.data_dir, "writer.lock"), constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
     fds.push(dataLock);
     flock(dataLock, "--exclusive");
+    phase = "registry configuration";
     prepareConfig(config.storeConfig, runner.subs.data_dir, credentialDirectory);
+    phase = "native launch";
     const subsUrl = new URL(runner.subs.url);
     const port = subsUrl.port || (subsUrl.protocol === "http:" ? "80" : subsUrl.protocol === "https:" ? "443" : "");
     require(port !== "");
@@ -150,6 +156,7 @@ async function main(): Promise<void> {
       child!.once("spawn", () => resolveSpawn());
     });
     installSignals(child);
+    phase = "registry readback";
     const deadline = Date.now() + 30000;
     for (;;) {
       require(child.exitCode === null && child.signalCode === null);
@@ -164,6 +171,8 @@ async function main(): Promise<void> {
     const outcome = await exitResult;
     process.exitCode = outcome.code ?? 75;
   } catch {
+    // Keep credential values, native output and command arguments private.
+    process.stderr.write(`subs startup refused during ${phase}\n`);
     if (child && exitResult) await stopChild(child, exitResult);
     process.exitCode = 75;
   } finally {

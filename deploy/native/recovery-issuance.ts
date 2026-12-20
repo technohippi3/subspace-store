@@ -2,7 +2,7 @@
  * awaits delivery. This cannot authorize a maintenance update or a send. */
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { canonicalJson, requireCondition } from "./common.ts";
+import { canonicalJson, Refused, requireCondition } from "./common.ts";
 import type { RecoveryStatement } from "../../ts/src/application/reconciliation-records.ts";
 
 type Row = Record<string, any>;
@@ -67,6 +67,17 @@ export function issuanceEvidence(store: DatabaseSync, controller: DatabaseSync, 
   bound(ids.size > 0 && same(orders.sort(), [...members].sort()));
   return { position, proof: last.proofHash, tip, blockers: digest(blocked),
     marked: marker?.version === 2 && marker.controllerSequence === position && marker.proofHash === last.proofHash };
+}
+
+// A normal paused store can have an armed entry long after the recovery
+// statement ceased to be current. Only that optional proof may be absent.
+export function statusIssuance(...args: Parameters<typeof issuanceEvidence>) {
+  try {
+    return issuanceEvidence(...args);
+  } catch (error) {
+    if (error instanceof Refused && error.code === "recovery-issuance-unbound") return undefined;
+    throw error;
+  }
 }
 
 export function requirePausedIssuance(result: Row, live: Row, minimumReview: number, controller: Row): void {

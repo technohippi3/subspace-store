@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RecoveryModel, installationOutcome } from "../../model/recovery.ts";
+import { RecoveryModel, installationOutcome, recoveryObservationPlan } from "../../model/recovery.ts";
 
 test("O78: journal-only recovery pauses admission and treats an invoice without durable detection as unknown", () => {
   const model = new RecoveryModel([
@@ -50,4 +50,16 @@ test("O206: only replacement may restore a paused service for exactly the acknow
   for (const kind of ["issuance_entry","active_hold","uncertain_refund_send","unknown","armed_entry","issuing_order"])
     assert.equal(installationOutcome("replacement", { ...facts, blockers: [...facts.blockers, {kind,id:"e"}] }), "refuse");
   assert.equal(installationOutcome("replacement", { ...facts, blockers: facts.blockers.slice(1) }), "refuse");
+});
+
+test("O207: a missing later binding withholds the complete observation plan", () => {
+  const prior = { stage:"committed" as const, key:"entry", binding:"old" };
+  const entries = [{ key:"entry", binding:"old", closed:false }];
+  assert.deepEqual(recoveryObservationPlan([prior, {stage:"selection", key:null, binding:"new"}], entries), ["entry"]);
+  for (const key of [null, "missing", "entry"]) {
+    const later = { stage:"committed" as const, key, binding:"new" };
+    assert.throws(() => recoveryObservationPlan([prior, later], entries), /incomplete/);
+    assert.throws(() => recoveryObservationPlan([later, prior], entries), /incomplete/);
+  }
+  assert.throws(() => recoveryObservationPlan([prior, prior], entries), /ambiguous/);
 });

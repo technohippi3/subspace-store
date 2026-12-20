@@ -63,7 +63,7 @@ test("O97: freshly verified superseded history permits maintenance but unknown o
 test("O206: paused replacement requires an exact mined binding and a live acknowledged recovery proof", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const { proofHash } = await import("../../src/application/reconciliation-records.ts");
-  const { issuanceEvidence, requirePausedIssuance } = await import("../../../deploy/native/recovery-issuance.ts");
+  const { issuanceEvidence, statusIssuance, requirePausedIssuance } = await import("../../../deploy/native/recovery-issuance.ts");
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   db.exec(`create table store_meta(id,store,restored);
@@ -95,6 +95,17 @@ test("O206: paused replacement requires an exact mined binding and a live acknow
   const retry = { ...controller, issuance: { ...controller.issuance, marked: false } };
   requirePausedIssuance({ ...receipt, mode: "maintain" }, live, 1, retry);
   const denied = (test: () => unknown) => assert.throws(test, /recovery-issuance-unbound/);
+  assert.deepEqual(statusIssuance(db, db, status, report, live, last, 8), controller.issuance);
+  for (const issuance of [
+    statusIssuance(db, db, status, report, { ...live, chain: { ...live.chain, height: 102 } }, last, 8),
+    statusIssuance(db, db, status, report, live, { kind: "batch", seq: 9 }, 9),
+  ]) {
+    assert.equal(issuance, undefined);
+    denied(() => requirePausedIssuance(receipt, live, 1, { ...controller, issuance }));
+  }
+  const unavailable = new DatabaseSync(":memory:");
+  unavailable.close();
+  assert.throws(() => statusIssuance(unavailable, db, status, report, live, last, 8), /not open/i);
   for (const patch of [{controller_sequence: 7}, {proof_hash: "0".repeat(64)}, {acknowledged:false}, {sales_paused:false}, {mode:"update"}])
     denied(() => requirePausedIssuance({ ...receipt, ...patch }, live, 1, controller));
   for (const patch of [{paused:false}, {reviewCount:0}, {chain:null}, {chain:{...live.chain,height:102}}, {acknowledged:false},

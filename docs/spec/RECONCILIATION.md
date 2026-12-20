@@ -46,6 +46,13 @@ or require the live database to match its bytes before startup. Registry
 credentials and SQLite state can change on the first start. Normal network,
 membership and proof checks still govern readiness.
 
+Check all required batch and entry bindings and issuing order coverage
+before attempting transaction adoption or updating any batch. A later
+unbound commitment can leave the host quarantined even though an earlier
+batch has positive spend evidence. A refusal for that missing binding must
+leave the earlier batch and journal unchanged. This check grants no new
+authority to create an entry, release a commitment or retry a send.
+
 Each active store entry must have exactly one controller batch with the
 same root, space and ordered members. An armed entry requires a known,
 consistent transaction identity, except that a journaled issuing batch with
@@ -161,6 +168,7 @@ admission. It does not enlarge the supported uncertain-send histories.
 | O96 | controller proof followed by a newer write, truncation, corruption or outage | confirm current journal | exact latest contiguous proof and digest required before completion |
 | O202 | unfinished preparation or unmatched or uncertain proof work, including a retired parent | reconcile offline | refuse the statement and retain any pending controller recovery without another native or provider request |
 | O205 | process death before and after placement and its database marker, followed by a lost start reply | retry native recovery | preserve the snapshot, establish a new stop before restart, rotate the registry credential and perform no send |
+| O207 | a final predecessor and a later committed batch without its required entry | reconcile against the older snapshot | refuse before transaction adoption and preserve both batch states and the controller journal |
 | O98 | commitment broadcast reached Core or mempool while its reply was lost | reconcile the journaled issuing batch | adopt the exact delegate/root transaction, capture its bytes and ancestors, and rebroadcast nothing |
 | A51 | matching armed store/controller history | reconcile known original transaction | retain intent/attempted state and fresh observation; no send or new permission |
 | A52 | unknown or conflicting armed identity, or controller journal outage | reconcile | refuse, retaining entry ownership |

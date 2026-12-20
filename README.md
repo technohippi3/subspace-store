@@ -24,7 +24,7 @@ pilot runtime dependencies. The [port plan](docs/spec/PORT-PLAN.md) and the
 [migration inventory and readiness review](docs/TYPESCRIPT-MIGRATION-INVENTORY.md)
 record the completed port and remaining external launch gates.
 
-All 468 applicable pilot production cases have eligible TypeScript production
+All 469 applicable pilot production cases have eligible TypeScript production
 tests in the 85-file Python-free manifest (`ts/test/python-free-manifest.json`),
 enforced without Python by `node ts/tools/case-coverage.ts --release pilot`.
 Source tests cover the shipped store, controller, attended runner CLI, recovery,
@@ -127,7 +127,7 @@ TypeScript dependencies, its direct command is
 `node ts/tools/build-native-export.ts --fetch`.
 
 `node ts/tools/case-coverage.ts --release pilot` (and the equivalent Python
-checker `python3 tools/case_coverage.py --release pilot`) enforces both 468/468
+checker `python3 tools/case_coverage.py --release pilot`) enforces both 469/469
 eligible TypeScript production test discovery and a clean-commit Python-free
 execution receipt (`ts/tools/run-python-free-tests.ts`). The
 [pilot readiness workflow](.github/workflows/pilot-release.yml) runs without

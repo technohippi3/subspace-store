@@ -831,3 +831,29 @@ test("O205: interrupted native placement preserves exact data, reestablishes the
   assert.equal(pending(), undefined);
   assert.equal(core.calls.some(c => /send|sign|fund|import|createwallet|getnewaddress/.test(c.method)), false);
 });
+
+test("O207: a later unbound commitment cannot regress a final batch before refusing recovery", async (t) => {
+  for (const state of ["committed_local", "proved", "checkpointed"] as const) {
+    const x = await interruptedAttemptFixture(t);
+    x.h.state.walletIds = [x.txid];
+    x.h.state.mempool = [x.txid];
+    const path = join(x.h.host.controller.dir, "controller.db");
+    const journal = new FileControllerJournal(x.h.journal, "runner");
+    const db = new BatchDatabase(path);
+    try {
+      const prior = db.patch(x.batch.bid, { state: "final", mined_height: 1, txid: x.txid, raw: "aa", ancestors: "[]" });
+      journal.append(prior);
+      const next = db.freeze(prior.space, ["o2"], "digest-2", prior.root);
+      journal.append(next);
+      journal.append(db.patch(next.bid, { state, root: "f".repeat(64), entry_key: state === "checkpointed" ? "2".repeat(32) : null }));
+    } finally { db.close(); }
+    x.inventory.orders.push({ id: "o2", handle: "two@space", recipient: "52", status: "converted" });
+    const before = readFileSync(x.journalFile);
+    await assert.rejects(runControllerRecovery(x.h.file, x.core.config, x.inventory), /controller batch has no bound store entry/);
+    const reopened = new BatchDatabase(path);
+    try { assert.deepEqual(reopened.batches().map(b => b.state), ["final", state]); }
+    finally { reopened.close(); }
+    assert.deepEqual(readFileSync(x.journalFile), before);
+    assert.equal(x.core.calls.some(c => /getrawmempool|walletlisttransactions|send|sign|fund/.test(c.method)), false);
+  }
+});

@@ -153,6 +153,8 @@ test("O126: native subs startup binds the registry before accepting the service"
     const refused = await wrong.done;
     running.splice(running.indexOf(wrong.child), 1);
     assert.equal(refused.code, 75, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /subs startup refused during registry readback/);
+    assert.doesNotMatch(refused.stderr, /fixture-token|fixture:cookie/);
     assert.throws(() => process.kill(wrongStarted.pid as number, 0), /ESRCH/);
     assert.equal(exclusive(writerLock), 0);
     console.log("O126 failed registry binding stopped the subs child");

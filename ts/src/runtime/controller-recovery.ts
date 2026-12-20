@@ -387,40 +387,51 @@ function save(db: BatchDatabase, journal: ControllerJournal, bid: string, fields
 }
 export async function reconcileBound(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, clients: { core: RpcClientPeer; spaced: RpcClientPeer }): Promise<void> {
   const entries = new Map(inventory.entries.map(row => [row.entry, row]));
-  for (const original of db.batches()) {
-    let b = original;
+  // Check the complete binding inventory before adopting a transaction or
+  // advancing an earlier batch. A later pre-entry loss must not downgrade a
+  // final predecessor while refusing the recovery as a whole.
+  const batches = db.batches();
+  const pairs = batches.flatMap(b => {
     const e = b.entry_key ? entries.get(b.entry_key) : undefined;
-    if (e) {
-      if (e.root !== b.root || e.space !== b.space || e.oids.join() !== [...b.members].sort().join()) fail("controller/store recovery binding differs");
-      if (e.delegate && b.delegate_in && e.delegate !== b.delegate_in) fail("controller/store delegate differs");
-      if (e.superseded) save(db, journal, b.bid, { state: "superseded", mined_height: null });
-      else if (e.closed) save(db, journal, b.bid, { state: "rebuilt" });
-      else if (e.delegate) {
-        if (b.txid && e.txid && b.txid !== e.txid) fail("controller/store transaction differs");
-        let known = e.txid ?? b.txid;
-        if (!known) known = await adoptBroadcast(clients.core, clients.spaced, db, journal, host, b);
-        else {
-          const positive = await positiveBroadcastEvidence(clients.core, clients.spaced, host, b);
-          if (positive !== known) fail(positive ? "conflicting positive broadcast readback evidence" : "adopted transaction evidence unavailable");
-          if (!b.txid) b = recordBroadcastAdoption(db, journal, b, known);
-          if (!b.raw || !b.ancestors) await captureSigned(clients.core, db, journal, b);
-        }
-        if (!known) fail("armed transaction unknown; readback/manual recovery required");
-        b = db.get(b.bid);
-        if (b.state !== "broadcast" || b.txid !== known || b.intent !== 1 || b.attempted !== 1 || b.delegate_in !== e.delegate)
-          save(db, journal, b.bid, { state: "broadcast", txid: known, intent: 1, attempted: 1, delegate_in: e.delegate });
-      } else if (b.intent || b.attempted || !await subsHolds(host, inventory, b))
-        fail("open entry has an attempted intent or missing local tree; manual recovery required");
-    } else if (!["frozen", "staged", "rebuilt", "superseded"].includes(b.state))
-      fail("controller batch has no bound store entry; manual recovery required");
-  }
+    if (!e) {
+      if (!["frozen", "staged", "rebuilt", "superseded"].includes(b.state))
+        fail("controller batch has no bound store entry; manual recovery required");
+      return [];
+    }
+    if (e.root !== b.root || e.space !== b.space || e.oids.join() !== [...b.members].sort().join())
+      fail("controller/store recovery binding differs");
+    if (e.delegate && b.delegate_in && e.delegate !== b.delegate_in) fail("controller/store delegate differs");
+    if (!e.closed && !e.superseded && e.delegate && b.txid && e.txid && b.txid !== e.txid)
+      fail("controller/store transaction differs");
+    return [{ original: b, e }];
+  });
   for (const e of inventory.entries) {
-    const matches = db.batches().filter(b => b.entry_key === e.entry);
+    const matches = batches.filter(b => b.entry_key === e.entry);
     if (matches.length !== 1 && !e.closed) fail("store entry lacks one controller batch; manual recovery required");
   }
   for (const order of inventory.orders)
     if (["issuing", "ready", "fulfilled"].includes(order.status) && !inventory.entries.some(e => e.oids.includes(order.id)))
       fail("unbound issuance history needs manual recovery");
+  for (const { original, e } of pairs) {
+    let b = original;
+    if (e.superseded) save(db, journal, b.bid, { state: "superseded", mined_height: null });
+    else if (e.closed) save(db, journal, b.bid, { state: "rebuilt" });
+    else if (e.delegate) {
+      let known = e.txid ?? b.txid;
+      if (!known) known = await adoptBroadcast(clients.core, clients.spaced, db, journal, host, b);
+      else {
+        const positive = await positiveBroadcastEvidence(clients.core, clients.spaced, host, b);
+        if (positive !== known) fail(positive ? "conflicting positive broadcast readback evidence" : "adopted transaction evidence unavailable");
+        if (!b.txid) b = recordBroadcastAdoption(db, journal, b, known);
+        if (!b.raw || !b.ancestors) await captureSigned(clients.core, db, journal, b);
+      }
+      if (!known) fail("armed transaction unknown; readback/manual recovery required");
+      b = db.get(b.bid);
+      if (b.state !== "broadcast" || b.txid !== known || b.intent !== 1 || b.attempted !== 1 || b.delegate_in !== e.delegate)
+        save(db, journal, b.bid, { state: "broadcast", txid: known, intent: 1, attempted: 1, delegate_in: e.delegate });
+    } else if (b.intent || b.attempted || !await subsHolds(host, inventory, b))
+      fail("open entry has an attempted intent or missing local tree; manual recovery required");
+  }
 }
 
 async function transactionPosition(core: RpcClientPeer, txid: string): Promise<{ height: number; depth: number } | null> {

@@ -130,6 +130,12 @@ Both readiness flags remain false. It permits attended progress on the
 running store without granting admission, issuance or payment authority.
 It cannot satisfy the ordinary maintenance or update checks.
 
+If the tip changes or the controller journal advances before the final
+check, recovery must obtain a fresh statement on retry. Ordinary status
+still reports a paused store with armed entries as unready when the
+optional issuance evidence is stale. A failed database or journal read
+still fails the readiness check.
+
 The unconditional production wrapper ts/test/production/native-package.test.ts
 executes the component fixtures above. Shared workers execute once per test
 process; no stored receipt can satisfy a case. Its systemd worker uses actual

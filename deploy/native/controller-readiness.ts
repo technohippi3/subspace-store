@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { canonicalJson, command, config, jsonFile, requireCondition } from "./common.ts";
 import { maintenance } from "./host.ts";
-import { issuanceEvidence } from "./recovery-issuance.ts";
+import { statusIssuance } from "./recovery-issuance.ts";
 import { preflight } from "./host-preflight.ts";
 
 // Keep the installed order lookup, proof reader and journal identical to
@@ -45,7 +45,8 @@ async function main(): Promise<void> {
 
     const runner = await openReadinessRunner(appSrc, runnerRaw);
     let bootstrap = false;
-    let issuance: ReturnType<typeof issuanceEvidence> | undefined;
+    let pending = false;
+    let issuance: ReturnType<typeof statusIssuance>;
     try {
       const storeStatus = await runner.store.status();
       const seller = (storeStatus.seller as Record<string, any> | undefined) ?? {};
@@ -81,12 +82,14 @@ async function main(): Promise<void> {
       const roDb = new DatabaseSync(controllerDbPath, { readOnly: true });
       try {
         const position = acknowledgedControllerPosition(roDb, recoveryCmd);
-        if (!bootstrap && maint.paused && maint.blockers.some((b: {kind: string}) => b.kind === "armed_entry")) {
-          const history = await runner.controller.journalEntries!();
+        pending = !bootstrap && maint.paused === true && maint.blockers.some((b: {kind: string}) => b.kind === "armed_entry");
+        if (pending) {
+          const last = (await runner.controller.journalEntries!()).at(-1);
+          requireCondition(last && last.seq === position, "controller-position-changed");
           const store = new DatabaseSync(String(runtime.database), { readOnly: true });
           try {
             store.exec("begin");
-            issuance = issuanceEvidence(store, roDb, storeStatus, report, maint, history.at(-1)!, position);
+            issuance = statusIssuance(store, roDb, storeStatus, report, maint, last, position);
           } finally { store.close(); }
         }
       } finally { roDb.close(); }
@@ -98,10 +101,10 @@ async function main(): Promise<void> {
       JSON.stringify({
         ready: true,
         acknowledged: true,
-        productionReady: !bootstrap && !issuance,
+        productionReady: !bootstrap && !pending,
         ...(issuance && { issuance }),
         waitingSellerSetup: bootstrap,
-        diagnostic: issuance ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
+        diagnostic: pending ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
       }) + "\n",
     );
   } catch {

@@ -149,7 +149,10 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     const trustPath = process.env.SUBSPACE_PACKAGE_RELEASE_TRUST ?? host.trust;
     host.copy(trustPath, `${etc}/release-trust.pem`);
     host.put("/fixture/core.cookie", "fixture:recorded-only-credential", 0o600);
-    host.copy(join(HERE, "recorded-nodes.ts"), "/fixture/recorded-nodes.ts");
+    // Guest root and the separate subs user both run this code. A private
+    // checkout may have mode 0600 even for ordinary tracked source files.
+    host.put("/fixture/recorded-nodes.ts", readFileSync(join(HERE, "recorded-nodes.ts")), 0o644);
+    assert.equal(host.exec(["stat", "-c", "%u:%a", "/fixture/recorded-nodes.ts"]).stdout.toString().trim(), "0:644");
     host.put("/fixture/state.json", { coreAvailable: true });
     host.put("/fixture/nodes.json", {
       corePort,
@@ -536,6 +539,13 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       host.put(`${base}/recorded/broadcast.json`, bcast);
     }
     seller("pause", "--apply");
+    // The last journal record is an ordinary broadcast. A paused operator
+    // must still see status even without a current replacement statement.
+    const [beforeLoss] = invoke(["status"]);
+    assert.equal(beforeLoss.paused, true);
+    assert.equal(beforeLoss.ready, false);
+    assert.equal(beforeLoss.productionReady, false);
+    assert.equal(beforeLoss.diagnostic, undefined);
     host.exec(["systemctl", "stop", "subspace-fixture-proxy.service", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
     host.exec(["/usr/local/bin/node", "-e", wipeScript]);
     const [afterBatch] = invoke(["recover", "--confirm", "fixture"], { timeout: 300 });
