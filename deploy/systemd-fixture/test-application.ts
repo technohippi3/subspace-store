@@ -332,14 +332,16 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       return invoke(["apply", "--manifest", `${root}/manifest.json`, "--signature", `${root}/manifest.sig`, "--artifact", `${root}/release.tar.gz`], { success });
     };
 
-    const status = (): Record<string, any> => {
+    const operator = (path:string, body?:unknown): Record<string, any> => {
       const script = [
         'import { config } from "file:///bootstrap/native/common.ts";',
         'import { operator } from "file:///bootstrap/native/host.ts";',
-        'console.log(JSON.stringify(await operator(config(process.argv[1]), "/operator/status")));',
+        'console.log(JSON.stringify(await operator(config(process.argv[1]), process.argv[2], process.argv[3] ? JSON.parse(process.argv[3]) : undefined)));',
       ].join(" ");
-      return JSON.parse(host.exec(["/usr/local/bin/node", "--input-type=module", "-e", script, configPath]).stdout.toString("utf8"));
+      return JSON.parse(host.exec(["/usr/local/bin/node", "--input-type=module", "-e", script, configPath, path,
+        ...(body === undefined ? [] : [JSON.stringify(body)])]).stdout.toString("utf8"));
     };
+    const status = () => operator("/operator/status");
 
     const seller = (...args: string[]): Record<string, any> =>
       JSON.parse(host.exec([`${current}/bin/node`, `${current}/native/seller.ts`, "--config", configPath, ...args], { timeout: 60 }).stdout.toString("utf8"));
@@ -572,7 +574,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     const [beforeLoss] = invoke(["status"]);
     assert.equal(beforeLoss.paused, true);
     assert.equal(beforeLoss.ready, false);
-    assert.equal(beforeLoss.productionReady, false);
+    assert.equal(beforeLoss.productionReady, false, JSON.stringify(beforeLoss));
     assert.equal(beforeLoss.diagnostic, undefined);
     host.exec(["systemctl", "stop", "subspace-fixture-proxy.service", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
     host.exec(["/usr/local/bin/node", "-e", wipeScript]);
@@ -611,6 +613,65 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     assert.equal(postRecoveryRunner.batches[0].state, "mined");
     assert.equal(postRecoveryRunner.batches[0].txid, rIssued.txid);
 
+    // Advance the recorded chain and record an authenticated delivery.
+    // This exercises custody and recovery, not a real relay or buyer import.
+    const snapshot = (path:string) => JSON.parse(host.exec(["cat",path]).stdout.toString("utf8"));
+    // The two service users share only a read-only height marker.
+    host.exec(["touch", "/fixture/state.json.anchored"]);
+    const watched = runnerCli("watch","b1");
+    assert.equal(watched.state,"final");
+    assert.equal(watched.certificate_status,"awaiting_certificate_verification");
+    const arm = JSON.parse(host.exec(["/usr/local/bin/node","-e",[
+      'const { DatabaseSync } = require("node:sqlite");',
+      'const db = new DatabaseSync(process.argv[1], {readOnly:true});',
+      'const row = db.prepare("select value from records where kind=?").get("entry_arm");',
+      'process.stdout.write(row.value); db.close();',
+    ].join(" "),`${base}/store/store.db`]).stdout.toString("utf8"));
+    const bound = {entry:arm.id,root:arm.root,oids:arm.oids,delegate:arm.delegate};
+    const order = {...bound,oid:arm.oids[0]};
+    const acceptRecorded = () => {
+      const fact = operator("/operator/commitments/lookup",bound);
+      assert(fact.acknowledged && fact.observation.covered);
+      const certificate = operator("/operator/certificates",{...order,revision:fact.revision,certificateRoot:bound.root,
+        certificateHeight:95,message_b64:Buffer.from("recorded certificate lookup").toString("base64")});
+      assert(certificate.acknowledged);
+      return {revision:fact.revision,certificateHash:certificate.hash};
+    };
+    const firstCertificate = acceptRecorded();
+    const firstDelivery = operator("/operator/fulfillments",{...order,...firstCertificate,relayRoot:bound.root,
+      relayHeight:95,proofHash:"f".repeat(64)});
+    assert(firstDelivery.acknowledged && firstDelivery.fulfilled);
+    const firstReceipt = operator("/operator/orders/" + order.oid).fulfillment;
+    assert.equal(firstReceipt.certificateHash, firstCertificate.certificateHash);
+    assert(operator("/operator/maintenance").ready);
+    host.exec(["systemctl","stop","subspace-fixture-proxy.service","subspace-fixture-store.service","subspace-fixture-subs.service"]);
+    host.exec(["/usr/local/bin/node","-e",wipeScript]);
+    for (let attempt=0; attempt<2; attempt++) {
+      const [delivered] = invoke(["recover","--confirm","fixture"],{timeout:300});
+      assert(delivered.recovered);
+      for (const report of [delivered,invoke(["status"])[0]]) {
+        assert.equal(report.diagnostic,"delivery-review");
+        assert(report.reviewRequired && report.paused && !report.ready && !report.productionReady);
+      }
+      assert.deepEqual(operator("/operator/maintenance").blockers,[{kind:"armed_entry",id:arm.id}]);
+      const restored = operator("/operator/deliveries/lookup",order);
+      assert(restored.fulfilled && !restored.acknowledged);
+      assert.equal(restored.certificateHash, firstCertificate.certificateHash);
+      assert.deepEqual(operator("/operator/orders/" + order.oid).fulfillment, firstReceipt);
+      assert.deepEqual(status().recovery_incidents.map((i:Record<string,any>)=>[i.oid,i.reasons,i.resolution]),
+        [[order.oid,["application_restored"],null]]);
+    }
+    const [refusal, code] = install(releases[1]!, false);
+    assert.notEqual(code, 0);
+    assert.deepEqual(refusal.blockers, [{kind:"armed_entry", id:arm.id}]);
+    assert.equal(acceptRecorded().certificateHash, firstCertificate.certificateHash);
+    assert.equal(operator("/operator/maintenance").ready,false);
+    const resolved = operator("/operator/incidents/resolve",{incident:1,resolution:"recorded delivery checked on replacement"});
+    assert(resolved.acknowledged);
+    assert(operator("/operator/maintenance").ready && status().paused);
+    assert.equal(snapshot(`${base}/recorded/broadcast.json`).txid,rIssued.txid);
+    assert.deepEqual(operator("/operator/orders/" + order.oid).fulfillment, firstReceipt);
+
     const finalCalls = JSON.parse(host.exec(["cat", "/fixture/rpc-calls.json"]).stdout.toString("utf8")) as Record<string, number>;
     assert.equal(finalCalls.getnewaddress, 2);
     assert.ok(finalCalls.retainedAndNew! >= 1, "missing ownership checks for cancelled and new invoices");
@@ -625,6 +686,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       configurationOverrides: ["bin/subs uses the recorded RPC fixture behind the installed launcher"],
       installedSubsStartAfterSnapshot: true,
       minedIssuancePausedAcrossRetry: true,
+      restoredDeliveryReviewAcrossRetry: true,
       preparedPausedAcrossRetryBeforeAttendedIssue: true,
       bootstrapCodeHashes: bootstrapHashes,
       release: releases[1],

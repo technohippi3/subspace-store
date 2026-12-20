@@ -98,6 +98,11 @@ function readBroadcastState(): { txid: string; root: string; raw: string; mined?
   return null;
 }
 
+function recordedTip() {
+  return existsSync(settings.stateFile + ".anchored")
+    ? { height:250, hash:"8".repeat(64) } : { height:100, hash:settings.tipHash };
+}
+
 function readSharedState(): SharedState {
   return JSON.parse(readFileSync(settings.stateFile, "utf8")) as SharedState;
 }
@@ -255,7 +260,7 @@ const server = createServer(async (req, res) => {
       if (req.method === "POST") {
         const body = rawBody.length ? (JSON.parse(rawBody.toString("utf8")) as Record<string, any>) : {};
         if (parsedUrl.pathname === "/rpc/spaced") {
-          reply({ result: { network: settings.spacesNetwork, tip: { hash: settings.tipHash, height: 100 } } });
+          reply({ result: { network: settings.spacesNetwork, tip: recordedTip() } });
           return;
         }
         if (parsedUrl.pathname === "/registry/sync") {
@@ -396,7 +401,7 @@ const server = createServer(async (req, res) => {
       reply({}, 404);
       return;
     }
-    const state = readSharedState();
+    const state = readSharedState(), tip = recordedTip();
     if (state.coreAvailable === false) {
       reply({}, 503);
       return;
@@ -437,7 +442,7 @@ const server = createServer(async (req, res) => {
     let error: unknown = null;
     switch (method) {
       case "getblockchaininfo":
-        value = { chain: settings.coreNetwork, blocks: 100, headers: 100, bestblockhash: settings.tipHash, initialblockdownload: false };
+        value = { chain: settings.coreNetwork, blocks: tip.height, headers: tip.height, bestblockhash: tip.hash, initialblockdownload: false };
         break;
       case "getnetworkinfo":
         value = { version: 310200 };
@@ -446,23 +451,23 @@ const server = createServer(async (req, res) => {
         value = { loaded: true };
         break;
       case "getindexinfo":
-        value = { txindex: { synced: true, best_block_height: 100 } };
+        value = { txindex: { synced: true, best_block_height: tip.height } };
         break;
       case "getblockhash":
-        value = params[0] === 0 ? settings.genesis : params[0] === 95 ? "9".repeat(64) : settings.tipHash;
+        value = params[0] === 0 ? settings.genesis : params[0] === 95 ? "9".repeat(64) : params[0] === 100 ? settings.tipHash : tip.hash;
         break;
       case "getblockheader":
         if (params[0] === "9".repeat(64)) {
-          value = { hash: "9".repeat(64), height: 95, confirmations: 6 };
+          value = { hash: "9".repeat(64), height: 95, confirmations: tip.height - 94 };
         } else {
-          value = { hash: params[0], height: 100, confirmations: 1 };
+          value = { hash: params[0], height: tip.height, confirmations: 1 };
         }
         break;
       case "getblockcount":
-        value = 100;
+        value = tip.height;
         break;
       case "getbestblockhash":
-        value = settings.tipHash;
+        value = tip.hash;
         break;
       case "getwalletinfo":
         value = {
@@ -470,7 +475,7 @@ const server = createServer(async (req, res) => {
           descriptors: true,
           private_keys_enabled: true,
           scanning: false,
-          lastprocessedblock: { height: 100, hash: settings.tipHash },
+          lastprocessedblock: tip,
         };
         break;
       case "listdescriptors":
@@ -498,10 +503,10 @@ const server = createServer(async (req, res) => {
           address: p.address,
           category: "receive",
           amount: p.sats / 100_000_000,
-          confirmations: p.confirmations,
+          confirmations: p.confirmations + tip.height - 100,
           txid: p.txid,
         }));
-        value = { lastblock: settings.tipHash, transactions: txs };
+        value = { lastblock: tip.hash, transactions: txs };
         break;
       }
       case "gettransaction": {
@@ -512,7 +517,7 @@ const server = createServer(async (req, res) => {
         } else {
           value = {
             txid: found.txid,
-            confirmations: found.confirmations,
+            confirmations: found.confirmations + tip.height - 100,
             blockhash: "9".repeat(64),
             decoded: {
               txid: found.txid,
@@ -523,10 +528,10 @@ const server = createServer(async (req, res) => {
         break;
       }
       case "getserverinfo":
-        value = { network: settings.spacesNetwork, tip: { hash: settings.tipHash, height: 100 }, ready: true };
+        value = { network: settings.spacesNetwork, tip: recordedTip(), ready: true };
         break;
       case "walletgetinfo":
-        value = { tip: 100, scanning: false };
+        value = { tip: tip.height, scanning: false };
         break;
       case "walletlisttransactions": {
         const bcast = readBroadcastState();
@@ -546,11 +551,11 @@ const server = createServer(async (req, res) => {
         value = "num-delegate-1";
         break;
       case "getnum":
-        value = { txid: delegateTxid, n: 0, spent: null };
+        value = { txid: delegateTxid, n: 0, spent: false };
         break;
       case "gettxout":
         value = params[0] === delegateTxid && params[1] === 0 && params[2] === true && !readBroadcastState()
-          ? { bestblock: settings.tipHash } : null;
+          ? { bestblock: tip.hash } : null;
         break;
       case "getrawmempool": {
         const bcast = readBroadcastState();
@@ -589,7 +594,7 @@ const server = createServer(async (req, res) => {
             ? {
                 txid,
                 hex: bcast.raw,
-                ...(bcast.mined ? { blockhash: "9".repeat(64), confirmations: 6 } : {}),
+                ...(bcast.mined ? { blockhash: "9".repeat(64), confirmations: tip.height - 94 } : {}),
                 vin: [{ txid: delegateTxid, vout: 0 }],
                 vout: [{ n: 0, value: 0, scriptPubKey: { hex: "6a5220" + bcast.root } }],
               }
@@ -602,7 +607,7 @@ const server = createServer(async (req, res) => {
         break;
       }
       case "getrootanchors":
-        value = [];
+        value = tip.height === 250 ? [{block:tip}] : [];
         break;
       default:
         error = { code: -32601, message: "recorded RPC is unavailable" };

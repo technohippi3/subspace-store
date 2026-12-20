@@ -178,3 +178,9 @@ test('O150: signed rollback and explicit reviewed admission state survive native
 test('O184: actual reboot recreates private secret runtime storage and ordinary source restoration preserves the hold',async()=>{
   await qualifyPlatform();
 });
+
+test("O216: an installed replacement preserves a delivered sale through review, retry and attended resolution", async () => {
+  await qualifyPlatform();
+  const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
+  if (report.restoredDeliveryReviewAcrossRetry !== true) throw Error("installed delivery review was not exercised");
+});

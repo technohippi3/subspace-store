@@ -18,6 +18,7 @@ import type { RecoveryInventory, RecoveryStatement } from "../application/reconc
 import type { PreparedBinding } from "../application/prepared-recovery.ts";
 import { inspectPrepared, missingEntry, excludePreparedSpend, preparedPipeline } from "./prepared-recovery.ts";
 import { proofHash, statement as validateStatement, type ControllerReceipt } from "../application/reconciliation-records.ts";
+import { relayCommitments } from "../application/restored-delivery.ts";
 import { replacingHost } from "./installation-fence.ts";
 import type { RuntimeConfig } from "./config.ts";
 
@@ -527,6 +528,15 @@ export async function boundStatement(
     if ((rows as unknown[]).length < 100) break;
     if (page === 999) fail("operator wallet history exceeds recovery inspection limit");
   }
+  for (const delivery of inventory.restoredDeliveries ?? []) {
+    const sale = inventory.entries.find(e => e.entry === delivery.entry);
+    if (!sale) throw Error("restored delivery lacks store entry");
+    for (const [root, height] of relayCommitments(delivery)) {
+      if (root === sale.root) continue; // commitmentFacts checks this root below.
+      const relay = object(await spacedCommitment(clients.spaced, sale.space, root));
+      if (relay.state_root !== root || relay.block_height !== height) fail("delivery relay commitment changed");
+    }
+  }
   if (prepared) await excludePreparedSpend(prepared, clients.core, clients.spaced, known);
   const rows: RecoveryStatement["entries"] = [];
   for (const e of inventory.entries) {
@@ -720,8 +730,9 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
     const proof = proofHash(statement);
     if (prepared) {
       if (validated.sha256 !== before.sha256) fail("controller prefix changed before prepared recovery");
-      validateStatement({ statement, proofHash: proof, position: validated.sequence + 1 }, inventory);
     }
+    if (prepared || inventory.restoredDeliveries?.length)
+      validateStatement({ statement, proofHash: proof, position: validated.sequence + 1 }, inventory);
     journal.appendEvent("store_reconciliation", { statement: statement as unknown as Json, proofHash: proof });
     const complete = journal.entries(), last = complete.at(-1);
     if (complete.length !== validated.sequence + 1 || last?.kind !== "store_reconciliation" || last.proofHash !== proof ||

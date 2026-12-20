@@ -1,5 +1,6 @@
 /** Installed recovery may acknowledge custody of one prepared commitment.
  * It must never turn zero store blockers into permission to resume or update. */
+import { armedEvidence, deliveryBound } from "./recovery-issuance.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalJson, Refused, requireCondition } from "./common.ts";
@@ -15,16 +16,18 @@ export function pendingBatches(db: DatabaseSync) {
 }
 
 function preparedEvidence(store: DatabaseSync, controller: DatabaseSync, status: Row, report: Row,
-    maintenance: Row, last: Row, position: number, memberDigest: (members: {name:string;recipient_spk:string;oid:string}[]) => string) {
+    maintenance: Row, last: Row, position: number, memberDigest: (members: {name:string;recipient_spk:string;oid:string;status:"converted"|"cancelled"}[]) => string) {
   const s = last.statement as RecoveryStatement;
   if (last.kind !== "store_reconciliation" || s?.version !== 2 || !same(maintenance.chain, {height:s.tipHeight,hash:s.tipHash}))
     return undefined;
   const p = s.prepared, marker = status.application_recovery;
   const meta = store.prepare("select store,restored from store_meta where id=1").get();
   const batches = pendingBatches(controller), b = batches[0]!;
+  const blocked = maintenance.blockers.length !== 0;
+  const deliveries = blocked ? armedEvidence(store,controller,status,report,maintenance,last,position,true) : undefined;
   requireBound(status.paused === true && status.acknowledged === true && status.chain &&
-    maintenance.paused === true && maintenance.acknowledged === true && maintenance.ready === true &&
-    maintenance.blockers.length === 0 && report.ready === true && report.paused?.length === 0 && report.waiting?.length === 0 &&
+    maintenance.paused === true && maintenance.acknowledged === true && maintenance.ready === !blocked &&
+    (!blocked || deliveries?.deliveryOnly === true) && report.ready === true && report.paused?.length === 0 && report.waiting?.length === 0 &&
     report.batches?.[p.bid]?.verdict === "reconciled" && last.seq === position && p.prefix.sequence + 1 === position &&
     last.proofHash === digest(s) && meta?.store === s.store && meta.restored === 0 &&
     (marker === null || (marker?.version === 2 && marker.required === false && report.store_reconciled === true)) &&
@@ -37,7 +40,7 @@ function preparedEvidence(store: DatabaseSync, controller: DatabaseSync, status:
     const order = JSON.parse(String(lookup.get(oid)?.value ?? "null"));
     requireBound(order?.id === oid && (order.status === "converted" || order.status === "cancelled") &&
       !status.recovery_incidents.some((i:Row) => i.oid === oid && i.resolution === null));
-    return { oid, name:order.handle, recipient_spk:order.recipient };
+    return { oid, name:order.handle, recipient_spk:order.recipient, status:order.status };
   });
   requireBound(p.oids.length > 0 && memberDigest(members) === p.digest);
   const rows = store.prepare("select key,value from records where kind=? order by key");
@@ -51,14 +54,14 @@ function preparedEvidence(store: DatabaseSync, controller: DatabaseSync, status:
         expected.some(e => e.entry === key && row.root === e.root && same(ids, e.oids)));
     }
   }
-  return { position, proof:last.proofHash, tip:maintenance.chain,
+  return { ...deliveries, position, proof:last.proofHash, tip:maintenance.chain,
     marked:marker?.version === 2 && marker.controllerSequence === position && marker.proofHash === last.proofHash };
 }
 
 export function statusPrepared(...args: Parameters<typeof preparedEvidence>) {
   try { return preparedEvidence(...args); }
   catch (error) {
-    if (error instanceof Refused && error.code === "recovery-prepared-unbound") return undefined;
+    if (error instanceof Refused && (error.code === "recovery-prepared-unbound" || error.code === "recovery-issuance-unbound")) return undefined;
     throw error;
   }
 }
@@ -72,6 +75,7 @@ export function requirePausedPrepared(result: Row, live: Row, minimumReview: num
     proof.waitingSellerSetup === false && proof.diagnostic === "prepared-pending" &&
     evidence?.position === result.controller_sequence && evidence.proof === result.proof_hash &&
     (result.mode === "maintain" || (result.mode === "reconcile" && evidence.marked === true)) &&
-    live.paused === true && live.ready === true && live.acknowledged === true && live.chain &&
-    same(live.chain, evidence.tip) && live.blockers.length === 0 && live.reviewCount >= minimumReview);
+    live.paused === true && live.acknowledged === true && live.chain && live.reviewCount >= minimumReview &&
+    same(live.chain, evidence.tip) && deliveryBound(result, live, evidence) &&
+    (evidence.deliveryOnly === true ? evidence.deliveryHash !== undefined : live.ready === true && live.blockers.length === 0));
 }

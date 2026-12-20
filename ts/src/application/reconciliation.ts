@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { DurableStore, type StorageError } from "../storage/store.ts";
+import { deliveryReceipt, type RestoredDelivery } from "./restored-delivery.ts";
 import { prepareStoredRecovery, readOnly } from "./recovery.ts";
 import { ApplicationError, checked, fail, type State } from "./records.ts";
 import { completeInventory, statement, type ControllerReceipt, type RecoveryInventory } from "./reconciliation-records.ts";
@@ -8,10 +9,10 @@ import { persist } from "./persistence.ts";
 import { usableEntry } from "./supersession-records.ts";
 import type { Adapters, Config } from "./store.ts";
 
-type PreparedInventory = Pick<Required<RecoveryInventory>, "closures" | "pending" | "preparedBlocked" | "openIncidents">;
+type PreparedInventory = Pick<Required<RecoveryInventory>, "closures" | "pending" | "preparedBlocked" | "openIncidents" | "restoredDeliveries">;
 export interface RecoveryController {
   run: (inventory: RecoveryInventory, prepared?: PreparedInventory) => Effect.Effect<unknown,ApplicationError>;
-  verify: (receipt: ControllerReceipt) => Effect.Effect<void,ApplicationError>;
+  verify: (receipt: ControllerReceipt, deliveries?: RestoredDelivery[]) => Effect.Effect<void,ApplicationError>;
   completePrepared?: (receipt: ControllerReceipt) => Effect.Effect<void,ApplicationError>;
   confirm: (receipt: ControllerReceipt) => Effect.Effect<void,ApplicationError>;
 }
@@ -19,8 +20,8 @@ export interface RecoveryController {
  * controller consumes the additional preparation evidence. The store validates
  * and compares the complete inventory independently on both sides of the call. */
 export function runRecoveryController(controller: RecoveryController, input: Required<RecoveryInventory>) {
-  const { closures, pending, preparedBlocked, openIncidents, ...base } = input;
-  return controller.run(base, {closures, pending, preparedBlocked, openIncidents});
+  const { closures, pending, preparedBlocked, openIncidents, restoredDeliveries, ...base } = input;
+  return controller.run(base, {closures, pending, preparedBlocked, openIncidents, restoredDeliveries});
 }
 
 type Observation = { state: State; records: readonly import("./records.ts").Record[]; tipHash?: string | undefined };
@@ -35,7 +36,7 @@ export function reconcileRecovered(config: Config, adapters: Adapters, controlle
     if(!(yield* storage.confirm(checkpoint.sequence)))return {ready:false,acknowledged:false,sales_paused:true,waiting:["store_journal"]};
     const input=yield* checked(()=>completeInventory(current.state,checkpoint.store,checkpoint.sequence,current.tipHash!));
     const raw=yield* runRecoveryController(controller,input), proof=yield* checked(()=>statement(raw,input));
-    yield* controller.verify(proof);yield* controller.confirm(proof);
+    yield* controller.verify(proof,input.restoredDeliveries);yield* controller.confirm(proof);
     const latest=yield* observe(storage,readOnly(adapters)), now=yield* storage.checkpoint();
     yield* checked(()=>{
       const a={...input,sequence:0},b={...completeInventory(latest.state,now.store,now.sequence,latest.tipHash!),sequence:0};
@@ -63,6 +64,6 @@ export function reconcileRecovered(config: Config, adapters: Adapters, controlle
       yield* controller.completePrepared(proof);
     }
     yield* storage.clearRestoreRequired(completed.seq);
-    return {ready:true,acknowledged:true,sales_paused:true,waiting:[],...(proof.statement.version===2&&{prepared_pending:true}),proof_hash:proof.proofHash,controller_sequence:proof.position};
+    return {ready:true,acknowledged:true,sales_paused:true,waiting:[],...(proof.statement.version===2&&{prepared_pending:true}),...deliveryReceipt(input,proof.proofHash),proof_hash:proof.proofHash,controller_sequence:proof.position};
   });
 }

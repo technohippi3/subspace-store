@@ -79,7 +79,8 @@ test("O208: any unverified open entry blocks the entire observation plan", () =>
 
 const prepared: PreparedObservation = { phase:"checkpointed", key:null, snapshot:"matching", fenced:true,
   stableUnsentHistory:true, bindingsMatch:true, members:["converted","cancelled"], memberIncident:false, competingWork:false,
-  entry:"absent", acceptedPrior:true, rootObserved:false, nativeMatches:true, receiptsVerified:true,
+  entry:"absent", acceptedPrior:true, rootObserved:false, delegateSpent:false, delegateInUtxoSet:true,
+  nativeMatches:true, receiptsVerified:true,
   journalsCurrent:true, storeAcknowledged:true };
 
 test("O209: observing a coordinated preparation keeps its phase and key without send permission", () => {
@@ -103,6 +104,14 @@ test("O210: incomplete preparation history or a competing entry keeps the model 
   }
 });
 
+test("O211: prepared recovery requires an explicit unspent delegate in both independent views", () => {
+  for (const delegateSpent of [false, true, null]) for (const delegateInUtxoSet of [false, true]) {
+    const result = observePrepared({ ...prepared, delegateSpent, delegateInUtxoSet });
+    assert.equal(result.quarantined, delegateSpent !== false || !delegateInUtxoSet);
+    assert(result.paused && !result.maySend);
+  }
+});
+
 test("O212: prepared recovery is ineligible for an update even when the store has no blockers", () => {
   const input = { prepared, paused:true, acknowledged:true, sameTip:true, reviewPreserved:true, controllerReady:true,
     exactProof:true, blockers:[], observed:[] };
@@ -122,4 +131,40 @@ test("O215: a member incident vetoes prepared recovery even after competing work
     assert.equal(result.phase, phase);
     assert.equal(result.entry, "absent");
   }
+});
+
+const delivered = { entry:"prior", orders:["o1","o2"], issuing:false, incident:true, mined:true,
+  acceptedRoot:true, sameTransaction:true, sameBinding:true, restored:{ delivered:["o1","o2"], incidentFreeRemainder:true, reasons:["application_restored"],
+    final:true, anchorDepth:144, superseded:false, unverified:true, sameDelivery:true, relayCovered:true, sameEvidence:true } };
+const replacement = { paused:true, acknowledged:true, sameTip:true, reviewPreserved:true, controllerReady:true,
+  exactProof:true, observed:[delivered], blockers:[{kind:"armed_entry",id:"prior"}] };
+
+test("O216: restored first deliveries permit only paused review with their exact recovery proof", () => {
+  assert.equal(installationOutcome("replacement",replacement),"delivery-review");
+  assert.equal(installationOutcome("replacement",{...replacement,prepared}),"prepared-pending");
+  assert.equal(installationOutcome("update",replacement),"refuse");
+  const partial = {...replacement,observed:[{...delivered,restored:{...delivered.restored,delivered:["o1"]}}],
+    blockers:[...replacement.blockers,{kind:"issuing_order",id:"o2"}]};
+  assert.equal(installationOutcome("replacement",partial),"issuance-pending");
+  assert.equal(installationOutcome("replacement",{...partial,prepared}),"refuse");
+  assert.equal(installationOutcome("replacement",{...partial,blockers:replacement.blockers}),"refuse");
+  const next={entry:"next",orders:["o3"],issuing:true,incident:false,mined:true,acceptedRoot:true,sameTransaction:true,sameBinding:true};
+  const mixed={...replacement,observed:[delivered,next],blockers:[...replacement.blockers,
+    {kind:"armed_entry",id:"next"},{kind:"issuing_order",id:"o3"}]};
+  assert.equal(installationOutcome("replacement",mixed),"issuance-pending");
+  assert.equal(installationOutcome("replacement",{...mixed,prepared}),"refuse");
+});
+
+test("O217: loss of any delivery or coverage evidence keeps replacement blocked", () => {
+  for(const patch of [{ delivered:[] },{ delivered:["o1","o1"] },{ delivered:["o4"] },{ incidentFreeRemainder:false },{ reasons:[] },{ reasons:["superseded"] },
+      { reasons:["application_restored","commitment_lost"] },{ final:false },{ anchorDepth:143 },
+      { superseded:true },{ unverified:false },{ sameDelivery:false },{ relayCovered:false },{ sameEvidence:false }]) {
+    const observed=[{...delivered,restored:{...delivered.restored,...patch}}];
+    assert.equal(installationOutcome("replacement",{...replacement,observed}),"refuse");
+    assert.equal(installationOutcome("replacement",{...replacement,observed,prepared}),"refuse");
+  }
+  for (const change of [{incident:false},{issuing:true},{mined:false},{acceptedRoot:false},{sameBinding:false},{sameTransaction:false}])
+    assert.equal(installationOutcome("replacement",{...replacement,observed:[{...delivered,...change}]}),"refuse");
+  for (const blockers of [[],[...replacement.blockers,...replacement.blockers],[{kind:"armed_entry",id:"foreign"}]])
+    assert.equal(installationOutcome("replacement",{...replacement,blockers}),"refuse");
 });

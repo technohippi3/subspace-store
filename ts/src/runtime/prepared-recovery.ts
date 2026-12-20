@@ -161,7 +161,7 @@ export async function excludePreparedSpend(p: PreparedBinding, core: RpcClientPe
   const num = await spaced.call("getdelegation", p.space);
   check(typeof num === "string" && num.length > 0);
   const d = record(await spaced.call("getnum", num));
-  check(hash(d.txid) && Number.isSafeInteger(d.n) && outpoint(d.txid + ":" + String(d.n)) && d.spent == null);
+  check(hash(d.txid) && Number.isSafeInteger(d.n) && outpoint(d.txid + ":" + String(d.n)) && d.spent === false);
   const pool = (await mempoolIds(core)).sort();
   const inPool = new Set(pool);
   check(inPool.size === pool.length);

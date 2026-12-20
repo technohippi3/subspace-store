@@ -123,7 +123,8 @@ delegate, recipient, root and exact transaction. Require positive mining
 and Spaces acceptance at the same height in the current independently
 verified statement and the saved store commitment. Reject a missing or
 extra order, open incident, closure, unarmed entry, unresolved or absent
-send, active hold, missing acknowledgment or any unknown blocker. Preserve
+send, active hold, missing acknowledgment or any unknown blocker. The restored delivery rule below is the only
+exception for an open incident. Preserve
 the normal certificate coverage and delivery requirements.
 
 This outcome reports recovered, paused, issuance-pending and review required.
@@ -137,8 +138,26 @@ still reports a paused store with armed entries as unready when the
 optional issuance evidence is stale. A failed database or journal read
 still fails the readiness check.
 
-A [prepared observation](RECONCILIATION.md) requires zero live store
-blockers, a fresh acknowledged version-2 statement at the journal head,
+With [restored deliveries](RECONCILIATION.md#restored-delivery), recheck each
+armed entry against the live store records, all members and their incidents,
+a closed final controller batch, the statement and the current recovery
+digest. Require the exact set of blockers. A delivered entry can coexist
+with separate mined issuance awaiting delivery or a prepared successor.
+An interrupted delivery can also have incident-free issuing members of the
+same entry. Require every one of their issuing-order blockers under the
+mined issuance rule. No issuing order may coexist with a prepared successor.
+Report delivery-review for restored deliveries alone. Keep the other outcome
+when both apply. Keep both readiness flags false, review required, sales
+paused and all incidents open. Require attended verification and resolution.
+Verify each affected delivery on the running paused store and record its
+resolution before starting another recovery or an update. A certificate
+already reverified while its incident remains open cannot use this
+exception on a maintenance retry. Maintenance, admission and update checks
+receive no exception.
+
+A [prepared observation](RECONCILIATION.md) allows no live store blockers
+apart from those exact restored deliveries. Require a fresh acknowledged
+version-2 statement at the journal head,
 the same store, controller batch, members, tip and review floor, and an
 exact store marker after a restore. A maintenance retry checks any prior
 marker and obtains a new statement. A block arriving during these checks

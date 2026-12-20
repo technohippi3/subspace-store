@@ -1,11 +1,13 @@
 import { preparedStatement, type PreparedBinding, type ClosureBinding } from "./prepared-recovery.ts";
 import { createHash } from "node:crypto";
 import { fail, whole, type State } from "./records.ts";
+import { restoredDeliveries, checkDeliveryFacts, type RestoredDelivery } from "./restored-delivery.ts";
 import { pendingWork } from "./maintenance-blockers.ts";
 import { observation, type CommitmentObservation } from "./commitment-records.ts";
 
 export interface RecoveryInventory {
   version: 1; store: string; sourceSequence: number; sequence: number; tipHeight: number; tipHash: string;
+  restoredDeliveries?: RestoredDelivery[];
   closures?: ClosureBinding[]; pending?: string[]; preparedBlocked?: boolean; openIncidents?: string[];
   orders: { id: string; handle: string; recipient: string; status: string }[];
   spaces: string[];
@@ -50,11 +52,13 @@ export function completeInventory(state: State, store: string, sequence: number,
   }).sort((a,b)=>a.entry.localeCompare(b.entry));
   // Reject an unsupported combination before journaling a prepared statement.
   // Even a final predecessor can still block maintenance during delivery.
-  const preparedBlocked = pendingWork(state, true).length > 0;
+  const deliveries = restoredDeliveries(state);
+  const restored = new Set(deliveries.map(d => d.entry));
+  const preparedBlocked = pendingWork(state, true).some(b => b.kind !== "armed_entry" || !restored.has(b.id));
   // A fresh supersession can retire the last live entry without resolving
   // an incident opened during an earlier reversal.
   const openIncidents = [...new Set(state.incidents.filter(i => i.resolution === null).map(i => i.oid))].sort();
-  return { ...inventory(state, store, sequence, tipHash), closures, preparedBlocked, openIncidents, pending: [...state.pending] };
+  return { ...inventory(state, store, sequence, tipHash), closures, preparedBlocked, openIncidents, restoredDeliveries:deliveries, pending: [...state.pending] };
 }
 export function statement(value: unknown, input: RecoveryInventory): ControllerReceipt {
   fields(value,"statement,position,proofHash"); whole(value.position,1); hash(value.proofHash);
@@ -76,6 +80,7 @@ export function statement(value: unknown, input: RecoveryInventory): ControllerR
     }else if(row.observation!==null)fail("unexpected recovery observation");
     if(mode==="superseded"?row.walletTxid!==e.conflictTxid||row.walletTxid===null:mode!=="observed"&&row.walletTxid!==null)fail("recovery wallet history differs");
   }
+  checkDeliveryFacts(input, v as unknown as RecoveryStatement);
   const candidate = prepared ? preparedStatement(v,input,value.position) : null;
   const spaces=new Set<string>();
   for(const row of v.spaces){

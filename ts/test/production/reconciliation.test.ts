@@ -163,3 +163,180 @@ test("O215: a second supersession leaves open reversal incidents after the unarm
   assert(result.status.restoreRequired && result.state.recovery!.required);
   assert.equal(result.state.incidents.filter(i => i.resolution === null).length, 2);
 });
+
+import type { TestContext } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { payment } from "./application-fixture.ts";
+import { completeInventory, type ControllerReceipt, type RecoveryStatement } from "../../src/application/reconciliation-records.ts";
+import { issuanceEvidence, requirePausedIssuance } from "../../../deploy/native/recovery-issuance.ts";
+import { statusPrepared, requirePausedPrepared } from "../../../deploy/native/recovery-prepared.ts";
+
+async function deliveredStore(t: TestContext, successor: boolean, partial = false) {
+  const f = certificateFixture(t);
+  f.adapters.chainStatus = Effect.succeed({network:"regtest",best_block_hash:f.chain.hash,blocks:f.node.tip});
+  await use(f, store => Effect.gen(function* () {
+    yield* f.prepare(store);
+    for (const oid of armed.oids) {
+      const cert = yield* store.registry.certificates.accept(f.packet(oid));
+      if (partial && oid === "o2") continue;
+      yield* store.registry.deliveries.fulfill({...armed,oid,revision:1,certificateHash:cert.hash,
+        relayRoot:armed.root,relayHeight:50,proofHash:"e".repeat(64)});
+    }
+    if (successor) {
+      const third = yield* store.request({handle:"n2@space",script_pubkey:"5120"+"3".padStart(64,"0")});
+      yield* store.quote(third.token); f.node.outputs.push(payment(3)); yield* store.observe();
+    }
+    yield* store.pause(true);
+    assert.equal((yield* store.seller.maintenance()).ready,!partial);
+  }));
+  const config = {...f.config,database:join(f.root,"delivered.db")};
+  await run(restoreApplication(config));
+  const before = await recovered(config);
+  let last: ControllerReceipt | undefined, position = 10, completions = 0, anchored = true;
+  const controller:RecoveryController = {
+    run: (input,extra) => Effect.sync(() => {
+      assert(!("restoredDeliveries" in input));
+      assert(extra && extra.preparedBlocked === partial && extra.restoredDeliveries.length === 1);
+      const base = mockStatement(input);
+      if (!anchored) base.entries[0]!.observation!.anchorHeight = 193;
+      const next = input.orders.find(o => o.id === "o3");
+      const root = "7".repeat(64);
+      const statement: RecoveryStatement = next ? {...base, version:2, closures:extra.closures,
+        spaces:[{space:"@space",subsRoot:root,chainRoot:armed.root,subsTxid:null,ahead:null}],
+        prepared:{bid:"b2",state:"checkpointed",space:"@space",entryKey:null,index:1,root,priorRoot:armed.root,
+          digest:successorDigest([{oid:next.id,name:next.handle,recipient_spk:next.recipient,status:"converted"}]),oids:[next.id],
+          prefix:{sequence:position,sha256:"4".repeat(64)},snapshot:{name:"2-checkpoint",digest:"5".repeat(64),store:1,controller:9}}} :
+        {...base,spaces:[{space:"@space",subsRoot:armed.root,chainRoot:armed.root,subsTxid:null,ahead:null}]};
+      last = {statement,proofHash:proofHash(statement),position:++position};
+      return last;
+    }),
+    verify: (_proof, deliveries) => Effect.sync(() => { assert.equal(deliveries?.[0]?.members.length,partial ? 1 : 2); }),
+    confirm: () => Effect.void,
+    completePrepared: () => Effect.sync(() => { completions++; }),
+  };
+  const recover = async (mode:"reconcile"|"maintain") => {
+    const result = mode === "reconcile" ? await run(SalesStore.reconcileRecovery(config,f.adapters,controller)) :
+      await run(SalesStore.reconcileMaintenance(config,f.adapters,controller));
+    assert(last && result.ready && result.acknowledged && result.sales_paused);
+    assert.equal(completions,successor ? (mode === "reconcile" ? 1 : 2) : 0);
+    const [status,live] = await use({...f,config},store=>Effect.gen(function* () {
+      return [yield* store.operatorStatus(),yield* store.seller.maintenance()] as const;
+    }));
+    assert.deepEqual(status.recovery_incidents,before.state.incidents);
+    assert.deepEqual(live.blockers,[{kind:"armed_entry",id:armed.entry},...(partial?[{kind:"issuing_order",id:"o2"}]:[])]);
+    assert(live.paused && !live.ready && live.acknowledged);
+    const store = new DatabaseSync(config.database), db = new DatabaseSync(":memory:");
+    t.after(() => {store.close(); db.close();});
+    db.exec("create table batches(bid,entry_key,state,space,root,txid,delegate_in,mined_height,members,intent,attempted,recovery_paused,prior_root,digest,raw,release_failed)");
+    const {statement} = last, e = statement.entries[0]!;
+    db.prepare("insert into batches values('b1',?,'final',?,?,?,?,50,?,1,1,0,null,null,null,null)")
+      .run(e.entry,e.space,e.root,e.walletTxid,e.delegate,JSON.stringify(e.oids));
+    if (statement.version === 2) {
+      const p = statement.prepared;
+      db.prepare("insert into batches values('b2',null,'checkpointed',?,?,null,null,null,?,0,0,0,?,?,null,null)")
+        .run(p.space,p.root,JSON.stringify(p.oids),p.priorRoot,p.digest);
+    }
+    const report = {ready:true,paused:[],waiting:[],batches:{b1:{verdict:"closed"},b2:{verdict:"reconciled"}},store_reconciled:true};
+    const tail = {seq:last.position,kind:"store_reconciliation",statement,proofHash:last.proofHash};
+    const receipt = {...result,mode};
+    const base = {ready:true,acknowledged:true,waitingSellerSetup:false,productionReady:false};
+    const accept = (patch:object={}, current=live, payload=tail) => {
+      if (successor) {
+        const prepared = statusPrepared(store,db,status,report,current,payload,position,successorDigest);
+        requirePausedPrepared({...receipt,...patch},current,3,{...base,prepared,diagnostic:"prepared-pending"});
+      } else {
+        const issuance = issuanceEvidence(store,db,status,report,current,payload,position);
+        requirePausedIssuance({...receipt,...patch},current,2,{...base,issuance});
+        assert.equal(issuance.deliveryOnly,!partial);
+      }
+    };
+    return {store,db,accept,live,tail};
+  };
+  return {f,config,before,recover,anchor:(value:boolean)=>{anchored=value;}};
+}
+
+test("O216: restored deliveries keep maintenance blocked but allow exact paused review with or without a prepared successor",async (t)=>{
+  const partial = await deliveredStore(t,false,true);
+  for (const mode of ["reconcile","maintain"] as const) {
+    const {accept,live} = await partial.recover(mode);
+    accept();
+    assert.throws(()=>accept({}, {...live,blockers:live.blockers.slice(0,1)}),/unbound/);
+  }
+  for (const successor of [false,true]) {
+    const {f,config,before,recover} = await deliveredStore(t,successor);
+    const draws = f.node.draws;
+    for (const mode of ["reconcile","maintain"] as const) {
+      const {store,accept} = await recover(mode);
+      accept();
+      const rows = (kind:string) => store.prepare("select value from records where kind=? order by key").all(kind)
+        .map(r=>JSON.parse(String(r.value)));
+      assert.deepEqual(rows("fulfillment"),before.state.fulfillments);
+      assert.deepEqual(rows("recovery_incident"),before.state.incidents);
+      assert(rows("certificate").every(c=>!c.valid));
+      assert.equal(rows("issuance_entry").length,1);
+      assert.equal(rows("entry_arm").length,1);
+    }
+    await use({...f,config},store=>Effect.gen(function* () {
+      for(const incident of before.state.incidents) {
+        const delivery = yield* store.registry.deliveries.status({...armed,oid:incident.oid});
+        assert(delivery.fulfilled && !delivery.acknowledged);
+        const accepted = yield* store.registry.certificates.accept(f.packet(incident.oid,delivery.revision));
+        assert(accepted.acknowledged);
+        assert(!(yield* store.seller.maintenance()).ready);
+        yield* store.registry.deliveries.resolve({incident:incident.id,resolution:"operator reverified the fixture delivery"});
+      }
+      assert((yield* store.seller.maintenance()).ready);
+    }));
+    assert.equal(f.node.draws,draws);
+  }
+});
+
+test("O217: lost delivery coverage and altered installed evidence cannot authorize restored delivery review",async (t)=>{
+  for (const successor of [false,true]) {
+    const {before,recover,config,f,anchor} = await deliveredStore(t,successor);
+    const inventory = (s:typeof before.state) => completeInventory(s,"fixture",before.status.seq,f.chain.hash);
+    assert(!inventory(before.state).preparedBlocked);
+    for (const change of [
+      (s:typeof before.state)=>{s.incidents[0]!.reasons.push("commitment_lost");},
+      (s:typeof before.state)=>{s.incidents[0]!.entry="9".repeat(32);},
+      (s:typeof before.state)=>{s.orders[0]!.status="issuing";},
+      (s:typeof before.state)=>{s.fulfillments.pop();},
+      (s:typeof before.state)=>{s.certificates[0]!.valid=true;},
+      (s:typeof before.state)=>{s.commitments[0]!.observation.anchorHeight=193;},
+      (s:typeof before.state)=>{s.fulfillments[0]!.batchHeight++;},
+      (s:typeof before.state)=>{s.supersessions.push({entry:armed.entry,active:false} as typeof s.supersessions[number]);},
+    ]) {
+      const altered=structuredClone(before.state); change(altered);
+      assert(inventory(altered).preparedBlocked);
+    }
+    anchor(false);
+    await assert.rejects(recover("reconcile"),/restored delivery is not covered/);
+    assert((await recovered(config)).status.restoreRequired);
+    anchor(true);
+    // The old tip can be replaced without changing the buried commitments.
+    f.chain.hash = "6".repeat(64);
+    f.adapters.chainStatus = Effect.succeed({network:"regtest",best_block_hash:f.chain.hash,blocks:f.node.tip});
+    const {store,db,accept,live,tail}=await recover("reconcile");
+    accept();
+    for (const patch of [{restored_delivery_hash:undefined},{restored_delivery_hash:"1".repeat(64)},{mode:"apply"}])
+      assert.throws(()=>accept(patch),/unbound/);
+    assert.throws(()=>accept({}, {...live,blockers:[],ready:true}),/unbound/);
+    assert.throws(()=>accept({}, {...live,blockers:[...live.blockers,{kind:"active_hold",id:"o4"}]}),/unbound/);
+    const altered=structuredClone(tail);
+    altered.statement.entries[0]!.observation!.anchorHeight=193;
+    altered.proofHash=proofHash(altered.statement);
+    assert.throws(()=>accept({proof_hash:altered.proofHash},live,altered),/unbound/);
+    for (const [connection,sql] of [
+      [db,"update batches set state='mined' where bid='b1'"],
+      [store,"delete from records where kind='fulfillment' and key='o1'"],
+      [store,"update records set value=json_set(value,'$.tipHash','changed') where kind='fulfillment'"],
+      [store,"delete from records where kind='recovery_incident'"],
+      [store,"insert into records select 'supersession','invalid',value,1 from records where kind='fulfillment' and key='o1'"],
+      [store,"update records set value=json_set(value,'$.blockedThrough',0) where kind='certificate'"],
+    ] as const) {
+      connection.exec("savepoint change");
+      try {connection.exec(sql);assert.throws(()=>accept(),/unbound/);}
+      finally {connection.exec("rollback to change; release change");}
+    }
+  }
+});

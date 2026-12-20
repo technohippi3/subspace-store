@@ -212,7 +212,8 @@ export async function status(value: Record<string, any>): Promise<Record<string,
       paused: report.paused,
       release: receipt.release,
       manifestDigest: receipt.manifestDigest,
-      ...(proof.diagnostic === "prepared-pending" && { diagnostic: "prepared-pending", reviewRequired: true }),
+      ...((proof.diagnostic === "prepared-pending" || proof.diagnostic === "delivery-review") &&
+        { diagnostic: proof.diagnostic, reviewRequired: true }),
       productionReady: proof.productionReady ?? true,
       waitingSellerSetup: proof.waitingSellerSetup ?? false,
     };

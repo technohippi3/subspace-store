@@ -5,6 +5,7 @@ import { configuration } from '../refunds/book.ts';
 import { allMembers } from '../refunds/families.ts';
 import { ApplicationError, checked, decode, fail, type Record, type State } from './records.ts';
 import { completeInventory, statement } from './reconciliation-records.ts';
+import { deliveryReceipt } from './restored-delivery.ts';
 import { runRecoveryController, type RecoveryController } from './reconciliation.ts';
 import { persist } from './persistence.ts';
 import { readOnly } from './recovery.ts';
@@ -41,7 +42,7 @@ export function reconcileMaintenance(config: Config, adapters: Adapters, control
     });
     if (!(yield* storage.confirm(checkpoint.sequence))) return { ready: false, acknowledged: false, sales_paused: true, waiting: ['store_journal'] };
     const raw = yield* runRecoveryController(controller,input), proof = yield* checked(() => statement(raw, input));
-    yield* controller.verify(proof); yield* controller.confirm(proof);
+    yield* controller.verify(proof, input.restoredDeliveries); yield* controller.confirm(proof);
     const latest = yield* observe(storage, readOnly(adapters)), now = yield* storage.checkpoint();
     yield* checked(() => {
       if (!latest.tipHash || !latest.state.settings.paused || latest.state.recovery?.required) fail('maintenance state changed');
@@ -56,6 +57,6 @@ export function reconcileMaintenance(config: Config, adapters: Adapters, control
     }
     return { ready: true, acknowledged: true, sales_paused: true, waiting: [],
       ...(proof.statement.version === 2 && { prepared_pending: true }),
-      proof_hash: proof.proofHash, controller_sequence: proof.position, source_sequence: checkpoint.sequence };
+      ...deliveryReceipt(input,proof.proofHash), proof_hash: proof.proofHash, controller_sequence: proof.position, source_sequence: checkpoint.sequence };
   });
 }

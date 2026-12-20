@@ -4,10 +4,12 @@ import {confirmControllerReceipt} from "./remote-controller-proof.ts";
 import { readFileSync, openSync, closeSync, fsyncSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { preparedPipeline, excludePreparedSpend } from "./prepared-recovery.ts";
-import { runControllerRecovery, completePreparedReplay } from "./controller-recovery.ts";
+import { HttpRpcPeer } from "../controller/chain-rpc.ts";
+import { runControllerRecovery, completePreparedReplay, queryRootAnchors } from "./controller-recovery.ts";
 import { Effect } from "effect";
 import { ApplicationError, checked } from "../application/records.ts";
 import { fields, proofHash, type ControllerReceipt, type RecoveryInventory } from "../application/reconciliation-records.ts";
+import { relayCommitments, type RestoredDelivery } from "../application/restored-delivery.ts";
 import type { RecoveryController } from "../application/reconciliation.ts";
 import { BitcoinRpc } from "../bitcoin/rpc.ts";
 import { carriesCommitmentRoot } from "../bitcoin/commitment.ts";
@@ -49,7 +51,7 @@ function confirmController(h:Host,receipt:ControllerReceipt){
     try{fsyncSync(fd);fsyncSync(dir);}finally{closeSync(fd);closeSync(dir);}
   });
 }
-function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
+function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt, delivered:readonly RestoredDelivery[]=[]){
   return Effect.tryPromise({try:async()=>{
     const s=receipt.statement,{wallet:_wallet,...c}=config.core,node=new BitcoinRpc(c),spaced=new BitcoinRpc({url:h.spaced.url,cookiePath:h.spaced.cookie_file});
     const rpc=(client:BitcoinRpc,method:string,...params:unknown[])=>Effect.runPromise(client.call(method,...params));
@@ -67,6 +69,21 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
       if(!h.recovery_backend || wallet.scanning===true)throw unavailable();
       await excludePreparedSpend(s.prepared,{call:(method,...args)=>rpc(node,method,...args)},
         {call:(method,...args)=>rpc(spaced,method,...args)},known);
+    }
+    if (delivered.length) {
+      const anchors=await queryRootAnchors(new HttpRpcPeer(h.spaced.url,h.spaced.cookie_file));
+      if (!anchors.length) throw unavailable();
+      const block=object(object(anchors[0]).block), height=integer(block.height);
+      if (block.hash !== undefined && await rpc(node,"getblockhash",height) !== hex(block.hash)) throw unavailable();
+      for (const delivery of delivered) {
+        const sale = s.entries.find(e => e.entry === delivery.entry);
+        if (!sale || sale.observation?.anchorHeight !== height) throw unavailable();
+        for (const [root, expected] of relayCommitments(delivery)) {
+          if (root === sale.root) continue; // The transaction check below covers the original batch.
+          const relay = object(await rpc(spaced,"getcommitment",sale.space,root));
+          if (relay.state_root !== root || relay.block_height !== expected) throw unavailable();
+        }
+      }
     }
     for(const row of s.entries)if(row.observation){
       const o=row.observation;let tx:ReturnType<typeof object>;
@@ -90,6 +107,6 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt){
 }
 export function controllerRecovery(config:RuntimeConfig,file:string):RecoveryController{
   const h=host(file,config.network,config.recoveryBackend);
-  return {run:(input,prepared)=>runController(file,config,{...input,...prepared}),verify:receipt=>verify(config,h,receipt),confirm:receipt=>confirmController(h,receipt),
+  return {run:(input,prepared)=>runController(file,config,{...input,...prepared}),verify:(receipt,delivered)=>verify(config,h,receipt,delivered),confirm:receipt=>confirmController(h,receipt),
     completePrepared:receipt=>checked(()=>completePreparedReplay(file,config,receipt))};
 }

@@ -883,7 +883,7 @@ function preparedFixture(state: "proved" | "checkpointed" = "checkpointed", entr
     id:"o"+(i+1), handle:"item"+i+space, recipient:memberScript, status }));
   const digest = successorDigest(orders.map(o => ({oid:o.id, name:o.handle, recipient_spk:o.recipient, status:o.status})));
   const input:RecoveryInventory = { version:1, store:"store", sourceSequence:30, sequence:31, tipHash, tipHeight:500,
-    spaces:[space], orders, entries:[], closures:[], pending:[], preparedBlocked:false, openIncidents:[] };
+    spaces:[space], orders, entries:[], closures:[], pending:[], preparedBlocked:false, openIncidents:[], restoredDeliveries:[] };
   const b:Batch = { bid:"b2", space, root, digest, state, members:["o1","o2"], entry_key:entryKey, prior_root:null,
     attempted:0, intent:0, recovery_paused:0, txid:null, delegate_in:null, fee_rate:null, raw:null, ancestors:null,
     supersedes:null, release_failed:null, mined_height:null, answer:null };
@@ -987,12 +987,14 @@ test("O211: the prepared root must be absent from the chain, wallet and mempool 
     {commitment_idx:1},{proof_index:1},{steps:{...pipe.steps,proving:"pending"}}]) {
     assert.throws(()=>preparedPipeline(p,{...pipe,...change}));
   }
-  for (const defect of ["none","wallet","mempool","chain","delegate","outage","moved","stale","malformed","spent"]) {
+  for (const defect of ["none","wallet","mempool","chain","delegate","outage","moved","stale","malformed","spent","missing","null","numeric","string"]) {
     let reads=0;
     const rpc={call(method:string,...args:unknown[]){
       if(method==="getcommitment")return defect==="chain"&&args.length===2?{state_root:p.root}:null;
       if(method==="getdelegation")return "num";
-      if(method==="getnum")return {txid:id,n:0,spent:defect==="spent"?1:null};
+      if(method==="getnum")return defect==="missing" ? {txid:id,n:0} : {
+        txid:id,n:0,spent:defect==="null"?null:defect==="numeric"?0:defect==="string"?"false":defect==="spent"
+      };
       if(method==="getrawmempool")return defect==="mempool"||defect==="moved"&&reads++>0?[id]:[];
       if(method==="gettxout")return defect==="delegate"?null:{bestblock:defect==="stale"?id:input.tipHash};
       if(method==="getblockchaininfo")return {bestblockhash:input.tipHash};
@@ -1041,7 +1043,7 @@ test("O213: a standalone closure needs its exact retired predecessor and cannot 
   const f = preparedFixture(), id="a".repeat(32), root="8".repeat(64);
   const value = recoveryInventory({ recovery:{version:1,required:true,sourceSequence:1}, settings:{tip:500},
     orders:f.input.orders.map(o=>({...o,grants:[]})), refundSends:[], closures:[{version:1,id,root,oids:["o1"]}], listings:[{space:"space"}],
-    pending:[], entries:[], incidents:[] } as unknown as RecoveryState, "store",31,f.input.tipHash);
+    pending:[], entries:[], arms:[], commitments:[], supersessions:[], incidents:[], fulfillments:[], certificates:[] } as unknown as RecoveryState, "store",31,f.input.tipHash);
   assert.deepEqual(value.closures,[{entry:id,root,space:f.b.space,oids:["o1"]}]);
   f.input.closures=value.closures!;
   assert.throws(()=>f.validate());
@@ -1073,7 +1075,7 @@ test("O213: a disjoint final predecessor must be covered and completely delivere
   const state = {recovery:{version:1,required:true,sourceSequence:30},settings:{tip:500},pending:[],
     orders:[...f.input.orders.map(o=>({...o,grants:[]})),order], closures:[], listings:[{space:"space"}],
     entries:[{id:entry,root,bindings:[order]}],arms:[{id:entry,delegate}],commitments:[{entry,revision:1,observation}],
-    incidents:[],fulfillments:[{entry,oid:"o3"}],supersessions:[],refundSends:[]} as unknown as RecoveryState;
+    certificates:[],incidents:[],fulfillments:[{entry,oid:"o3"}],supersessions:[],refundSends:[]} as unknown as RecoveryState;
   const read = () => Object.assign(f.input, recoveryInventory(state,"store",31,f.input.tipHash));
   read();
   const s = f.observe();
@@ -1102,4 +1104,41 @@ test("O215: controller and store both require a complete incident inventory with
     assert.throws(() => f.validate(proof), /incident/);
   }
   assert.deepEqual(f.history, before);
+});
+
+test("O217: replacement independently verifies later relay roots and current anchor coverage",async (t)=>{
+  const core = await runtimeFixture(t);
+  core.state.height = 300;
+  core.state.conf = 211;
+  const h = await recoveryHost(t,core,core.config);
+  const root = "a".repeat(64), txid = "c".repeat(64), later = "2".repeat(64), entry = "1".repeat(32);
+  h.state.root = h.state.chainRoot = h.state.txRoot = root;
+  h.state.txid = txid;
+  h.state.walletIds = [txid];
+  const statement:RecoveryStatement = {version:1,store:"delivery",sourceSequence:1,sequence:2,tipHeight:300,tipHash:core.state.hash,
+    entries:[{entry,root,space:"@space",oids:["o1"],delegate:"d".repeat(64)+":0",mode:"observed",walletTxid:txid,
+      observation:{txid,tipHeight:300,tipHash:core.state.hash,minedHeight:90,rootHeight:90,anchorHeight:300}}],
+    spaces:[{space:"@space",subsRoot:root,chainRoot:root,subsTxid:txid,ahead:null}]};
+  const receipt = {statement,position:1,proofHash:proofHash(statement)};
+  const verify = controllerRecovery(core.config,h.file).verify;
+  const member = {oid:"o1",batchHeight:90,relayHeight:140,relayRoot:later,digest:"d".repeat(64)};
+  const check = () => Effect.runPromise(verify(receipt,[{entry,members:[member]}]));
+  const respond=core.state.mutate!;
+  let retries=0, height=140, relay:string|null=later, anchor=300;
+  core.state.mutate=call=>{
+    if (call.method==="getrootanchors") {
+      if (++retries===1) return {code:-1,message:"Could not read anchors file"};
+      return {result:[{block:{height:anchor}}]};
+    }
+    if (call.method==="getcommitment" && call.params[1]===later)
+      return {result:relay===null ? null : {state_root:relay,block_height:height}};
+    return respond(call);
+  };
+  await check();
+  assert.equal(retries,2);
+  relay=null; await assert.rejects(check());
+  relay=root; await assert.rejects(check());
+  relay=later; height=139; await assert.rejects(check());
+  height=140; anchor=299; await assert.rejects(check());
+  assert(!core.calls.some(c=>/send|sign|fund|import|createwallet|getnewaddress/.test(c.method)));
 });

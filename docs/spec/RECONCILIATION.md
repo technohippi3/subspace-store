@@ -193,9 +193,10 @@ No entry or closure may claim the prepared root or key. Require exact
 controller counterparts for older entries and closures. A closure without
 an entry requires a rebuilt predecessor. A batch retired before it ever
 committed can have neither a key nor a closure. Allow disjoint final history
-only with fulfilled, incident-free members, matching mined and accepted
-transactions and certificate coverage. Refuse holds, uncertain refunds or
-other unfinished issuance before recording this observation.
+only with fulfilled members, matching mined and accepted transactions
+and certificate coverage. An open incident must satisfy the restored
+delivery rule below. Refuse holds, uncertain refunds or other unfinished
+issuance before recording this observation.
 
 Verify the selected coordinated snapshot files and both exact remote
 prefixes. Its controller row must already contain this proved commitment
@@ -210,7 +211,10 @@ databases and the corresponding controller histories.
 The controller and store each require the prior root on chain, absence
 of the prepared root in Spaces, no evidence for it in any inspected Core
 mempool or operator wallet transaction, and the live delegate unspent
-including mempool spends. Use a coherent tip and the installed synced
+including mempool spends. Require the pinned Spaces `getnum` result to
+say `spent: false` explicitly and Core to return that exact output from
+`gettxout` with the mempool included. Missing or null spend flags refuse.
+Use a coherent tip and the installed synced
 transaction index. Unavailable transactions or malformed evidence refuse.
 Unrelated mempool traffic need not stand still. Chain absence alone cannot
 prove a batch unsent.
@@ -232,6 +236,32 @@ arm, promote a proved batch, discard work or broadcast during this procedure.
 The [installer](NATIVE-PACKAGE.md) reports prepared-pending and keeps sales
 paused. A missing or older snapshot and a merely committed local batch
 still require an attended disposition outside this procedure.
+
+## Restored delivery
+
+A whole-store restore invalidates certificates and opens incidents on
+delivered orders. Only an attended replacement can keep an armed entry
+available for review while these incidents are open. Require the original
+armed entry, no closure or supersession history, the saved commitment
+final and covered, and at least one open incident. Each delivered member
+must have its first fulfillment on this entry. Every open member incident
+must belong to that delivery, have only the application_restored reason,
+and have a certificate invalidated through the incident revision. Only
+incident-free issuing members without a fulfillment can remain in flight,
+and only without a prepared successor.
+
+Both controller and store require the same mined transaction, accepted
+root and original batch height. Check each distinct later relay root
+against Spaces at its original relay height. Require final depth of at
+least 150 and anchor depth of at least 144 for all these commitments at
+the common tip. Preserve the first fulfillment, including the tip recorded
+at delivery. A change to that historical tip alone does not invalidate
+the buried commitments. Missing or conflicting coverage refuses review.
+Pass the sorted entries with their first delivery, certificate and incident
+digests separately from the version 1 inventory and journal statements.
+Compare the complete inventory again before publishing. Bind the digest
+of these facts and the current statement hash to the installed result.
+An incident on a prepared member still vetoes that preparation.
 
 ## Cases
 
@@ -264,3 +294,5 @@ still require an attended disposition outside this procedure.
 | A55 | normal runner with a completion marker | adopt readiness | require its own acknowledged journal proof, matching store UUID/source and ordinary readiness |
 | A56 | coordinated recovery snapshot | validate before copy | check exact bytes, paths, store identity and journal bounds; refuse a forged or incomplete set |
 | A57 | fresh or concurrently rewritten Spaces root-anchor file | request root anchors | retry only known open/read file errors within the finite limit; unrelated errors and exhaustion refuse without releasing ownership |
+| O216 | a delivered entry lost its certificates in a whole-store restore | verify both journals, chain and original relay commitments | allow only paused review, including alongside a separate mined issuance or prepared successor, preserving every incident and first delivery |
+| O217 | a missing or changed delivery, missing relay root, conflicting history, other incident, or stale proof | attempt paused replacement | refuse the delivery exception without weakening maintenance or update checks |

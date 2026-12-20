@@ -112,7 +112,7 @@ async function main(): Promise<void> {
         ...(prepared && { prepared }),
         ...(issuance && { issuance }),
         waitingSellerSetup: bootstrap,
-        diagnostic: prepared ? "prepared-pending" : preparation ? "preparation-active" : pending ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
+        diagnostic: prepared ? "prepared-pending" : preparation ? "preparation-active" : issuance?.deliveryOnly ? "delivery-review" : pending ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
       }) + "\n",
     );
   } catch {

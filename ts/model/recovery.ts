@@ -46,6 +46,10 @@ export interface ReplacementCheck {
   blockers: readonly { kind: string; id: string }[];
   observed: readonly {
     entry: string; orders: readonly string[]; issuing: boolean; incident: boolean;
+    restored?: {
+      delivered: readonly string[]; incidentFreeRemainder: boolean; reasons: readonly string[]; final: boolean; anchorDepth: number; superseded: boolean;
+      unverified: boolean; sameDelivery: boolean; relayCovered: boolean; sameEvidence: boolean;
+    };
     mined: boolean; acceptedRoot: boolean; sameTransaction: boolean; sameBinding: boolean;
   }[];
 }
@@ -53,26 +57,40 @@ export interface ReplacementCheck {
 export function installationOutcome(kind: "update" | "replacement", input: ReplacementCheck) {
   if (!input.paused || !input.acknowledged || !input.sameTip || !input.reviewPreserved ||
       !input.controllerReady || !input.exactProof) return "refuse";
-  if (input.prepared) {
-    if (kind !== "replacement" || input.blockers.length || input.observed.some(o => o.issuing) ||
-        observePrepared(input.prepared).quarantined) return "refuse";
-    return "prepared-pending";
-  }
-  if (!input.blockers.length) return "paused";
-  if (kind === "update") return "refuse";
+  if (input.prepared && (kind !== "replacement" || observePrepared(input.prepared).quarantined)) return "refuse";
+  let deliveries = 0, pending = 0;
   const expected = new Set<string>();
   for (const row of input.observed) {
-    if (!row.issuing) continue;
-    if (!row.mined || !row.acceptedRoot || !row.sameBinding || !row.sameTransaction || row.incident ||
+    if (!row.issuing && !row.restored) continue;
+    if (kind !== "replacement" || !row.mined || !row.acceptedRoot || !row.sameBinding || !row.sameTransaction ||
         !row.orders.length || expected.has("armed_entry/" + row.entry)) return "refuse";
     expected.add("armed_entry/" + row.entry);
+    if (row.restored) {
+      const d = row.restored;
+      if (row.issuing || !row.incident || !d.delivered.length || !d.incidentFreeRemainder || d.reasons.length !== 1 || d.reasons[0] !== "application_restored" ||
+          !d.final || !(d.anchorDepth >= 144) || d.superseded || !d.unverified || !d.sameDelivery ||
+          !d.relayCovered || !d.sameEvidence || new Set(d.delivered).size !== d.delivered.length ||
+          d.delivered.some(oid => !row.orders.includes(oid))) return "refuse";
+      for (const oid of row.orders) if (!d.delivered.includes(oid)) {
+        if (input.prepared || expected.has("issuing_order/" + oid)) return "refuse";
+        expected.add("issuing_order/" + oid);
+        pending++;
+      }
+      deliveries++;
+      continue;
+    }
+    if (row.incident || input.prepared) return "refuse";
+    pending++;
     for (const order of row.orders) {
       if (expected.has("issuing_order/" + order)) return "refuse";
       expected.add("issuing_order/" + order);
     }
   }
   for (const blocker of input.blockers) if (!expected.delete(blocker.kind + "/" + blocker.id)) return "refuse";
-  return expected.size ? "refuse" : "issuance-pending";
+  if (expected.size) return "refuse";
+  if (input.prepared) return "prepared-pending";
+  if (pending) return "issuance-pending";
+  return deliveries ? "delivery-review" : "paused";
 }
 
 /** The observation plan is all or nothing. A pre-entry commitment is
@@ -109,6 +127,8 @@ export interface PreparedObservation {
   entry: "absent" | "present" | "closed";
   acceptedPrior: boolean;
   rootObserved: boolean;
+  delegateSpent: boolean | null;
+  delegateInUtxoSet: boolean;
   nativeMatches: boolean;
   receiptsVerified: boolean;
   journalsCurrent: boolean;
@@ -118,7 +138,7 @@ export function observePrepared(input: PreparedObservation) {
   const intact = input.fenced && input.snapshot === "matching" && input.stableUnsentHistory &&
     input.bindingsMatch && input.members.length > 0 && input.members.every(m => m === "converted" || m === "cancelled") &&
     input.memberIncident === false && !input.competingWork && input.entry === "absent" && input.acceptedPrior && !input.rootObserved &&
-    input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
+    input.delegateSpent === false && input.delegateInUtxoSet && input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
   const observed = intact && (input.phase === "checkpointed" || (input.phase === "proved" && input.key === null));
   return { phase: input.phase, key: input.key, entry: input.entry, paused: true, maySend: false,
     quarantined: !observed, requiresCheckpoint: input.phase === "proved" };

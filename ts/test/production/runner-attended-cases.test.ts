@@ -393,7 +393,7 @@ test("shipped runner CLI executes status, prepare, issue, refund, broadcast-refu
           result = "num-delegate-1";
           break;
         case "getnum":
-          result = { txid: delegateTxid, n: 0, spent: null };
+          result = { txid: delegateTxid, n: 0, spent: false };
           break;
         case "getcommitment":
           result = null;
