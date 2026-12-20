@@ -124,3 +124,36 @@ export class PreparationBarrier {
   }
   finish(b: Batch): void { this.journal.appendEvent("preparation_pending", { ...identity(b), phase: "cleared" }); this.state(); }
 }
+
+interface ProofPushHistory { readonly completed: ReadonlySet<number>; readonly unresolved: number | null }
+export function proofPushHistory(entries: readonly ControllerEvent[], bid: string, space: string, root: string): ProofPushHistory {
+  const intents = new Map<number, number>(), completed = new Set<number>();
+  for (const event of entries) {
+    if (!["proof_push_intent", "proof_push_completion"].includes(event.kind)) continue;
+    const completion = event.kind === "proof_push_completion";
+    const expected = completion ? "bid,job_id,kind,message,proof_index,root,seq,space,version" : "bid,kind,proof_index,root,seq,space,version";
+    if (Object.keys(event).sort().join() !== expected || event.version !== 1 || typeof event.bid !== "string" ||
+        typeof event.space !== "string" || typeof event.root !== "string" || !hash(event.root) ||
+        !Number.isSafeInteger(event.proof_index) || Number(event.proof_index) < 0 || Number(event.proof_index) > 100_000)
+      refuse("invalid native proof push history", "invalid");
+    if (completion) {
+      if (event.job_id !== null && (typeof event.job_id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(event.job_id)) ||
+          event.message !== null && (typeof event.message !== "string" || event.message.length > 2000))
+        refuse("invalid native proof push completion", "invalid");
+    }
+    if (event.bid !== bid) continue;
+    if (event.space !== space || event.root !== root) refuse("native proof push identity differs", "invalid");
+    const index = Number(event.proof_index);
+    if (!completion) {
+      if (intents.has(index) || completed.has(index)) refuse("conflicting native proof push history", "invalid");
+      intents.set(index, Number(event.seq));
+    } else {
+      if (!intents.has(index) || completed.has(index) || Number(event.seq) < intents.get(index)!)
+        refuse("conflicting native proof push completion", "invalid");
+      completed.add(index);
+    }
+  }
+  const unresolved = [...intents.keys()].filter(index => !completed.has(index));
+  if (unresolved.length > 1) refuse("conflicting native proof push history", "invalid");
+  return { completed, unresolved: unresolved[0] ?? null };
+}

@@ -60,12 +60,12 @@ async function request(url: string, maximum: number, body?: Buffer, auth?: strin
 }
 
 export function httpBatchProver(config: BatchProverConfig, subs: string, controller: string, data: string): BatchProver {
-  if (!validProver(config)) refuse("invalid controller prover configuration", "invalid");
-  const endpoint = new URL(config.endpoint).origin;
+  const reader = proofReadback(config, data);
+  const { endpoint } = reader;
   const native = (space: string) => subs + "/spaces/" + encodeURIComponent(space);
   const token = config.token_file;
   return {
-    endpoint, lock: join(controller, "prover.lock"),
+    ...reader, lock: join(controller, "prover.lock"),
     provider: {
       async submit(input, identity) {
         const raw = await request(endpoint + "/prove", 65536, input, token, 202);
@@ -85,6 +85,21 @@ export function httpBatchProver(config: BatchProverConfig, subs: string, control
       if (!raw || raw[0] !== 1 || raw.length < 2) refuse("invalid next proof option", "invalid");
       return raw.subarray(1);
     },
+    async fulfill(space, body) {
+      if (body.length <= 9 || body.length > limit) refuse("invalid proof fulfillment size", "invalid");
+      const raw = await request(native(space) + "/proving/fulfill", 65536, body);
+      if (JSON.parse(raw!.toString())?.success !== true) refuse("uncertain proof fulfillment", "restore_required");
+    },
+  };
+}
+
+export type ProofReadback = Pick<BatchProver, "endpoint" | "applied" | "verify">;
+
+/** No provider token, job API or native write port is needed during recovery. */
+export function proofReadback(config: BatchProverConfig, data: string): ProofReadback {
+  if (!validProver(config)) refuse("invalid controller prover configuration", "invalid");
+  return {
+    endpoint: new URL(config.endpoint).origin,
     applied(identity, receipt) {
       // At the pin only a fold updates chain.tip_receipt_id. A drained
       // queue alone cannot prove what was attached to this commitment.
@@ -107,11 +122,6 @@ export function httpBatchProver(config: BatchProverConfig, subs: string, control
         const current = lstatSync(file);
         return !!row && current.dev === stat.dev && current.ino === stat.ino;
       } finally { db.close(); }
-    },
-    async fulfill(space, body) {
-      if (body.length <= 9 || body.length > limit) refuse("invalid proof fulfillment size", "invalid");
-      const raw = await request(native(space) + "/proving/fulfill", 65536, body);
-      if (JSON.parse(raw!.toString())?.success !== true) refuse("uncertain proof fulfillment", "restore_required");
     },
     verify(kind, initial, root, receipt) {
       const result = spawnSync(config.verifier, ["proof", kind, initial, root], {

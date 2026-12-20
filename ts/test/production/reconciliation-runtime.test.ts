@@ -1,3 +1,4 @@
+import { submitProof } from "../../src/controller/prover.ts";
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {execFile,spawn} from "node:child_process";
@@ -644,4 +645,94 @@ test("closed controller backup without a pending recovery row refuses before sta
   try{const row=db.prepare("select raw,ancestors from batches where bid=?").get(armed.bid) as {raw:string|null;ancestors:string|null};
     assert.equal(row.raw,null);assert.equal(row.ancestors,null);}finally{db.close();}
   assert.equal(core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
+});
+
+async function recordUncertainProof(journal: FileControllerJournal, directory: string, bid: string, root: string, previous: string) {
+  const input = Buffer.from("simulated proving input");
+  const uncertain = await submitProof(journal, {
+    async submit() { throw Error("lost reply"); },
+    async job() { throw Error("unexpected poll"); },
+    async receipt() { throw Error("unexpected receipt pull"); },
+  }, { space: "@space", commitment: root, kind: "step", endpoint: "https://provider.invalid",
+    inputDigest: createHash("sha256").update(input).digest("hex"), jobIdFormat: "input-sha256",
+    billing: { bid: bid, initial: previous, previous, id: "1".repeat(16), index: 1 } },
+  input, join(directory, "billing.lock"));
+  assert.equal(uncertain.uncertain, true);
+}
+
+test("O202: the shipped reconcile command leaves an orphaned proof in startup quarantine", async (t) => {
+  const f = fixture(t), core = await runtimeFixture(t);
+  f.adapters.newDestination = Effect.succeed(recorded);
+  await use(f, store => Effect.gen(function* () { yield* setup(store); yield* invoice(store); }));
+  const config = { ...core.config, database: join(f.root, "restored.db"), journalDirectory: f.config.journalDirectory };
+  const host = await recoveryHost(t, core, config), file = join(f.root, "runtime.json");
+  writeFileSync(file, JSON.stringify(config));
+  core.state.txids = [];
+  const journal = new FileControllerJournal(host.journal, "runner");
+  await recordUncertainProof(journal, core.root, "b1", "a".repeat(64), "c".repeat(64));
+  const before = journalEvidence(journal.entries());
+  const run = promisify(execFile);
+  await run(process.execPath, ["src/main.ts", "restore", file], { timeout: 20000 });
+  await assert.rejects(run(process.execPath, ["src/main.ts", "reconcile", file, host.file], { timeout: 20000 }),
+    /store runtime failed/);
+  const db = new DatabaseSync(config.database, { readOnly: true });
+  try {
+    assert.equal(db.prepare("SELECT restored FROM store_meta WHERE id=1").get()?.restored, 1);
+  } finally { db.close(); }
+  assert.deepEqual(journalEvidence(journal.entries()), before);
+  assert(!core.calls.some(call => /sendrawtransaction|sendtoaddress|broadcast/.test(call.method)));
+});
+
+test("O202: offline recovery cannot clear preparation ownership or uncertain proof history", async (t) => {
+  for (const mode of ["orphan", "push", "owner", "commit", "retired"] as const) {
+    const core = await runtimeFixture(t), h = await recoveryHost(t, core, core.config);
+    const inventory = emptyRecoveryInventory(core);
+    const journal = new FileControllerJournal(h.journal, "runner");
+    const root = "a".repeat(64), previous = "c".repeat(64);
+    const controllerFile = join(h.host.controller.dir, "controller.db");
+    mkdirSync(h.host.controller.dir, { recursive: true });
+    if (mode === "owner") {
+      journal.appendEvent("preparation_pending", { version: 1, bid: "b1", space: "@space",
+        members: ["o1"], digest: "a".repeat(64), phase: "owned" });
+    } else if (mode === "commit") {
+      journal.appendEvent("commit_local_intent", { bid: "b1", space: "@space" });
+    } else if (mode === "push") {
+      journal.appendEvent("proof_push_intent", { version: 1, bid: "b1", space: "@space", root, proof_index: 1 });
+    } else {
+      const seed = new BatchDatabase(join(core.root, "seed.db"));
+      const frozen = seed.freeze("@space", ["o1"], "fixture", previous);
+      const committed = seed.patch(frozen.bid, { root, state: "committed_local" });
+      if (mode === "retired") journal.append(committed);
+      await recordUncertainProof(journal, core.root, committed.bid, root, previous);
+      if (mode === "retired") {
+        // Older controllers could retire a locally committed batch with a lost prover reply.
+        const entry = "1".repeat(32);
+        const parent = seed.patch(committed.bid, { state: "rebuilt", release_failed: '["o1"]', entry_key: entry });
+        journal.append(parent);
+        inventory.spaces.push("@space");
+        inventory.orders.push({ id: "o1", handle: "one@space", recipient: "51", status: "converted" });
+        inventory.entries.push({ entry, root, space: "@space", oids: ["o1"], delegate: null, closed: true,
+          superseded: false, txid: null, conflictTxid: null, revision: 0 });
+        h.state.root = h.state.chainRoot = previous;
+        writeRecoverySnapshot(h.journal, "001-b1", inventory.store);
+        const evidence = journalEvidence(journal.entries()), db = new BatchDatabase(controllerFile);
+        const recovery = db.beginRecovery(evidence);
+        db.markSubsRestored(recovery, "001-b1");
+        db.replay([parent], recovery, evidence);
+        db.markReconciled(recovery);
+        db.close();
+      }
+      seed.close();
+    }
+    const before = journal.entries();
+    const pattern = { owner: /pending owner/, commit: /commitment outcome/, push: /no corresponding local batch/,
+      orphan: /no corresponding batch or operation/, retired: /prover submission or receipt uncertain/ }[mode];
+    await assert.rejects(runControllerRecovery(h.file, core.config, inventory), pattern);
+    assert.deepEqual(journal.entries(), before);
+    const db = new BatchDatabase(controllerFile);
+    try {
+      if (mode === "retired") assert.equal(db.pendingRecovery()?.ready_at, null);
+    } finally { db.close(); }
+    assert.equal(core.calls.some(call => /send|sign|fund|import|createwallet|getnewaddress/.test(call.method)), false);
+  }
 });

@@ -6,6 +6,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeS
 import { DatabaseSync } from "node:sqlite";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { requireRecoveryInventory } from "../controller/proof-recovery.ts";
+import { proofReadback, validProver, type BatchProverConfig } from "../controller/prover-http.ts";
 import { BatchDatabase } from "../controller/database.ts";
 import { FileControllerJournal, RemoteControllerJournal, journalEvidence, latest, type ControllerJournal } from "../controller/journal.ts";
 import { requireLatestJournaledBatchState, restoreControllerJournalOwned, validateCompletedControllerReplay } from "../controller/restore.ts";
@@ -51,6 +53,7 @@ export interface SubsClientPeer {
 }
 
 export interface RunnerHost {
+  readonly prover?: BatchProverConfig;
   readonly network: "mainnet" | "regtest";
   readonly store: { readonly url: string; readonly operator_token_file: string; readonly db: string; readonly journal_dir: string };
   readonly controller: { readonly dir: string; readonly journal_dir: string; readonly journal_name?: string; readonly operator_wallet: string; readonly snapshot_dir?: string };
@@ -94,6 +97,8 @@ function readHost(file: string, runtime: RuntimeConfig): RunnerHost {
   if (!validUrl(relay.url) || !validPath(value.verifier)) fail("invalid runner relay or verifier configuration");
   const host = value as unknown as RunnerHost;
   const backend = value.recovery_backend === undefined ? undefined : backendReference(value.recovery_backend);
+  if ("prover" in value && (!backend || !validProver(value.prover) || (subs.write_url ?? subs.url) !== subs.url))
+    fail("invalid recovery proof configuration");
   if (!sameBackend(runtime.recoveryBackend, backend)) fail("runner and store recovery backends differ");
   if (backend && (!validPath(controller.snapshot_dir) || value.version !== 2)) fail("remote recovery requires version 2 and an absolute snapshot directory");
   return backend ? { ...host, recovery_backend: backend } : host;
@@ -613,16 +618,27 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
       if (!(pending.replayed_at && pending.reconciled_at)) restoreControllerJournalOwned(db, journal);
       for (const recovery of db.pendingRecoveries()) validateCompletedControllerReplay(db, journal, recovery);
     }
-    requireLatestJournaledBatchState(db, journal, { allowInterruptedSend: true });
+    const reader = host.prover ? proofReadback(host.prover, host.subs.data_dir) : undefined;
+    const checkProofs = async (allowInterruptedSend: boolean) => {
+      const history = requireLatestJournaledBatchState(db, journal, { allowInterruptedSend });
+      await requireRecoveryInventory(history, db.batches(), journal, reader,
+        space => hostSubsGet(host, `/spaces/${encodeURIComponent(space)}/pipeline`));
+      return journalEvidence(history);
+    };
+    await checkProofs(true);
     await reconcileBound(host, inventory, db, journal, clients);
     await requireNetworks(host, inventory, true, clients);
     const statement = await boundStatement(host, inventory, db, journal, clients);
-    requireLatestJournaledBatchState(db, journal);
+    const validated = await checkProofs(false);
     const proof = proofHash(statement);
     journal.appendEvent("store_reconciliation", { statement: statement as unknown as Json, proofHash: proof });
+    const complete = journal.entries(), last = complete.at(-1);
+    if (complete.length !== validated.sequence + 1 || last?.kind !== "store_reconciliation" || last.proofHash !== proof ||
+        journalEvidence(complete, validated.sequence).sha256 !== validated.sha256)
+      fail("controller history changed during reconciliation");
     const finished = db.pendingRecoveries();
     if (finished.length) db.markReadyAll(finished.map(recovery => recovery.n));
-    const position = journal.entries().length;
+    const position = complete.length;
     return { statement, proofHash: proof, position };
   } finally { db.close(); }
 }

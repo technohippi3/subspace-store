@@ -251,6 +251,21 @@ blocked for manual reconciliation. Never repeat the POST.
 Before and after checkpoint and at the first-send fence, recheck completed
 proof history, saved objects, native receipt bytes and verification. Invalid,
 unrelated, uncertain or incomplete proof history blocks recovery readiness.
+A proved or checkpointed unsent batch must pass the same native pipeline,
+receipt and verifier checks during readiness as at checkpoint. A matching
+handle root does not prove receipt application. Use a read-only port with
+no submit, poll, receipt download or fulfillment capability. A missing port
+for controller-owned work refuses readiness. Check an unattempted issuance
+the same way while its commitment is still pending. An already sent or
+retired batch requires its own recorded proof history and saved objects.
+Do not look it up as the latest unsent native commitment.
+
+Known-unsent release must refuse unresolved proof work before acquiring a
+close identity or changing native state. Rebuilding a parent never erases
+its uncertain prover history. The offline command checks the same evidence
+before clearing controller recovery, as specified in
+[reconciliation](RECONCILIATION.md).
+
 These rules require exclusive native writer ownership and an intact
 controller journal. They grant no authority to use a paid service.
 

@@ -7,10 +7,9 @@ import { BatchDatabase, type ControllerRecoveryRow } from "./database.ts";
 import { ControllerError, refuse } from "./errors.ts";
 import { NO_ATTACH } from "./issuance.ts";
 import { journalEvidence, latest, type ControllerEvent, type ControllerJournal } from "./journal.ts";
-import { proofPushHistory } from "./preparation.ts";
-import { orphanProof, proofOutstanding } from "./batch-prover.ts";
-import { provingPipelineFact } from "./preparation-facts.ts";
-import { preparationHistory, requirePreparationIdle } from "./preparation-history.ts";
+import { requirePreparationInventory, requireRecoveryInventory, requireRecoveryProof } from "./proof-recovery.ts";
+import type { ProofReadback } from "./prover-http.ts";
+import { requirePreparationIdle } from "./preparation-history.ts";
 import { type Batch } from "./records.ts";
 import { RecoveryInventoryRegistry } from "./host.ts";
 import {
@@ -74,6 +73,7 @@ export interface RecoveryHostControllerOptions {
   readonly readyTimeoutSeconds?: number;
   readonly network?: "regtest" | "mainnet";
   readonly recoveryBackend?: RecoveryCommand;
+  readonly proofReadback?: ProofReadback;
   readonly walletSpendWithRoot?: (outpoint: string, root: string) => Promise<readonly WalletSpendMatch[]> | readonly WalletSpendMatch[];
   readonly commitmentObservationOverride?: (b: Batch) => Promise<RecoveryStatement["entries"][number]["observation"]> | RecoveryStatement["entries"][number]["observation"];
   readonly onInsertReplayRow?: (row: Batch) => void;
@@ -128,6 +128,7 @@ export class RecoveryHostController {
   readonly readyTimeoutSeconds: number;
   readonly network: "regtest" | "mainnet";
   readonly recoveryBackend: RecoveryCommand | undefined;
+  private readonly proofReadback: ProofReadback | undefined;
   walletSpendWithRootOverride: RecoveryHostControllerOptions["walletSpendWithRoot"] | undefined;
   commitmentObservationOverride: RecoveryHostControllerOptions["commitmentObservationOverride"] | undefined;
   onInsertReplayRow: ((row: Batch) => void) | undefined;
@@ -149,6 +150,7 @@ export class RecoveryHostController {
       this.readyTimeoutSeconds = options.readyTimeoutSeconds ?? 120;
       this.network = options.network ?? "regtest";
       this.recoveryBackend = options.recoveryBackend;
+      this.proofReadback = options.proofReadback;
       this.walletSpendWithRootOverride = options.walletSpendWithRoot;
       this.commitmentObservationOverride = options.commitmentObservationOverride;
       this.onInsertReplayRow = options.onInsertReplayRow;
@@ -245,9 +247,13 @@ export class RecoveryHostController {
     this.db.markSubsRestored(pending.n, snapshot);
   }
 
-  markRecovered(): void {
+  async markRecovered(): Promise<void> {
     requirePreparationIdle(this.journal);
     if (this.recoveryState() === "reconciling") {
+      const history = this.journal.entries();
+      await requireRecoveryInventory(history, this.batches(), this.journal, this.proofReadback, space => this.proofPipeline(space));
+      if (journalEvidence(history).sha256 !== journalEvidence(this.journal.entries()).sha256)
+        refuse("controller history changed during recovery", "restore_required");
       const pending = this.db.pendingRecoveries().map(r => r.n);
       if (pending.length) this.db.markReadyAll(pending);
     }
@@ -641,29 +647,16 @@ export class RecoveryHostController {
     return log;
   }
 
+  private async proofPipeline(space: string): Promise<unknown> {
+    return await this.subsRead.get(`/spaces/${space}/pipeline`);
+  }
+
   private async batchReadiness(b: Batch, history: readonly ControllerEvent[]): Promise<readonly [string, string]> {
     const st = b.state;
     try {
-      const pending = proofOutstanding(history, b, this.journal);
-      if (pending) return ["waiting", pending];
-    } catch { return ["waiting", "controller proof history or receipt unavailable"]; }
-    if (history.some(e => e.bid === b.bid && (e.kind === "proof_push_intent" || e.kind === "proof_push_completion"))) {
-      try {
-        const pushes = proofPushHistory(history, b.bid, b.space, b.root ?? "");
-        if (pushes.unresolved !== null) return ["waiting", "native proof push outcome uncertain, reconcile before continuing"];
-        if (COMMITTED_UNSENT_STATES.has(st)) {
-          const pipeline = provingPipelineFact(await this.subsRead.get(`/spaces/${b.space}/pipeline`));
-          if (pipeline.root !== b.root || !pipeline.pending || pipeline.txid !== null)
-            return ["waiting", "native proof pipeline differs from the local commitment"];
-          if (pipeline.pendingProofs !== 0 || pipeline.steps.proving !== "complete") {
-            if (!pipeline.provingJobActive && pipeline.proofIndex !== null && pushes.completed.has(pipeline.proofIndex))
-              return ["waiting", "recorded proof job disappeared at the same index, reconcile without resubmission"];
-            return ["waiting", "native proof work remains incomplete"];
-          }
-        }
-      } catch {
-        return ["waiting", "native proof history or pipeline unavailable"];
-      }
+      await requireRecoveryProof(b, history, this.journal, this.proofReadback, space => this.proofPipeline(space));
+    } catch (error) {
+      return ["waiting", error instanceof ControllerError ? error.message : "controller proof history or receipt unavailable"];
     }
     if (CLOSED_STATES.has(st)) return ["closed", st];
     if (st === "frozen" || st === "staged") return ["reconciled", "not committed locally: the cycle continues from staging"];
@@ -696,16 +689,9 @@ export class RecoveryHostController {
     let history: readonly ControllerEvent[] = [];
     try {
       history = this.journal.entries();
-      const prep = preparationHistory(history);
-      const ids = new Set(this.batches().map(b => b.bid));
-      if (orphanProof(history, this.batches())) waiting.push("prover history has no corresponding batch or operation");
-      if (history.some(e => (e.kind === "proof_push_intent" || e.kind === "proof_push_completion") &&
-          (typeof e.bid !== "string" || !ids.has(e.bid)))) waiting.push("proof history has no corresponding local batch");
-      if (prep.owner !== null || prep.unresolved !== null) {
-        waiting.push("preparation effect or global pending owner requires reconciliation");
-      }
-    } catch {
-      waiting.push("preparation journal unavailable");
+      requirePreparationInventory(history, this.batches());
+    } catch (error) {
+      waiting.push(error instanceof ControllerError ? error.message : "preparation journal unavailable");
     }
     const state = this.recoveryState();
     if (state === "required" || state === "incomplete") {

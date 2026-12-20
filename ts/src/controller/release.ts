@@ -12,6 +12,7 @@ import { entryReceipt } from "./registry-client.ts";
 import { ISSUED } from "../order.ts";
 import { preparationHistory, requirePreparationIdle } from "./preparation-history.ts";
 import { PreparationReadback } from "./preparation-readback.ts";
+import { requireSettledProofHistory } from "./proof-recovery.ts";
 import { upgradeAbortHistory } from "./journal-protocol.ts";
 
 /** Known-unsent close/rebuild only; a child remains frozen for a later preparer. */
@@ -32,6 +33,7 @@ export class KnownUnsentRelease {
       const entries = this.journal.entries(); this.db.requireRestored(new Set(latest(entries).keys()), journalEvidence(entries));
       settleRestart(this.db, this.journal);
       const b = this.db.get(bid), acknowledged = latest(entries).get(bid);
+      requireSettledProofHistory(b, entries, this.journal);
       if (possibleSend(b) || acknowledged && possibleSend(acknowledged) || entries.some(event => event.kind === "batch" &&
           batch(event.batch).bid === bid && possibleSend(batch(event.batch))))
         refuse("batch or journal records a possible send; unsent release refused");

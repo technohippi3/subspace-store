@@ -12,6 +12,7 @@ import { SINGLE_USE } from "./http-client.ts";
 import { canonicalHandle } from "./recipient.ts";
 import { ControllerError } from "./controller/errors.ts";
 import { checkHostConfig, ConfigError, RecoveryInventoryRegistry, type HostConfig } from "./controller/host.ts";
+import { proofReadback } from "./controller/prover-http.ts";
 import { buildHostControllerPorts } from "./controller/host-adapters.ts";
 import { BoundController } from "./controller/issuance.ts";
 import { FileControllerJournal, RemoteControllerJournal, type ControllerJournal } from "./controller/journal.ts";
@@ -1087,6 +1088,7 @@ function createLazyHostController(checked: HostConfig, store: RunnerStorePeer): 
       cachedRecovery = new RecoveryHostController({
         databasePath: controllerDbPath,
         journal: makeJournal(),
+        ...(checked.prover && { proofReadback: proofReadback(checked.prover, checked.subs.data_dir) }),
         store: {
           boundEntries: store.boundEntries === true,
           ordersMap: () => readStoreOrders(),

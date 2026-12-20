@@ -245,7 +245,7 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
     };
     Object.assign(k.journal, { receiptBlobs });
     let root = "", submissions = 0, reads = 0, writes = 0, applied = false, matches = false;
-    let configured = true, wrongRoot = true;
+    let configured = true, wrongRoot = true, verifierDown = false;
     const prover: BatchProver = {
       endpoint: "https://provider.invalid", lock: join(f.root, "billing.lock"),
       provider: {
@@ -262,7 +262,7 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       async next() { return applied ? null : stepRequest(prior, wrongRoot ? prior : root); },
       verify(kind, initial, current, bytes) {
         assert.deepEqual([kind, initial, current, bytes], ["step", prior, root, receipt]);
-        if (failure === "unverified") throw Error("invalid proof");
+        if (failure === "unverified" || verifierDown) throw Error("invalid proof");
         return Buffer.alloc(161);
       },
       async fulfill(label, bytes) {
@@ -275,7 +275,7 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       },
       applied(identity, bytes) { return matches && identity.commitment === root && receipt.equals(bytes); },
     };
-    const subject = { ...k, ports: { ...k.ports, checkpoint: checkpointPort,
+    const subject = { ...k, ports: { ...k.ports, release: httpPreparationNative(native.url).release, checkpoint: checkpointPort,
       preparation: { ...k.ports.preparation, native: httpPreparationNative(native.url), prover } } };
     await using(subject, c => c.freeze("@space", ["o1"]));
     await using(subject, c => c.stage("b1"));
@@ -297,21 +297,42 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
     await assert.rejects(prove());
     const peer = { get: async (path: string) => (await fetch(native.url + path)).json(),
       post: () => { throw Error("unexpected recovery write"); } };
-    const report = async () => {
+    const report = async (withReader = true) => {
       const host = new RecoveryHostController({ databasePath: k.database, journal: k.journal,
+        ...(withReader && { proofReadback: { endpoint: prover.endpoint, applied: prover.applied, verify: prover.verify } }),
         store: { boundEntries: true, order: () => ({ name: "n0@space", status: "converted", recipient_spk: scripts(1)[0]! }) },
         btc: { call: () => { throw Error("unexpected RPC"); } }, spaced: { call: () => ({ state_root: prior }) },
         subs: peer, subsRead: peer, operatorWallet: "fixture", snapshotDir: f.root });
       try { return await host.recoveryReport(); } finally { host.close(); }
     };
     const waiting = await report();
+    const beforeRollback = k.journal.entries();
+    await assert.rejects(using(subject, c => c.rollbackLocal("b1")), /submission or receipt uncertain|fulfillment incomplete/);
+    assert.deepEqual(k.journal.entries(), beforeRollback);
+    const held = await using(subject, c => c.batch("b1"));
+    assert.equal(held.state, "committed_local");
+    assert.equal(held.entry_key, null);
+    assert.equal(readNative(f.root).spaces["@space"]!.root, root);
     assert.equal(waiting.ready, false);
     assert.match(JSON.stringify(waiting.waiting), failure === "unknown" ? /submission or receipt uncertain/ : /fulfillment incomplete/);
     if (failure === "lost") {
       matches = true;
       assert.equal((await prove()).state, "proved");
       assert.equal((await report()).ready, true);
+      const confirmed = k.journal.entries();
+      assert.equal((await report(false)).ready, false);
+      verifierDown = true;
+      assert.equal((await report()).ready, false);
+      verifierDown = false;
+      applied = false;
+      assert.equal((await report()).ready, false);
+      applied = true;
+      configured = true;
+      assert.equal((await report()).ready, false);
+      configured = false;
       matches = false;
+      assert.equal((await report()).ready, false);
+      assert.deepEqual(k.journal.entries(), confirmed);
       await assert.rejects(using(subject, c => c.checkpoint("b1")), /receipt readback differs/);
       matches = true;
       blobs.clear();

@@ -64,6 +64,17 @@ An unavailable route refuses completion. This metadata attachment broadcasts
 nothing. Missing unsent tree data and unfamiliar chain/tree states remain
 manual recovery; the command does not reconstruct or discard them.
 
+Before bound reconciliation and again before publishing the statement,
+inspect the live controller journal. Require settled global preparation
+ownership, a bound outcome for every local commitment intent and a batch
+for every proof operation. Validate the complete legacy push history and
+the controller submission, receipt and fulfillment history, including
+retired parents. Unanswered work, missing receipt objects or incompatible
+ownership refuses completion. Check applicable unsent native receipts
+through the read-only [proof recovery path](CONTROLLER-PREPARATION.md).
+These are observations. They may never submit, retrieve a provider receipt,
+fulfill, roll back or clear a pending owner.
+
 The controller journals a version-1 statement covering exactly the submitted
 entries and spaces. Its SHA-256 uses recursively sorted object keys and
 compact UTF-8 JSON. The digest detects inconsistent evidence; it is not a
@@ -99,6 +110,12 @@ completes it. A new journal-only restore always re-quarantines a previously
 completed installation. Repeating reconcile after full completion refuses
 because no local restore is pending; inspect normal status instead.
 
+Require exactly the checked controller prefix followed by the expected
+statement on durable readback before marking recovery rows ready. A
+changed prefix, intervening event or fresh proof uncertainty keeps the
+recovery latch. The attended runner rechecks proof readiness before
+marking a pending controller recovery complete.
+
 The completion receipt reports ready, acknowledged, sales_paused, waiting,
 proof_hash and controller_sequence. Exit 2 and ready false mean the store
 journal has not acknowledged completion. An acknowledged successful receipt
@@ -132,6 +149,7 @@ admission. It does not enlarge the supported uncertain-send histories.
 | O94 | completion journaled but local latch still set | kill process then retry | normal startup refuses; fresh reconciliation clears the latch without a duplicate address or send |
 | O95 | changed Core transaction, stale/missing wallet history or Spaces/subs mismatch | independently verify evidence | refuse all mismatches without wallet mutation |
 | O96 | controller proof followed by a newer write, truncation, corruption or outage | confirm current journal | exact latest contiguous proof and digest required before completion |
+| O202 | unfinished preparation or unmatched or uncertain proof work, including a retired parent | reconcile offline | refuse the statement and retain any pending controller recovery without another native or provider request |
 | O98 | commitment broadcast reached Core or mempool while its reply was lost | reconcile the journaled issuing batch | adopt the exact delegate/root transaction, capture its bytes and ancestors, and rebroadcast nothing |
 | A51 | matching armed store/controller history | reconcile known original transaction | retain intent/attempted state and fresh observation; no send or new permission |
 | A52 | unknown or conflicting armed identity, or controller journal outage | reconcile | refuse, retaining entry ownership |

@@ -3,7 +3,7 @@ import { refuse } from "./errors.ts";
 import type { Batch } from "./records.ts";
 import type { ControllerEvent, ControllerJournal } from "./journal.ts";
 import type { PipelineFact } from "./preparation-facts.ts";
-import type { BatchProver } from "./prover-http.ts";
+import type { BatchProver, ProofReadback } from "./prover-http.ts";
 import { proofIdentity, proofOperation, proverState, recordedProofIdentity, recoveredProverReceipt,
   retrieveProverReceipt, submitProof, type ProofIdentity, type ProverOwnership } from "./prover.ts";
 
@@ -101,14 +101,14 @@ export function orphanProof(entries: readonly ControllerEvent[], batches: readon
 
 /** Checkpoint and send fences are read-only. They must still detect a
  * restored database missing a receipt, even with an unchanged root. */
-export function requireAppliedProof(b: Batch, fact: PipelineFact, journal: ControllerJournal, port: BatchProver) {
+export function requireAppliedProof(b: Batch, fact: PipelineFact, journal: ControllerJournal, port: ProofReadback,
+    entries: readonly ControllerEvent[] = journal.entries()) {
   const index = fact.commitmentIdx;
   requireProof(index !== null && (index === 0) === (b.prior_root === null) && b.root && fact.root === b.root &&
     fact.proverConfigured === false && fact.provingJobActive === false && fact.pendingProofs === 0 &&
     fact.proofIndex === null && fact.proofTotal === null && fact.pending && !fact.txid &&
     (fact.steps.proving === "complete" || (!index && fact.steps.proving === "skipped")),
     "native proof completion differs");
-  const entries = journal.entries();
   requireProof(journal.receiptBlobs && !entries.some(e => e.bid === b.bid && e.kind.startsWith("proof_push_")) &&
     !proofOutstanding(entries, b, journal), "incomplete controller proof history");
   for (let i = 1; i <= Math.min(index, 2); ++i) {

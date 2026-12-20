@@ -65,7 +65,7 @@ export function validateCompletedControllerReplay(db: BatchDatabase, journal: Co
 /** Readiness is meaningless while the local batch rows disagree with the
  * journal authority whose state the recovery proof describes. */
 export function requireLatestJournaledBatchState(db: BatchDatabase, journal: ControllerJournal,
-    options: { allowInterruptedSend?: boolean } = {}): void {
+    options: { allowInterruptedSend?: boolean } = {}) {
   const entries = journal.entries(), acknowledged = latest(entries), localRows = db.batches(), byId = new Map(localRows.map(value => [value.bid, value]));
   const diverged = localRows.length !== acknowledged.size || [...acknowledged.values()].some(value => {
     const row = byId.get(value.bid);
@@ -73,6 +73,7 @@ export function requireLatestJournaledBatchState(db: BatchDatabase, journal: Con
       !(options.allowInterruptedSend && (interruptedBroadcastAttempt(row, value) || journaledBroadcastAdoption(row, value, entries)));
   });
   if (diverged) refuse("controller database does not agree with the latest journaled batch state; explicit recovery required", "restore_required");
+  return entries;
 }
 
 /** Same restore, within an already owned controller database. The caller owns
