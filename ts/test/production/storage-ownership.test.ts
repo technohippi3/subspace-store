@@ -130,6 +130,8 @@ test("H12: live store ownership covers canonical path aliases, blocks serve and 
     `import { DurableStore } from ${JSON.stringify(storeUrl)};`,
     `Effect.runPromise(Effect.scoped(Effect.gen(function* () {`,
     `  yield* DurableStore.open({ database: process.argv[1], journalDirectory: process.argv[2] });`,
+    // Effect.never alone leaves Node free to exit before the parent sends SIGKILL.
+    `  setTimeout(() => process.exit(3), 60_000);`,
     `  process.stdout.write("owned\\n");`,
     `  yield* Effect.never;`,
     `})));`,
@@ -137,11 +139,18 @@ test("H12: live store ownership covers canonical path aliases, blocks serve and 
   const holder = spawn(process.execPath, ["--input-type=module", "-e", holderScript, aliasDb, config.journalDirectory], {
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const readyLine = (await once(holder.stdout, "data"))[0].toString("utf8").trim();
+  const exited = once(holder, "exit");
+  t.after(async () => {
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill("SIGKILL");
+    await exited;
+  });
+  const readyLine = (await Promise.race([
+    once(holder.stdout, "data"),
+    exited.then(() => { throw Error("holder exited before reporting ownership"); }),
+  ]))[0].toString("utf8").trim();
   assert.equal(readyLine, "owned");
   assert.throws(() => ownDatabase(realDb), /store busy/);
-  const exited = once(holder, "exit");
-  holder.kill("SIGKILL");
+  assert.equal(holder.kill("SIGKILL"), true);
   const [, signal] = await exited;
   assert.equal(signal, "SIGKILL");
   assert.equal(existsSync(realDb + ".lock"), true);

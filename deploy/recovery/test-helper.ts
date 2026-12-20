@@ -9,6 +9,7 @@ import {
   existsSync,
   fstatSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -504,6 +505,98 @@ test("fsync durability, O_NOATIME journal reads, 8192 pagination boundary and di
   }
 });
 
+test("death on either side of publication leaves an absent or single-link durable retry", t => {
+  for (const phase of ["before", "after"]) {
+    const f = makeHelperFixture(t);
+    const payload = Buffer.from("publication fixture"), sha256 = sha(payload);
+    const data = payload.toString("base64");
+    const crash = (file: string, message: Record<string, unknown>) => {
+      // Exercise the real helper and its installation lock. Stop exactly
+      // at the namespace transition, before its directory sync.
+      const hook = `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const rename = fs.renameSync;
+        fs.renameSync = (from, to) => {
+          if (!to.endsWith("/" + ${JSON.stringify(file)})) return rename(from, to);
+          if (${phase === "after"}) rename(from, to);
+          process.kill(process.pid, "SIGKILL");
+        };
+        syncBuiltinESMExports();
+      `;
+      const proc = spawnSync(process.execPath,
+        ["--import", "data:text/javascript," + encodeURIComponent(hook), ...f.command.slice(1)],
+        { input: JSON.stringify({ version: 1, ...message }), timeout: 10_000 });
+      assert.equal(proc.signal, "SIGKILL", proc.stderr?.toString());
+    };
+    crash(".installation", { op: "probe" });
+    assert.equal(existsSync(join(f.root, ".installation")), phase === "after");
+    f.request("probe");
+    const manifest = f.makeManifest();
+    for (const stream of ["store", "controller"]) {
+      crash(filename(2), { op: "journal-append", stream, sequence: 2, sha256, data });
+      const path = join(f.root, stream, filename(2));
+      assert.equal(existsSync(path), phase === "after");
+      if (existsSync(path)) assert.equal(statSync(path).nlink, 1);
+      assert.equal(f.request("journal-head", { stream }).sequence, phase === "after" ? 2 : 1);
+      f.append(2, payload, stream);
+      const ino = statSync(path).ino;
+      f.append(2, payload, stream);
+      assert.equal(f.append(2, Buffer.from("conflict"), stream, false).code, "immutable-conflict");
+      assert.equal(statSync(path).ino, ino);
+      assert.equal(f.request("journal-read", { stream, after: 1, limit: 1 }).entries[0].data, data);
+    }
+    const blob = { sha256, data };
+    crash(sha256, { op: "blob-put", ...blob });
+    f.upload(payload);
+    assert.equal(f.request("blob-get", { sha256 }).data, data);
+    const snapshot = { snapshot: manifest.snapshot, manifest };
+    crash(manifest.snapshot + ".json", { op: "snapshot-commit", ...snapshot });
+    f.request("snapshot-commit", snapshot);
+    assert.deepEqual(f.request("snapshot-get", { snapshot: manifest.snapshot }).manifest, manifest);
+    assert.deepEqual(f.request("snapshot-list").snapshots, [manifest.snapshot]);
+  }
+});
+
+test("a dangling target is never replaced by publication", t => {
+  const f = makeHelperFixture(t);
+  f.request("journal-head", { stream: "store" });
+  const link = join(f.root, "store", filename(1));
+  symlinkSync(join(f.root, "missing"), link);
+  f.append(1, Buffer.from("new"), "store", false);
+  assert(lstatSync(link).isSymbolicLink());
+  const target = join(f.root, "blobs", sha("new"));
+  mkdirSync(join(f.root, "blobs"), { mode: 0o700 });
+  symlinkSync(join(f.root, "missing"), target);
+  f.request("blob-put", { sha256: sha("new"), data: Buffer.from("new").toString("base64") }, false);
+  assert(lstatSync(target).isSymbolicLink());
+});
+
+test("retry after failed first directory sync still requires a durable name in the recovery root", t => {
+  const f = makeHelperFixture(t), root = openRoot(f.root);
+  const original = storageOps.fsync;
+  const bytes = Buffer.from("fixture");
+  const append = () => journal(root, {
+    version: 1, op: "journal-append", stream: "store", sequence: 1,
+    sha256: sha(bytes), data: bytes.toString("base64"),
+  }, "fixture-installation");
+  try {
+    storageOps.fsync = fd => {
+      if (fd === root) throw Error("root sync refused");
+      original(fd);
+    };
+    assert.throws(append, /root sync refused/);
+    assert(existsSync(join(f.root, "store")));
+    assert.throws(append, /root sync refused/);
+    assert(!existsSync(join(f.root, "store", filename(1))));
+    storageOps.fsync = original;
+    assert.equal(append().sequence, 1);
+  } finally {
+    storageOps.fsync = original;
+    closeSync(root);
+  }
+});
+
 test("durable journal blocks sync before publication and verify every byte on warm reads", async t => {
   const f = makeHelperFixture(t), root = openRoot(f.root);
   const stream = directory(root, "store");
@@ -530,7 +623,8 @@ test("durable journal blocks sync before publication and verify every byte on wa
     let synced = new Set<number>();
     storageOps.fsync = fd => {
       const inode = fstatSync(fd).ino;
-      if (inode === stopAt) throw Error("sync refused");
+      // Exercise a lost acknowledgment after the marker rename, past the earlier root sync.
+      if (inode === stopAt && (inode !== rootInode || existsSync(marker))) throw Error("sync refused");
       synced.add(inode);
       original(fd);
     };

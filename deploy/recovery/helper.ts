@@ -537,6 +537,8 @@ async function main(): Promise<void> {
     const expectedInstallation = Buffer.from(`${args.installation}\n`, "ascii");
     try {
       requireCondition(read(rootFd, ".installation").equals(expectedInstallation), "immutable-conflict");
+      // The previous process may have exited just after publishing this name.
+      storageOps.fsync(rootFd);
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
       publish(rootFd, ".installation", expectedInstallation);

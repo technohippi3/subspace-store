@@ -5,7 +5,7 @@ import {
   constants,
   fstatSync,
   fsyncSync,
-  linkSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -106,17 +106,20 @@ export function directory(parent: number, name: unknown): number {
   requireCondition(typeof name === "string" && SAFE_ID.test(name));
   try {
     mkdirSync(fdChild(parent, name), { mode: 0o700 });
-    storageOps.fsync(parent);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   const fd = openSync(fdChild(parent, name), DIRECTORY_FLAGS);
-  const info = fstatSync(fd);
-  if (info.uid !== (process.geteuid?.() ?? 0) || (info.mode & 0o077) !== 0) {
+  try {
+    const info = fstatSync(fd);
+    requireCondition(info.uid === (process.geteuid?.() ?? 0) && (info.mode & 0o077) === 0, "unsafe-directory");
+    // A visible child name may have survived a failed or interrupted parent sync.
+    storageOps.fsync(parent);
+    return fd;
+  } catch (error) {
     closeSync(fd);
-    throw new Refused("unsafe-directory");
+    throw error;
   }
-  return fd;
 }
 
 export function read(parent: number, name: string, maximum = MAX_OBJECT): Buffer {
@@ -163,14 +166,20 @@ function readObject(parent: number, name: string, maximum: number,
   }
 }
 
+// The caller owns the installation protocol lock. Manifest workers have
+// disjoint names. No other writer may publish into this private directory.
 export function publish(parent: number, name: string, data: Buffer): void {
-  publishFile(parent, name, data, false);
-}
-
-function publishFile(parent: number, name: string, data: Buffer, marker: boolean): void {
+  const targetPath = fdChild(parent, name);
+  // Never replace a retry, a conflict or an unsafe object, including a
+  // dangling symlink. A retry must reestablish both file and directory sync.
+  if (lstatSync(targetPath, { throwIfNoEntry: false }) !== undefined) {
+    requireCondition(read(parent, name).equals(data), "immutable-conflict");
+    storageOps.fsync(parent);
+    return;
+  }
   const temporary = `.pending-${randomBytes(16).toString("hex")}`;
   const tempPath = fdChild(parent, temporary);
-  const targetPath = fdChild(parent, name);
+  let published = false;
   const fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
     let offset = 0;
@@ -180,21 +189,13 @@ function publishFile(parent: number, name: string, data: Buffer, marker: boolean
       offset += written;
     }
     storageOps.fsync(fd);
-    if (marker) {
-      // Absence was checked under the protocol lock. Atomic rename avoids a
-      // crash window in which a private witness has two links and cannot open.
-      renameSync(tempPath, targetPath);
-    } else {
-      try {
-        linkSync(tempPath, targetPath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        requireCondition(read(parent, name).equals(data), "immutable-conflict");
-      }
-    }
+    // One namespace change leaves no interval with two links after a crash.
+    requireCondition(lstatSync(targetPath, { throwIfNoEntry: false }) === undefined, "immutable-conflict");
+    renameSync(tempPath, targetPath);
+    published = true;
   } finally {
     closeSync(fd);
-    try { unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
+    if (!published) try { unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
   }
   storageOps.fsync(parent);
   requireCondition(read(parent, name).equals(data), "readback-mismatch");
@@ -258,7 +259,7 @@ export function journalPage(root: number, parent: number, stream: string, names:
       // Each covered descriptor has synced. Make the namespace durable before
       // publishing the immutable witness, itself synced and read back.
       storageOps.fsync(parent);
-      publishFile(root, marker, Buffer.concat(stamps), true);
+      publish(root, marker, Buffer.concat(stamps));
     }
     start = stop;
   }

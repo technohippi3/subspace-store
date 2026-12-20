@@ -45,6 +45,27 @@ sequence with one fresh, complete prefix. Arming requires separate proofs
 before and after the write. No proof survives an intervening RPC, write or
 decision. Refund preflight and send retain separate live confirmations.
 
+### Publication and interrupted retries
+
+The restricted helper is the only writer in the private installation
+directory. All publishers hold the installation lock. Manifest workers
+own disjoint block names while the parent retains the lock. Imports and
+manual maintenance must stop all writers first.
+
+After creating or reopening a stream, blob or snapshot directory, sync
+its parent before relying on the name. A failed sync can leave a visible
+directory. An existing installation binding also requires a successful
+root sync. No acknowledgment may assume that a previous attempt finished.
+
+For ordinary objects, sync a private single-link temporary file in the
+same directory. Check the target without following links while holding
+the lock. Publish by atomic rename only into an absent name. Existing
+objects must pass the normal descriptor, exact-byte and sync checks
+without replacement. Sync the directory and read the object back before
+acknowledging. A crash on either side of publication leaves an absent
+or single-link target. Ignore abandoned private temporary names. Never
+accept a multi-link object, including one left by an older helper.
+
 ### Live store confirmation
 
 After full authenticated replay or an acknowledged append with exact
