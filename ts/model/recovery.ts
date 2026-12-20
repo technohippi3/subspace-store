@@ -104,6 +104,7 @@ export interface PreparedObservation {
   stableUnsentHistory: boolean;
   bindingsMatch: boolean;
   members: readonly ("converted" | "cancelled" | "other")[];
+  memberIncident: boolean;
   competingWork: boolean;
   entry: "absent" | "present" | "closed";
   acceptedPrior: boolean;
@@ -116,7 +117,7 @@ export interface PreparedObservation {
 export function observePrepared(input: PreparedObservation) {
   const intact = input.fenced && input.snapshot === "matching" && input.stableUnsentHistory &&
     input.bindingsMatch && input.members.length > 0 && input.members.every(m => m === "converted" || m === "cancelled") &&
-    !input.competingWork && input.entry === "absent" && input.acceptedPrior && !input.rootObserved &&
+    input.memberIncident === false && !input.competingWork && input.entry === "absent" && input.acceptedPrior && !input.rootObserved &&
     input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
   const observed = intact && (input.phase === "checkpointed" || (input.phase === "proved" && input.key === null));
   return { phase: input.phase, key: input.key, entry: input.entry, paused: true, maySend: false,

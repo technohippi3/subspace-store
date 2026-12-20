@@ -118,3 +118,48 @@ test("O214: prepared replay completes only after final store and controller ackn
     assert.equal(sequence,9);
   }
 });
+
+import { supersessionFixture } from "./supersession-fixture.ts";
+import { armed } from "./commitment-fixture.ts";
+
+test("O215: a second supersession leaves open reversal incidents after the unarmed successor closes", async (t) => {
+  const f = supersessionFixture(t);
+  await use(f, store => Effect.gen(function* () {
+    const p = yield* f.prepare(store);
+    yield* store.registry.supersessions.accept(p.input);
+    const next = { entry:"8".repeat(32), root:"9".repeat(64), oids:["o1","o2"] };
+    yield* store.registry.entries.enter(next);
+    f.control.valid = false;
+    yield* store.observe();
+    yield* store.registry.entries.close(next);
+    f.control.valid = true;
+    f.node.tip = 301;
+    f.chain.hash = "e".repeat(64);
+    const report = yield* store.registry.commitments.observe({ ...armed, expectedRevision:2, observation:f.facts(null,null,301) });
+    yield* store.registry.supersessions.accept({ ...p.input, revision:report.revision, tipHeight:301, tipHash:f.chain.hash });
+    const order = yield* store.order(p.tokens[0]!);
+    assert.equal(order.status, "converted");
+    assert(order.recovery_incident?.open);
+  }));
+  const config = { ...f.config, database:join(f.root,"restored.db") };
+  await run(restoreApplication(config));
+  const { controller, control } = controllerFixture();
+  controller.run = (input, extra) => Effect.sync(() => {
+    assert(!("openIncidents" in input));
+    assert(extra && !extra.preparedBlocked);
+    assert.deepEqual(extra.openIncidents, ["o1","o2"]);
+    // Return otherwise consistent evidence to exercise the store's own veto.
+    const digest = successorDigest(input.orders.map(o => ({oid:o.id,name:o.handle,recipient_spk:o.recipient,status:"converted"})));
+    const prepared = {bid:"b3",state:"checkpointed",entryKey:null,root:"4".repeat(64),priorRoot:null,
+      oids:["o1","o2"],space:"@space",digest,index:0,prefix:{sequence:8,sha256:"3".repeat(64)},
+      snapshot:{name:"1-observed",digest:"5".repeat(64),store:1,controller:7}};
+    const statement = {...mockStatement(input),version:2,prepared,closures:extra.closures,
+      spaces:[{space:prepared.space,subsRoot:prepared.root,chainRoot:null,subsTxid:null,ahead:null}]};
+    return {statement,proofHash:proofHash(statement),position:9};
+  });
+  await assert.rejects(run(SalesStore.reconcileRecovery(config,f.adapters,controller)), /prepared member has an unresolved incident/);
+  assert.equal(control.confirms, 0);
+  const result = await recovered(config);
+  assert(result.status.restoreRequired && result.state.recovery!.required);
+  assert.equal(result.state.incidents.filter(i => i.resolution === null).length, 2);
+});

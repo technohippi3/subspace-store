@@ -883,7 +883,7 @@ function preparedFixture(state: "proved" | "checkpointed" = "checkpointed", entr
     id:"o"+(i+1), handle:"item"+i+space, recipient:memberScript, status }));
   const digest = successorDigest(orders.map(o => ({oid:o.id, name:o.handle, recipient_spk:o.recipient, status:o.status})));
   const input:RecoveryInventory = { version:1, store:"store", sourceSequence:30, sequence:31, tipHash, tipHeight:500,
-    spaces:[space], orders, entries:[], closures:[], pending:[], preparedBlocked:false };
+    spaces:[space], orders, entries:[], closures:[], pending:[], preparedBlocked:false, openIncidents:[] };
   const b:Batch = { bid:"b2", space, root, digest, state, members:["o1","o2"], entry_key:entryKey, prior_root:null,
     attempted:0, intent:0, recovery_paused:0, txid:null, delegate_in:null, fee_rate:null, raw:null, ancestors:null,
     supersedes:null, release_failed:null, mined_height:null, answer:null };
@@ -1041,7 +1041,7 @@ test("O213: a standalone closure needs its exact retired predecessor and cannot 
   const f = preparedFixture(), id="a".repeat(32), root="8".repeat(64);
   const value = recoveryInventory({ recovery:{version:1,required:true,sourceSequence:1}, settings:{tip:500},
     orders:f.input.orders.map(o=>({...o,grants:[]})), refundSends:[], closures:[{version:1,id,root,oids:["o1"]}], listings:[{space:"space"}],
-    pending:[], entries:[] } as unknown as RecoveryState, "store",31,f.input.tipHash);
+    pending:[], entries:[], incidents:[] } as unknown as RecoveryState, "store",31,f.input.tipHash);
   assert.deepEqual(value.closures,[{entry:id,root,space:f.b.space,oids:["o1"]}]);
   f.input.closures=value.closures!;
   assert.throws(()=>f.validate());
@@ -1087,4 +1087,19 @@ test("O213: a disjoint final predecessor must be covered and completely delivere
   state.incidents=[]; read(); f.validate(s);
   observation.anchorHeight=410; assert.throws(()=>f.validate(s));
   observation.anchorHeight=460; order.handle="item0@space"; read(); assert.throws(()=>f.validate(s));
+});
+
+test("O215: controller and store both require a complete incident inventory without affected members", () => {
+  const f = preparedFixture(), proof = f.observe();
+  const before = structuredClone(f.history);
+  for (const id of ["o3","o4"]) f.input.orders.push({ ...f.input.orders[0]!, id, handle:id+"@space" });
+  f.input.openIncidents = ["o3"];
+  f.validate();
+  delete f.input.openIncidents;
+  for (const ids of [undefined, ["o1"], ["o2"], ["o5"], ["o3", "o3"], ["o4", "o3"]]) {
+    if (ids) f.input.openIncidents = ids;
+    assert.throws(() => f.observe(), /incident/);
+    assert.throws(() => f.validate(proof), /incident/);
+  }
+  assert.deepEqual(f.history, before);
 });

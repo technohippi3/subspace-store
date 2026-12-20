@@ -78,7 +78,7 @@ test("O208: any unverified open entry blocks the entire observation plan", () =>
 });
 
 const prepared: PreparedObservation = { phase:"checkpointed", key:null, snapshot:"matching", fenced:true,
-  stableUnsentHistory:true, bindingsMatch:true, members:["converted","cancelled"], competingWork:false,
+  stableUnsentHistory:true, bindingsMatch:true, members:["converted","cancelled"], memberIncident:false, competingWork:false,
   entry:"absent", acceptedPrior:true, rootObserved:false, nativeMatches:true, receiptsVerified:true,
   journalsCurrent:true, storeAcknowledged:true };
 
@@ -113,4 +113,13 @@ test("O212: prepared recovery is ineligible for an update even when the store ha
   for(const kind of ["active_hold","issuance_entry","armed_entry","uncertain_refund_send","unknown"])
     assert.equal(installationOutcome("replacement",{...input,blockers:[{kind,id:"id"}]}),"refuse");
   assert.equal(installationOutcome("replacement",{...input,prepared:{...prepared,snapshot:"older"}}),"refuse");
+});
+
+test("O215: a member incident vetoes prepared recovery even after competing work has cleared", () => {
+  for (const phase of ["proved", "checkpointed"] as const) {
+    const result = observePrepared({ ...prepared, phase, memberIncident:true });
+    assert(result.quarantined && result.paused && !result.maySend);
+    assert.equal(result.phase, phase);
+    assert.equal(result.entry, "absent");
+  }
 });

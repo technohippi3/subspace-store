@@ -177,7 +177,15 @@ rollback, abort, release, pause, conflicting key or conflicting preparation.
 Require a settled local commitment intent, released registry ownership and
 complete proof history. Check every member and recompute the digest from
 the store's canonical handles, recipients and order IDs. A converted or
-cancelled member may be observed. This does not make it eligible to send.
+cancelled member may be observed only if that order has no unresolved
+recovery incident. A fresh supersession can retire the last live entry
+without resolving an earlier reversal. Require the complete sorted set of
+order IDs with open incidents from the store, separately from the version-1
+bridge and the statement. Check membership before appending the statement,
+again during store verification and at installed readiness. A missing list
+or an unresolved member keeps recovery blocked. Affected orders require
+attended resolution, which is unavailable while the store is quarantined.
+Observation does not make a member eligible to send.
 
 Read every entry and standalone closure, including retired ones. An actual
 entry with the journaled key follows the existing bound recovery rules.
@@ -247,6 +255,7 @@ still require an attended disposition outside this procedure.
 | O211 | a pending local root and a synced wallet | check the native pipeline, chain, wallet, mempool and live delegate | require complete proofs and refuse any contradictory spend or unavailable evidence |
 | O213 | a closure exists without an entry | inspect prepared recovery history | require its exact rebuilt predecessor and exclude any overlap with the prepared key or root |
 | O214 | a prepared observation crosses the store and controller completion boundary | inject tip drift, a missing completion handler or lost acknowledgments | keep startup quarantined and all orders intact until a fresh statement and both final confirmations pass |
+| O215 | a reversal incident survives release of a replacement entry and a fresh supersession | recover a prepared batch containing that order | refuse before the statement and retain quarantine even with no live entry blockers |
 | O98 | commitment broadcast reached Core or mempool while its reply was lost | reconcile the journaled issuing batch | adopt the exact delegate/root transaction, capture its bytes and ancestors, and rebroadcast nothing |
 | A51 | matching armed store/controller history | reconcile known original transaction | retain intent/attempted state and fresh observation; no send or new permission |
 | A52 | unknown or conflicting armed identity, or controller journal outage | reconcile | refuse, retaining entry ownership |

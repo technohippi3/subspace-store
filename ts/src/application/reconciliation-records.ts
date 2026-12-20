@@ -6,7 +6,7 @@ import { observation, type CommitmentObservation } from "./commitment-records.ts
 
 export interface RecoveryInventory {
   version: 1; store: string; sourceSequence: number; sequence: number; tipHeight: number; tipHash: string;
-  closures?: ClosureBinding[]; pending?: string[]; preparedBlocked?: boolean;
+  closures?: ClosureBinding[]; pending?: string[]; preparedBlocked?: boolean; openIncidents?: string[];
   orders: { id: string; handle: string; recipient: string; status: string }[];
   spaces: string[];
   entries: { entry: string; root: string; space: string; oids: string[]; delegate: string | null; closed: boolean; superseded: boolean;
@@ -51,7 +51,10 @@ export function completeInventory(state: State, store: string, sequence: number,
   // Reject an unsupported combination before journaling a prepared statement.
   // Even a final predecessor can still block maintenance during delivery.
   const preparedBlocked = pendingWork(state, true).length > 0;
-  return { ...inventory(state, store, sequence, tipHash), closures, preparedBlocked, pending: [...state.pending] };
+  // A fresh supersession can retire the last live entry without resolving
+  // an incident opened during an earlier reversal.
+  const openIncidents = [...new Set(state.incidents.filter(i => i.resolution === null).map(i => i.oid))].sort();
+  return { ...inventory(state, store, sequence, tipHash), closures, preparedBlocked, openIncidents, pending: [...state.pending] };
 }
 export function statement(value: unknown, input: RecoveryInventory): ControllerReceipt {
   fields(value,"statement,position,proofHash"); whole(value.position,1); hash(value.proofHash);

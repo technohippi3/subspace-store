@@ -16,8 +16,14 @@ export function preparedMembers(p: Pick<PreparedBinding, "space" | "oids" | "dig
   const orders = new Map(input.orders.map(o => [o.id, o]));
   if (!Array.isArray(p.oids) || !p.oids.length || p.oids.length > 1000 || orders.size !== input.orders.length)
     fail("invalid prepared member inventory");
+  const open = input.openIncidents;
+  if (!Array.isArray(open) || open.length > orders.size || open.some((id, i) =>
+      typeof id !== "string" || !/^o[1-9][0-9]{0,15}$/.test(id) || !orders.has(id) || (i > 0 && id <= open[i-1]!)))
+    fail("invalid prepared incident inventory");
+  const unresolved = new Set(open);
   const labels = new Set<string>();
   const bindings = p.oids.map((oid, i): OrderBinding => {
+    if (unresolved.has(oid)) fail("prepared member has an unresolved incident");
     const order = orders.get(oid);
     if (typeof oid !== "string" || !/^o[1-9][0-9]{0,15}$/.test(oid) || (i && oid <= p.oids[i-1]!) ||
         !order || !canonicalHandle(order.handle) || !order.handle.endsWith(p.space) ||

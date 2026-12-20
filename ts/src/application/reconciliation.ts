@@ -8,7 +8,7 @@ import { persist } from "./persistence.ts";
 import { usableEntry } from "./supersession-records.ts";
 import type { Adapters, Config } from "./store.ts";
 
-type PreparedInventory = Pick<Required<RecoveryInventory>, "closures" | "pending" | "preparedBlocked">;
+type PreparedInventory = Pick<Required<RecoveryInventory>, "closures" | "pending" | "preparedBlocked" | "openIncidents">;
 export interface RecoveryController {
   run: (inventory: RecoveryInventory, prepared?: PreparedInventory) => Effect.Effect<unknown,ApplicationError>;
   verify: (receipt: ControllerReceipt) => Effect.Effect<void,ApplicationError>;
@@ -19,8 +19,8 @@ export interface RecoveryController {
  * controller consumes the additional preparation evidence. The store validates
  * and compares the complete inventory independently on both sides of the call. */
 export function runRecoveryController(controller: RecoveryController, input: Required<RecoveryInventory>) {
-  const { closures, pending, preparedBlocked, ...base } = input;
-  return controller.run(base, {closures, pending, preparedBlocked});
+  const { closures, pending, preparedBlocked, openIncidents, ...base } = input;
+  return controller.run(base, {closures, pending, preparedBlocked, openIncidents});
 }
 
 type Observation = { state: State; records: readonly import("./records.ts").Record[]; tipHash?: string | undefined };
