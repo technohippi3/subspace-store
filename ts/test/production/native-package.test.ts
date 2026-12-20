@@ -136,6 +136,13 @@ test('O142: native update blocks live holds and preserves recorded address and r
 });
 test('O143: real systemd failed update leaves raw starts fenced and paused',async()=>{await qualifyPlatform();});
 test('O144: actual controller snapshot excludes a competing systemd restart through encrypted remote acknowledgment',async()=>{await qualifyPlatform();});
+test("O204: installed recovery places the acknowledged snapshot before starting the native service", async () => {
+  await qualifyPlatform();
+  const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
+  if (report.installedSubsStartAfterSnapshot !== true || report.minedIssuancePausedAcrossRetry !== true ||
+      report.remoteHostLossRecoveredWithBroadcastBatch !== true)
+    throw Error("installed recovery after a journaled batch was not exercised");
+});
 test('O145: exact scoped host secret retrieval refuses stale fallback and selects attended values explicitly',async()=>{
   await prepare();await run(process.execPath,['--test',join(repository,'ts/test/production/native-secret-fetch.test.ts')],repository);await qualifyPlatform();
 });

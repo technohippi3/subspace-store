@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { ApplicationError } from "../application/records.ts";
 
 const applicationPath = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
-function recoveryAllowed(marker: string): boolean {
+function recoveryAllowed(marker: string, stopping = false): boolean {
   const fd = openSync(marker, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = fstatSync(fd);
@@ -18,7 +18,8 @@ function recoveryAllowed(marker: string): boolean {
     const named = lstatSync(marker);
     return named.dev === info.dev && named.ino === info.ino && !!value && typeof value === "object" &&
       !Array.isArray(value) && (value as {version?:unknown}).version === 1 &&
-      (value as {applicationPath?:unknown}).applicationPath === applicationPath;
+      (value as {applicationPath?:unknown}).applicationPath === applicationPath &&
+      (!stopping || (value as {phase?:unknown}).phase === "recovery-stopping");
   } finally { closeSync(fd); }
 }
 
@@ -27,6 +28,16 @@ export class InstallationBusyError extends Error {
     super(message);
     this.name = "InstallationBusy";
   }
+}
+
+/** Only the protected installed recovery marker authorizes starting a
+ * dormant service when there is no controller snapshot to place. */
+export function replacingHost(lock?: string): boolean {
+  if (!lock) return false;
+  const marker = join(dirname(lock), "recovery.json");
+  if (!lstatSync(marker, { throwIfNoEntry: false })) return false;
+  if (!recoveryAllowed(marker, true)) throw new InstallationBusyError("invalid replacement marker");
+  return true;
 }
 
 /** Call before storage/journal initialization; keep the returned closure in the runtime scope. */

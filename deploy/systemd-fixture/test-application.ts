@@ -137,12 +137,8 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     const generated = join(host.root, "generated");
     generate(srcInput, generated);
 
-    const installation = JSON.parse(readFileSync(join(generated, "installation.json"), "utf8")) as Record<string, any>;
-    // Shipped app, backend, native preflight, maintenance, runner, and HTTPS proxy run unmodified.
-    // Upstream Core/spaced/subs RPC boundary uses recorded-nodes.ts on /usr/local/bin/node.
-    installation.services.subs.command = ["/usr/local/bin/node", "/fixture/recorded-nodes.ts", "--config", "/fixture/nodes.json", "subs"];
-    write(join(generated, "installation.json"), installation);
-
+    // Preserve the installed service launcher, credentials, data lock and
+    // config.db updates. Only the node behind the native RPC boundary is recorded.
     host.exec(["mkdir", "-p", etc, "/fixture", `${base}/onboarding`, `${base}/recorded`]);
     host.exec(["chmod", "0777", `${base}/recorded`]);
     for (const entry of readdirSync(generated)) {
@@ -228,6 +224,8 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       copyFileSync(exportManifest, join(source, "share/native/subspace-export.manifest.json"));
       chmodSync(join(source, "share/native/subspace-export.manifest.json"), 0o644);
 
+      write(join(source, "bin/subs"),
+        '#!/bin/sh\nexec /usr/local/bin/node /fixture/recorded-nodes.ts --config /fixture/nodes.json subs\n', 0o755);
       const artifacts: Record<string, { path: string; sha256: string; version: string }> = {};
       for (const reqName of REQUIRED) {
         const binPath = join(source, "bin", reqName);
@@ -530,38 +528,42 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     assert.equal(rIssued.state, "broadcast");
     assert.ok(typeof rIssued.txid === "string" && rIssued.txid.length === 64);
 
-    // Record mined commitment in recorded Core/spaced state, then wipe controller + subs and reconcile from remote encrypted snapshot + journals!
+    // Lose the entire seller again after an acknowledged batch. An early
+    // native launch here would put writer.lock and config.db in the restore target.
     {
       const bcast = JSON.parse(host.exec(["cat", `${base}/recorded/broadcast.json`]).stdout.toString("utf8")) as Record<string, any>;
       bcast.mined = true;
       host.put(`${base}/recorded/broadcast.json`, bcast);
     }
     seller("pause", "--apply");
-    host.exec(["systemctl", "stop", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
-    host.exec([
-      "/usr/local/bin/node",
-      "-e",
-      'const fs=require("node:fs"),path=require("node:path");for(const s of["controller","subs"]){const d=path.join("/srv/subspace-store/fixture",s);if(fs.existsSync(d))for(const n of fs.readdirSync(d))fs.rmSync(path.join(d,n),{recursive:true,force:true});}',
-    ]);
-    host.exec(["systemctl", "start", "subspace-fixture-subs.service"]);
-    const reconcileRes = JSON.parse(
-      host.exec([`${current}/bin/node`, `${current}/native/reconcile.ts`, "--config", configPath], { timeout: 300 }).stdout.toString("utf8"),
-    ) as Record<string, any>;
-    assert.equal(reconcileRes.ready, true);
-    assert.equal(reconcileRes.acknowledged, true);
-    assert.equal(reconcileRes.sales_paused, true);
-    host.exec(["systemctl", "start", "subspace-fixture-store.service"]);
-    {
-      const readyDeadline = performance.now() + 30_000;
-      while (true) {
-        try {
-          status();
-          break;
-        } catch (err) {
-          if (performance.now() >= readyDeadline) throw err;
-          await new Promise(r => setTimeout(r, 100));
-        }
-      }
+    host.exec(["systemctl", "stop", "subspace-fixture-proxy.service", "subspace-fixture-store.service", "subspace-fixture-subs.service"]);
+    host.exec(["/usr/local/bin/node", "-e", wipeScript]);
+    const [afterBatch] = invoke(["recover", "--confirm", "fixture"], { timeout: 300 });
+    assert.equal(afterBatch.recovered, true);
+    assert.equal(afterBatch.ready, false);
+    assert.equal(afterBatch.productionReady, false);
+    assert.equal(afterBatch.diagnostic, "issuance-pending");
+    assert.equal(afterBatch.paused, true);
+    assert.equal(afterBatch.reviewRequired, true);
+    const restoredStatus = status();
+    assert.equal(restoredStatus.paused, true);
+    assert.equal(restoredStatus.application_recovery.required, false);
+    const [installed] = invoke(["status"]);
+    assert.equal(installed.ready, false);
+    assert.equal(installed.paused, true);
+    // After the durable store marker is clear, a retry selects maintain.
+    // It must inspect a fresh proof without promoting the service to ready.
+    const [retry] = invoke(["recover", "--confirm", "fixture"], { timeout: 300 });
+    assert.equal(retry.recovered, true);
+    assert.equal(retry.diagnostic, "issuance-pending");
+    assert.equal(retry.ready, false);
+    assert.equal(retry.paused, true);
+    assert.deepEqual(status().application_recovery, restoredStatus.application_recovery);
+    const service = "subspace-fixture-subs.service";
+    assert.equal(host.exec(["systemctl", "show", service, "--property=LoadState", "--value"]).stdout.toString().trim(), "loaded");
+    const owner = host.exec(["id", "-u", "subspace-subs"]).stdout.toString().trim();
+    for (const file of ["writer.lock", "config.db", "state.json"]) {
+      assert.equal(host.exec(["stat", "-c", "%u:%a", `${base}/subs/${file}`]).stdout.toString().trim(), owner + ":600");
     }
 
     const postRecoveryRunner = runnerCli("status");
@@ -582,7 +584,9 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       scope: "actual v2 TS application, shipped runner CLI (status/prepare/issue), remote adapters, installer, systemd255 credentials and HTTPS; Core/spaced/subs RPCs recorded, no financial qualification",
       pythonFreeGuestAndContainer: true,
       releaseInputs,
-      configurationOverrides: ["subs service uses explicitly recorded Node upstream fixture"],
+      configurationOverrides: ["bin/subs uses the recorded RPC fixture behind the installed launcher"],
+      installedSubsStartAfterSnapshot: true,
+      minedIssuancePausedAcrossRetry: true,
       bootstrapCodeHashes: bootstrapHashes,
       release: releases[1],
       elapsedSeconds: Number(((performance.now() - began) / 1000).toFixed(3)),

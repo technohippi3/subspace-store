@@ -20,6 +20,8 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O149 | A month of 4,320 tip advances plus 10,000 orders restores under one minute. | replay/replay.ts generates fresh encrypted records, times a cold restore and measures a separate live full-prefix guard |
 | O150 | Failed startup remains paused; rollback requires matching compatibility epochs and an explicit signed whitelist. Ordinary update never restores a newly crossed review threshold. | native/test_release.py; native/test_profile.py; systemd-fixture/test_package.py |
 | O184 | After an actual host reboot with an active hold and Infisical unavailable, restoring the ordinary source recreates private runtime storage without installer preparation or attended fallback; the address, review count and hold remain. | systemd-fixture/test_package.py actual guest reboot and per-start fetch units; complete signed application rehearsal additionally required |
+| O204 | Keep native startup fenced through snapshot placement. Recover with the installed launcher, service credentials and a journaled batch after seller loss. | systemd-fixture/test-application.ts uses the shipped installer and service launcher with recorded node RPCs |
+| O206 | Only attended replacement can keep the store running paused for exactly matched, mined issuance. Missing, stale or ambiguous evidence and every other blocker refuse this path. | TypeScript recovery model, production receipt tests and installed application VM |
 
 New public installation and release directories have mode 0755 regardless of
 the operator's umask. Generated nonsecret configuration and shared lifecycle
@@ -89,6 +91,44 @@ after exclusive ownership is released, preventing lock deadlock. Marker
 removal follows exact remote prefix proof and bounded ownership adoption,
 immediately before normal paused startup. Every failure reinstates the marker,
 maintenance latch and masks. Core/spaced wallets are never ownership-adopted.
+
+During installed recovery, keep the persistent native service mask until
+the offline controller has read the acknowledged history. This applies when
+the store database survived as well as after a store restore. Starting the
+service early writes its lock and configuration into the destination. Never
+remove or ignore those files to satisfy the snapshot check.
+
+Use the ordinary paired stop and start under one owner, including on first
+boot, store-only recovery and retries after a completed placement. Only
+the installed offline reconciliation or maintenance process with the active
+protected recovery marker for this release can remove the persistent mask
+through that pair. Adopt the private tree under exclusive writer ownership.
+Start through the service manager so the launcher rotates the registry
+credential and checks the single submitter rules. The ordinary checkpoint
+path can remove only its runtime mask.
+
+A planned update still requires zero maintenance blockers. An installed
+replacement may instead finish with delivery pending when every blocker is
+an armed entry or one of its issuing orders. Require the exact current
+acknowledged reconciliation, unchanged chain tip, preserved review count,
+paused store and a controller with no waiting or paused batches. Check the
+store identity and its recovery completion marker against the acknowledged
+controller journal. A fresh restore requires the current marker. A retry
+on an ordinary database runs a fresh maintenance proof and rechecks any
+existing recovery marker.
+
+Bind each entry and all its members to the recorded controller batch,
+delegate, recipient, root and exact transaction. Require positive mining
+and Spaces acceptance at the same height in the current independently
+verified statement and the saved store commitment. Reject a missing or
+extra order, open incident, closure, unarmed entry, unresolved or absent
+send, active hold, missing acknowledgment or any unknown blocker. Preserve
+the normal certificate coverage and delivery requirements.
+
+This outcome reports recovered, paused, issuance-pending and review required.
+Both readiness flags remain false. It permits attended progress on the
+running store without granting admission, issuance or payment authority.
+It cannot satisfy the ordinary maintenance or update checks.
 
 The unconditional production wrapper ts/test/production/native-package.test.ts
 executes the component fixtures above. Shared workers execute once per test

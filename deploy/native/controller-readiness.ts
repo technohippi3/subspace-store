@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { canonicalJson, command, config, jsonFile, requireCondition } from "./common.ts";
 import { maintenance } from "./host.ts";
+import { issuanceEvidence } from "./recovery-issuance.ts";
 import { preflight } from "./host-preflight.ts";
 
 // Keep the installed order lookup, proof reader and journal identical to
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
 
     const runner = await openReadinessRunner(appSrc, runnerRaw);
     let bootstrap = false;
+    let issuance: ReturnType<typeof issuanceEvidence> | undefined;
     try {
       const storeStatus = await runner.store.status();
       const seller = (storeStatus.seller as Record<string, any> | undefined) ?? {};
@@ -70,28 +72,36 @@ async function main(): Promise<void> {
       }
 
       const recState = await runner.controller.recoveryState!();
-      const report = recState !== null ? await runner.recovery() : await runner.controller.recoveryReport!();
-      requireCondition(report.ready === true && (await runner.controller.journalDown!()) === false, "controller-not-reconciled");
+      const report = recState !== null || storeStatus.application_recovery
+        ? await runner.recovery() : await runner.controller.recoveryReport!();
+      requireCondition(report.ready === true && Array.isArray(report.paused) && report.paused.length === 0 &&
+        (await runner.controller.journalDown!()) === false, "controller-not-reconciled");
+      const maint = await maintenance(value);
+      requireCondition(maint.acknowledged === true, "store-not-acknowledged");
+      const roDb = new DatabaseSync(controllerDbPath, { readOnly: true });
+      try {
+        const position = acknowledgedControllerPosition(roDb, recoveryCmd);
+        if (!bootstrap && maint.paused && maint.blockers.some((b: {kind: string}) => b.kind === "armed_entry")) {
+          const history = await runner.controller.journalEntries!();
+          const store = new DatabaseSync(String(runtime.database), { readOnly: true });
+          try {
+            store.exec("begin");
+            issuance = issuanceEvidence(store, roDb, storeStatus, report, maint, history.at(-1)!, position);
+          } finally { store.close(); }
+        }
+      } finally { roDb.close(); }
     } finally {
       runner.close();
     }
-
-    const roDb = new DatabaseSync(controllerDbPath, { readOnly: true });
-    try {
-      acknowledgedControllerPosition(roDb, recoveryCmd);
-    } finally {
-      roDb.close();
-    }
-    const maint = await maintenance(value);
-    requireCondition(maint.acknowledged === true, "store-not-acknowledged");
 
     process.stdout.write(
       JSON.stringify({
         ready: true,
         acknowledged: true,
-        productionReady: !bootstrap,
+        productionReady: !bootstrap && !issuance,
+        ...(issuance && { issuance }),
         waitingSellerSetup: bootstrap,
-        diagnostic: bootstrap ? "waiting-seller-setup" : "ready",
+        diagnostic: issuance ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
       }) + "\n",
     );
   } catch {

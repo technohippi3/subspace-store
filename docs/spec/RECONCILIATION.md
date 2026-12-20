@@ -36,6 +36,16 @@ the exact file set, absence of symlinks, the snapshot store UUID and journal
 positions within the live histories. Subs must be stopped throughout the
 copy. Its restart belongs to this procedure, with no competing supervisor.
 
+Before the placement marker, accept only an empty destination or the exact
+validated snapshot file set. Check again after excluding the writer.
+Sync the staged tree, verify its bytes, rename it and sync the parent before
+recording the selected snapshot. Sync the parent on an exact retry too.
+After the marker, revalidate snapshot provenance. Restart a stopped service
+only with an intact destination and a fresh paired stop. Do not copy again
+or require the live database to match its bytes before startup. Registry
+credentials and SQLite state can change on the first start. Normal network,
+membership and proof checks still govern readiness.
+
 Each active store entry must have exactly one controller batch with the
 same root, space and ordered members. An armed entry requires a known,
 consistent transaction identity, except that a journaled issuing batch with
@@ -150,6 +160,7 @@ admission. It does not enlarge the supported uncertain-send histories.
 | O95 | changed Core transaction, stale/missing wallet history or Spaces/subs mismatch | independently verify evidence | refuse all mismatches without wallet mutation |
 | O96 | controller proof followed by a newer write, truncation, corruption or outage | confirm current journal | exact latest contiguous proof and digest required before completion |
 | O202 | unfinished preparation or unmatched or uncertain proof work, including a retired parent | reconcile offline | refuse the statement and retain any pending controller recovery without another native or provider request |
+| O205 | process death before and after placement and its database marker, followed by a lost start reply | retry native recovery | preserve the snapshot, establish a new stop before restart, rotate the registry credential and perform no send |
 | O98 | commitment broadcast reached Core or mempool while its reply was lost | reconcile the journaled issuing batch | adopt the exact delegate/root transaction, capture its bytes and ancestors, and rebroadcast nothing |
 | A51 | matching armed store/controller history | reconcile known original transaction | retain intent/attempted state and fresh observation; no send or new permission |
 | A52 | unknown or conflicting armed identity, or controller journal outage | reconcile | refuse, retaining entry ownership |

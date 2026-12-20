@@ -44,7 +44,7 @@ function main(): void {
       result?.ready === true && result?.acknowledged === true && result?.sales_paused === true,
       "paused-reconciliation-not-ready",
     );
-    process.stdout.write(JSON.stringify(result) + "\n");
+    process.stdout.write(JSON.stringify({ ...result, mode }) + "\n");
   } catch {
     process.stdout.write(
       JSON.stringify({ ready: false, acknowledged: false, sales_paused: true, code: "paused-reconciliation-refused" }) + "\n",

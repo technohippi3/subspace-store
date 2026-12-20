@@ -32,3 +32,39 @@ export class RecoveryModel {
   }
   snapshot() { return JSON.stringify(this); }
 }
+
+/** A replacement can serve an acknowledged pending delivery while still
+ * refusing a planned update. No outcome here changes admission or funds. */
+export interface ReplacementCheck {
+  paused: boolean;
+  acknowledged: boolean;
+  sameTip: boolean;
+  reviewPreserved: boolean;
+  controllerReady: boolean;
+  exactProof: boolean;
+  blockers: readonly { kind: string; id: string }[];
+  observed: readonly {
+    entry: string; orders: readonly string[]; issuing: boolean; incident: boolean;
+    mined: boolean; acceptedRoot: boolean; sameTransaction: boolean; sameBinding: boolean;
+  }[];
+}
+
+export function installationOutcome(kind: "update" | "replacement", input: ReplacementCheck) {
+  if (!input.paused || !input.acknowledged || !input.sameTip || !input.reviewPreserved ||
+      !input.controllerReady || !input.exactProof) return "refuse";
+  if (!input.blockers.length) return "paused";
+  if (kind === "update") return "refuse";
+  const expected = new Set<string>();
+  for (const row of input.observed) {
+    if (!row.issuing) continue;
+    if (!row.mined || !row.acceptedRoot || !row.sameBinding || !row.sameTransaction || row.incident ||
+        !row.orders.length || expected.has("armed_entry/" + row.entry)) return "refuse";
+    expected.add("armed_entry/" + row.entry);
+    for (const order of row.orders) {
+      if (expected.has("issuing_order/" + order)) return "refuse";
+      expected.add("issuing_order/" + order);
+    }
+  }
+  for (const blocker of input.blockers) if (!expected.delete(blocker.kind + "/" + blocker.id)) return "refuse";
+  return expected.size ? "refuse" : "issuance-pending";
+}

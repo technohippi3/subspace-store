@@ -27,6 +27,8 @@ import {
   requirePasswdUser,
   syncDirectory,
 } from "./common.ts";
+import { lifecycle, maintenance } from "./host.ts";
+import { requirePausedIssuance } from "./recovery-issuance.ts";
 import { storePrefix } from "./checkpoint.ts";
 import { acquire } from "./fence.ts";
 import { capabilities, currentReceipt, fetchRuntime, installedRelease, liveReady } from "./installer.ts";
@@ -254,10 +256,8 @@ export async function recover(
         const runner = jsonFile(value.runnerConfig);
         const subsUser = requirePasswdUser(value.services.subs.user);
         privateTree(String(runner.subs.data_dir), subsUser.uid, subsUser.gid);
-        command(["/usr/bin/systemctl", "unmask", unit(value, "subs")]);
-        command(["/usr/bin/systemctl", "unmask", "--runtime", unit(value, "subs")]);
-        control(value, "start", ["subs"]);
-
+        // Leave the persistent mask in place across reboot. Only the
+        // reconciliation owner knows whether the native snapshot is installed.
         const reconcileRaw = command(
           [join(release, "bin/node"), join(release, "native/reconcile.ts"), "--config", String(value._file)],
           { timeout: 300 },
@@ -281,12 +281,21 @@ export async function recover(
         let readyReport: Record<string, any>;
         {
           const deadline = performance.now() + 30_000;
+          let blocked = false;
           while (true) {
             try {
-              readyReport = await liveReady(value, release, receipt.reviewCount);
+              const live = await maintenance(value);
+              blocked = live.blockers.length > 0;
+              if (!blocked) {
+                readyReport = await liveReady(value, release, receipt.reviewCount);
+              } else {
+                const proof = lifecycle(value, release, "controllerReadiness");
+                requirePausedIssuance(reconcileResult, live, receipt.reviewCount, proof);
+                readyReport = { ...live, productionReady: false, issuancePending: true };
+              }
               break;
             } catch {
-              requireCondition(performance.now() < deadline, "restored-store-not-ready");
+              requireCondition(performance.now() < deadline, blocked ? "recovery-blockers-not-reconciled" : "restored-store-not-ready");
               await sleep(100);
             }
           }
@@ -314,7 +323,8 @@ export async function recover(
         command(["/usr/bin/systemctl", "enable", ...(["store", "subs", "proxy"] as const).map(r => unit(value, r))]);
         return {
           ok: true,
-          ready: true,
+          ready: !readyReport.issuancePending,
+          ...(readyReport.issuancePending && { diagnostic: "issuance-pending", reviewRequired: true }),
           paused: true,
           release: receipt.release,
           productionReady: readyReport.productionReady ?? true,

@@ -736,3 +736,98 @@ test("O202: offline recovery cannot clear preparation ownership or uncertain pro
     assert.equal(core.calls.some(call => /send|sign|fund|import|createwallet|getnewaddress/.test(call.method)), false);
   }
 });
+
+test("O205: interrupted native placement preserves exact data, reestablishes the stop fence and rotates the credential", async (t) => {
+  const { existsSync, readdirSync, statSync, renameSync } = await import("node:fs");
+  const { randomUUID } = await import("node:crypto");
+  const { prepareConfig } = await import("../../../deploy/native/subs-start.ts");
+  const core = await runtimeFixture(t), h = await recoveryHost(t, core, core.config);
+  const inventory = emptyRecoveryInventory(core);
+  const { helper, configFile, inventoryFile } = await recoveryProcess(core, inventory);
+  frozenBatchFixture(core, h.journal);
+  const name = "001-b1", source = join(h.journal, "snapshots", name), data = h.host.subs.data_dir;
+  const trace = join(core.root, "fence-log"), tokenFile = join(core.root, "registry-token");
+  const writeToken = () => writeFileSync(tokenFile, randomUUID(), { mode: 0o600 });
+  const prepare = (dir: string) => {
+    writeFileSync(join(dir, "writer.lock"), "", { mode: 0o600 });
+    prepareConfig(configFile, dir, core.root);
+  };
+  writeRecoverySnapshot(h.journal, name, inventory.store);
+  writeToken();
+  prepare(join(source, "subs"));
+  const manifest = join(source, "manifest.json"), snapshot = JSON.parse(readFileSync(manifest, "utf8"));
+  for (const file of ["config.db", "writer.lock"]) {
+    snapshot.files["subs/" + file] = createHash("sha256").update(readFileSync(join(source, "subs", file))).digest("hex");
+  }
+  writeFileSync(manifest, JSON.stringify(snapshot));
+  writeToken();
+  const url = h.host.subs.url;
+  h.host.subs.url = "http://127.0.0.1:" + core.config.listen.operator;
+  const log = (op: string) => [process.execPath, "-e",
+    'require("node:fs").appendFileSync(process.argv[1],process.argv[2])', trace, op];
+  h.host.subs.stop_command = log("stop ");
+  // A lost start reply after a real config write must leave the recorded
+  // snapshot usable, although the bytes now include the rotated credential.
+  h.host.subs.start_command = [process.execPath, "--input-type=module", "-e", `
+    import { prepareConfig } from ${JSON.stringify(new URL("../../../deploy/native/subs-start.ts", import.meta.url).href)};
+    import { appendFileSync } from "node:fs";
+    prepareConfig(process.argv[1], process.argv[2], process.argv[3]);
+    appendFileSync(process.argv[4], "start ");
+    process.exit(17);
+  `, configFile, data, core.root, trace];
+  const run = () => runControllerRecovery(h.file, core.config, inventory);
+  const crash = async (phase: string) => {
+    await assert.rejects(promisify(execFile)(process.execPath, [helper, configFile, h.file, inventoryFile, phase],
+      { timeout: 20_000 }), { signal: "SIGKILL" });
+  };
+  const pending = () => {
+    const db = new BatchDatabase(join(h.host.controller.dir, "controller.db"));
+    try { return db.pendingRecovery(); } finally { db.close(); }
+  };
+  writeFileSync(h.file, JSON.stringify(h.host));
+  mkdirSync(data, { mode: 0o700 });
+  prepare(data);
+  const before = readFileSync(join(data, "config.db"));
+  await assert.rejects(run(), /directory is not empty/);
+  assert.deepEqual(readFileSync(join(data, "config.db")), before);
+  assert.equal(existsSync(trace), false);
+  renameSync(data, data + ".prestarted");
+  mkdirSync(data, { mode: 0o700 });
+  await crash("before-rename");
+  assert.deepEqual(readdirSync(data), []);
+  await crash("before-marker");
+  assert.equal(pending()?.subs_at, null);
+  const inode = statSync(join(data, "state")).ino;
+  assert.deepEqual(readFileSync(join(data, "config.db")), readFileSync(join(source, "subs/config.db")));
+  await crash("after-marker");
+  assert.equal(pending()?.snapshot, name);
+  assert.ok(pending()?.subs_at);
+  assert.equal(statSync(join(data, "state")).ino, inode);
+  renameSync(data, data + ".placed");
+  await assert.rejects(run(), /restored subs data directory is missing/);
+  renameSync(data + ".placed", data);
+  const local = new DatabaseSync(join(h.host.controller.dir, "controller.db"));
+  try {
+    local.exec("update recoveries set snapshot=null");
+    await assert.rejects(run(), /inconsistent native snapshot placement marker/);
+    local.prepare("update recoveries set snapshot=?").run(name);
+  } finally { local.close(); }
+  for (let i = 0; i < 2; ++i) {
+    writeToken();
+    await assert.rejects(run(), { code: 17 });
+    assert.equal(statSync(join(data, "state")).ino, inode);
+    const db = new DatabaseSync(join(data, "config.db"), { readOnly: true });
+    try {
+      const rows = Object.fromEntries(db.prepare("select key,value from config").all().map(r => [r.key, r.value]));
+      assert.equal(rows.registry_auth_token, readFileSync(tokenFile, "utf8"));
+      assert.equal(rows.registry_auto_sync, "0");
+      assert.equal(Object.keys(rows).some(k => /^(prover_|job:)/.test(k)), false);
+    } finally { db.close(); }
+  }
+  assert.equal(readFileSync(trace, "utf8"), "stop stop stop stop start stop start ");
+  h.host.subs.url = url;
+  writeFileSync(h.file, JSON.stringify(h.host));
+  await run();
+  assert.equal(pending(), undefined);
+  assert.equal(core.calls.some(c => /send|sign|fund|import|createwallet|getnewaddress/.test(c.method)), false);
+});

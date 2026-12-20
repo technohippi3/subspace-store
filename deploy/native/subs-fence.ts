@@ -47,7 +47,7 @@ function sameFingerprint(a: unknown, b: ProcessFingerprint): boolean {
   return obj.pid === b.pid && obj.uid === b.uid && obj.start === b.start && obj.boot === b.boot;
 }
 
-function controllerOwner(value: Record<string, any>): ProcessFingerprint {
+function controllerOwner(value: Record<string, any>, replacement: boolean): ProcessFingerprint {
   requireCondition((process.geteuid?.() ?? -1) === 0, "root-required");
   const pid = process.ppid;
   const owner = fingerprint(pid);
@@ -71,6 +71,8 @@ function controllerOwner(value: Record<string, any>): ProcessFingerprint {
   requireCondition(
     owner.uid === 0 &&
       validScript &&
+      (!replacement || (parentCwd === expectedAppTs && scriptArg === join(expectedAppTs, "src/main.ts") &&
+        (args[2] === "maintain" || args[2] === "reconcile"))) &&
       (parentCwd === expectedAppTs || parentCwd === expectedApp) &&
       parentExe === selfExe,
     "unsupported-controller-owner",
@@ -95,13 +97,23 @@ export async function controlSubsFence(
     });
     requireCondition(flockRes.status === 0 && !flockRes.error, "subs-checkpoint-fence-busy");
 
+    const recoveryFile = join(dirname(state.lock), "recovery.json");
+    const marker = lstatSync(recoveryFile, { throwIfNoEntry: false });
+    const replacement = marker !== undefined;
+    if (replacement) {
+      const record = jsonFile(recoveryFile, 65536, true);
+      requireCondition(operation !== "recover" && marker.uid === 0 && (marker.mode & 0o777) === 0o600 &&
+        record?.version === 1 && record.phase === "recovery-stopping" &&
+        record.applicationPath === join(realpathSync(String(value.currentPath)), "app"), "invalid-recovery-owner");
+    }
+
     if (operation === "stop") {
-      const owner = controllerOwner(value);
+      const owner = controllerOwner(value, replacement);
       if (lstatSync(state.subsLatch, { throwIfNoEntry: false }) !== undefined) {
         requireCondition(sameFingerprint(jsonFile(state.subsLatch).owner, owner), "subs-checkpoint-owned");
       }
       atomicJson(state.subsLatch, { version: 1, owner, phase: "stopping" });
-      command(["/usr/bin/systemctl", "mask", "--runtime", unit(value, "subs")]);
+      if (!replacement) command(["/usr/bin/systemctl", "mask", "--runtime", unit(value, "subs")]);
       command(["/usr/bin/systemctl", "stop", unit(value, "subs")], { timeout: 35 });
       requireCondition(
         command(["/usr/bin/systemctl", "show", unit(value, "subs"), "--property=MainPID", "--value"]).toString("utf8").trim() === "0",
@@ -118,7 +130,7 @@ export async function controlSubsFence(
       const old = jsonFile(state.subsLatch);
       requireCondition(old?.version === 1 && old?.phase === "stopped", "subs-stop-not-established");
       if (operation === "start") {
-        requireCondition(sameFingerprint(old.owner, controllerOwner(value)), "subs-checkpoint-owner-changed");
+        requireCondition(sameFingerprint(old.owner, controllerOwner(value, replacement)), "subs-checkpoint-owner-changed");
       } else {
         requireCondition(confirm === value.installation, "explicit-installation-confirmation-required");
         let alive = false;
@@ -132,19 +144,22 @@ export async function controlSubsFence(
         requireCondition(report.paused && report.acknowledged && report.chain !== null, "paused-owner-review-required");
       }
       const lock = acquire(state.subsLock, { exclusive: true });
-      if (
-        operation === "start" ||
-        lstatSync(join(dirname(state.lock), "recovery.json"), { throwIfNoEntry: false }) !== undefined
-      ) {
-        const runner = jsonFile(value.runnerConfig);
-        if (lstatSync(String(runner.subs.data_dir), { throwIfNoEntry: false }) !== undefined) {
-          const user = requirePasswdUser(value.services.subs.user);
-          privateTree(String(runner.subs.data_dir), user.uid, user.gid);
+      try {
+        if (operation === "start") {
+          const runner = jsonFile(value.runnerConfig);
+          if (lstatSync(String(runner.subs.data_dir), { throwIfNoEntry: false }) !== undefined) {
+            const user = requirePasswdUser(value.services.subs.user);
+            privateTree(String(runner.subs.data_dir), user.uid, user.gid);
+          }
         }
+        // An ordinary checkpoint can remove only its runtime mask. During
+        // replacement the same offline owner must have placed the tree first.
+        if (replacement) command(["/usr/bin/systemctl", "unmask", unit(value, "subs")]);
+        unlinkSync(state.subsLatch);
+        syncDirectory(dirname(state.subsLatch));
+      } finally {
+        closeSync(lock);
       }
-      unlinkSync(state.subsLatch);
-      syncDirectory(dirname(state.subsLatch));
-      closeSync(lock);
       try {
         command(["/usr/bin/systemctl", "unmask", "--runtime", unit(value, "subs")]);
         command(["/usr/bin/systemctl", "start", unit(value, "subs")], { timeout: 35 });

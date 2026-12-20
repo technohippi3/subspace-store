@@ -2,7 +2,7 @@ import { type RpcClientPeer, HttpRpcPeer, captureTransaction, coreTransactionAbs
 import { execFile } from "node:child_process";
 import { SINGLE_USE } from "../http-client.ts";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, fsyncSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, fsyncSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -16,6 +16,7 @@ import { RecoveryCommand, backendReference, sameBackend, type RecoveryBackendRef
 import type { Json } from "../storage/codec.ts";
 import type { RecoveryInventory, RecoveryStatement } from "../application/reconciliation-records.ts";
 import { proofHash } from "../application/reconciliation-records.ts";
+import { replacingHost } from "./installation-fence.ts";
 import type { RuntimeConfig } from "./config.ts";
 
 const executeFile = promisify(execFile);
@@ -562,35 +563,62 @@ export async function boundStatement(
     tipHeight: inventory.tipHeight, tipHash: inventory.tipHash, entries: rows, spaces };
 }
 
-async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, command: RecoveryCommand | undefined, clients: { core: HttpRpcPeer; spaced: HttpRpcPeer }): Promise<void> {
+async function fenceStopped(host: RunnerHost): Promise<void> {
+  await runControl(host.subs.stop_command, host.subs.command_timeout ?? 300);
+  if (!await subsStopped(host.subs.url)) fail("subs shutdown is not established; nothing was copied");
+}
+
+async function startFenced(host: RunnerHost): Promise<void> {
+  await runControl(host.subs.start_command, host.subs.command_timeout ?? 300);
+  await waitSubsReady(host.subs.url, host.subs.ready_timeout ?? 120);
+}
+
+async function restoreSubs(host: RunnerHost, inventory: RecoveryInventory, db: BatchDatabase, journal: ControllerJournal, command: RecoveryCommand | undefined, replacement: boolean, clients: { core: HttpRpcPeer; spaced: HttpRpcPeer }): Promise<void> {
   const pendingValue = db.pendingRecovery();
   if (!pendingValue) fail("controller recovery was not established");
   const pending = pendingValue!;
+  if (pending.subs_at === null ? pending.snapshot !== null :
+      !Number.isFinite(pending.subs_at) || pending.subs_at <= 0 || !pending.snapshot)
+    fail("inconsistent native snapshot placement marker");
   const selected = await selectSnapshot(host, pending.snapshot, command, inventory, journal.entries().length);
   const files = Object.fromEntries(Object.entries(selected.validated.files).filter(([path]) => path.startsWith("subs/")));
   if (!Object.keys(files).length) fail("snapshot has no subs files; nothing was copied");
-  const data = resolve(host.subs.data_dir), exact = existsSync(data) && exactFiles(data, files);
-  if (!pending.subs_at) {
-    if (existsSync(data) && readdirSync(data).length && !exact) fail("subs data directory is not empty; a restore never overwrites");
-    await requireNetworks(host, inventory, false, clients);
-    await runControl(host.subs.stop_command, host.subs.command_timeout ?? 300);
-    if (!await subsStopped(host.subs.url)) fail("subs shutdown is not established; nothing was copied");
-    if (!exact) {
-      mkdirSync(resolve(data, ".."), { recursive: true, mode: 0o700 });
-      const stage = mkdtempSync(join(resolve(data, ".."), `${data.split("/").pop() ?? "subs"}.restoring-`));
-      copyTree(join(selected.directory, "subs"), stage);
-      renameSync(stage, data);
+  const data = resolve(host.subs.data_dir), parent = resolve(data, "..");
+  await requireNetworks(host, inventory, false, clients);
+  if (pending.subs_at === null) {
+    const occupied = () => existsSync(data) && readdirSync(data).length > 0;
+    if (occupied() && !exactFiles(data, files)) fail("subs data directory is not empty; a restore never overwrites");
+    await fenceStopped(host);
+    // Decide again under the stopped writer fence. A retry may have reached
+    // rename but died before the durable database marker.
+    if (occupied()) {
+      if (!exactFiles(data, files)) fail("subs data directory changed while stopping");
+    } else {
+      mkdirSync(parent, { recursive: true, mode: 0o700 });
+      const stage = mkdtempSync(join(parent, `${data.split("/").pop() ?? "subs"}.restoring-`));
+      try {
+        copyTree(join(selected.directory, "subs"), stage);
+        if (!exactFiles(stage, files)) fail("staged native snapshot differs");
+        renameSync(stage, data);
+      } catch (error) {
+        rmSync(stage, { recursive: true, force: true });
+        throw error;
+      }
     }
+    const fd = openSync(parent, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
     db.markSubsRestored(pending.n, selected.validated.name);
-    await runControl(host.subs.start_command, host.subs.command_timeout ?? 300);
-    await waitSubsReady(host.subs.url, host.subs.ready_timeout ?? 120);
+    await startFenced(host);
+  } else if (replacement || await subsStopped(host.subs.url)) {
+    // Start may already have rotated credentials or changed SQLite. Never
+    // reinstall a marked snapshot or reuse another process's stopped latch.
+    if (!existsSync(data) || !readdirSync(data).length ||
+        ("subs/config.db" in files && !existsSync(join(data, "config.db"))))
+      fail("restored subs data directory is missing");
+    await fenceStopped(host);
+    await startFenced(host);
   } else {
-    await requireNetworks(host, inventory, false, clients);
-    try { object(await subsRequest(host.subs.url, "/status")); }
-    catch {
-      await runControl(host.subs.start_command, host.subs.command_timeout ?? 300);
-      await waitSubsReady(host.subs.url, host.subs.ready_timeout ?? 120);
-    }
+    object(await subsRequest(host.subs.url, "/status"));
   }
   await requireNetworks(host, inventory, true, clients);
 }
@@ -605,6 +633,7 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
   const journal = command ? new RemoteControllerJournal(command) : new FileControllerJournal(host.controller.journal_dir, host.controller.journal_name ?? "runner");
   const db = new BatchDatabase(join(host.controller.dir, "controller.db"));
   try {
+    const replacement = replacingHost(runtime.maintenanceLock);
     const initialEntries = journal.entries(), journaled = latest(initialEntries);
     const missing = [...journaled.keys()].filter(bid => !db.batches().some(b => b.bid === bid));
     let pending = db.pendingRecovery();
@@ -614,9 +643,18 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
     }
     const clients = { core: new HttpRpcPeer(host.bitcoind.url, host.bitcoind.cookie_file), spaced: new HttpRpcPeer(host.spaced.url, host.spaced.cookie_file) };
     if (pending) {
-      await restoreSubs(host, inventory, db, journal, command, clients);
+      await restoreSubs(host, inventory, db, journal, command, replacement, clients);
       if (!(pending.replayed_at && pending.reconciled_at)) restoreControllerJournalOwned(db, journal);
       for (const recovery of db.pendingRecoveries()) validateCompletedControllerReplay(db, journal, recovery);
+    } else if (replacement) {
+      // Bootstrap, store-only restore, or a retry after controller completion.
+      if (db.batches().some(batch => batch.root) &&
+          (!existsSync(host.subs.data_dir) || !readdirSync(host.subs.data_dir).length))
+        fail("controller has commitments but native data is missing");
+      await requireNetworks(host, inventory, false, clients);
+      await fenceStopped(host);
+      await startFenced(host);
+      await requireNetworks(host, inventory, true, clients);
     }
     const reader = host.prover ? proofReadback(host.prover, host.subs.data_dir) : undefined;
     const checkProofs = async (allowInterruptedSend: boolean) => {

@@ -59,3 +59,67 @@ test("O97: freshly verified superseded history permits maintenance but unknown o
     assert(reversed.blockers.some(b=>b.kind==="armed_entry"));
   }));
 });
+
+test("O206: paused replacement requires an exact mined binding and a live acknowledged recovery proof", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { proofHash } = await import("../../src/application/reconciliation-records.ts");
+  const { issuanceEvidence, requirePausedIssuance } = await import("../../../deploy/native/recovery-issuance.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`create table store_meta(id,store,restored);
+    insert into store_meta values(1,'fixture',0);
+    create table records(kind,key,value,primary key(kind,key));
+    create table batches(bid,entry_key,state,space,root,txid,delegate_in,mined_height,members,intent,attempted,recovery_paused);`);
+  const save = (kind: string, key: string, value: unknown) =>
+    db.prepare("insert or replace into records values(?,?,?)").run(kind, key, JSON.stringify(value));
+  const entry = "5".repeat(32), root = "a".repeat(64), txid = "b".repeat(64), delegate = "c".repeat(64) + ":0";
+  const binding = { id: "o1", handle: "n1@space", recipient: "5120" + "3".repeat(64) };
+  const observation = { tipHeight: 101, tipHash: "d".repeat(64), txid, minedHeight: 95, rootHeight: 95, anchorHeight: null };
+  const fact = { entry, delegate, root, space: "@space", mode: "observed", walletTxid: txid, oids: ["o1"], observation };
+  const statement = { version: 1, store: "fixture", tipHeight: 101, tipHash: observation.tipHash, entries: [fact] };
+  const last = { kind: "store_reconciliation", seq: 8, statement, proofHash: proofHash(statement) };
+  const marker = { version: 2, required: false, controllerSequence: 8, proofHash: last.proofHash };
+  const status = { paused: true, acknowledged: true, chain: {}, application_recovery: marker, recovery_incidents: [] };
+  const report = { ready: true, store_reconciled: true, paused: [], waiting: [], batches: { b1: { verdict: "reconciled" } } };
+  const live = { paused: true, ready: false, acknowledged: true, reviewCount: 1, chain: { height: 101, hash: observation.tipHash },
+    blockers: [{ kind: "armed_entry", id: entry }, { kind: "issuing_order", id: "o1" }] };
+  const receipt = { mode: "reconcile", ready: true, acknowledged: true, sales_paused: true, proof_hash: last.proofHash, controller_sequence: 8 };
+  db.prepare("insert into batches values('b1',?,'mined','@space',?,?,?,95,'[\"o1\"]',1,1,0)").run(entry, root, txid, delegate);
+  save("sales_order", "o1", { ...binding, status: "issuing" });
+  save("issuance_entry", entry, { id: entry, root, bindings: [binding] });
+  save("entry_arm", entry, { id: entry, root, oids: ["o1"], delegate });
+  save("commitment", entry, { entry, observation });
+  const proof = () => issuanceEvidence(db, db, status, report, live, last, 8);
+  const controller = { ready: true, acknowledged: true, waitingSellerSetup: false, issuance: proof() };
+  requirePausedIssuance(receipt, live, 1, controller);
+  const retry = { ...controller, issuance: { ...controller.issuance, marked: false } };
+  requirePausedIssuance({ ...receipt, mode: "maintain" }, live, 1, retry);
+  const denied = (test: () => unknown) => assert.throws(test, /recovery-issuance-unbound/);
+  for (const patch of [{controller_sequence: 7}, {proof_hash: "0".repeat(64)}, {acknowledged:false}, {sales_paused:false}, {mode:"update"}])
+    denied(() => requirePausedIssuance({ ...receipt, ...patch }, live, 1, controller));
+  for (const patch of [{paused:false}, {reviewCount:0}, {chain:null}, {chain:{...live.chain,height:102}}, {acknowledged:false},
+    {blockers:live.blockers.slice(1)}, {blockers:[]}])
+    denied(() => requirePausedIssuance(receipt, { ...live, ...patch }, 1, controller));
+  for (const patch of [{ready:false}, {acknowledged:false}, {waitingSellerSetup:true}, {issuance:{...controller.issuance,marked:false}}])
+    denied(() => requirePausedIssuance(receipt, live, 1, { ...controller, ...patch }));
+  for (const kind of ["unrecognized", "issuance_entry", "active_hold", "restore_quarantine", "journal_unavailable",
+    "uncertain_refund_send", "chain_unavailable", "admission_open", "issuing_order", "armed_entry"])
+    denied(() => issuanceEvidence(db, db, status, report, { ...live, blockers: [...live.blockers,{kind,id:"extra"}] }, last, 8));
+  for (const patch of [{paused:["b1"]}, {store_reconciled:false}, {waiting:["missing"]}, {batches:{}}])
+    denied(() => issuanceEvidence(db, db, status, { ...report, ...patch }, live, last, 8));
+  for (const patch of [{chain:null}, {paused:false}, {acknowledged:false}, {recovery_incidents:[{oid:"o1",resolution:null}]}])
+    denied(() => issuanceEvidence(db, db, { ...status, ...patch }, report, live, last, 8));
+  for (const patch of [{store:"another"}, {entries:[]}, {entries:[fact,fact]}, {entries:[{...fact,mode:"unsent"}]},
+    {entries:[{...fact,observation:{...observation,rootHeight:null}}]}, {entries:[{...fact,observation:{...observation,minedHeight:null}}]}]) {
+    const changed = { ...statement, ...patch };
+    denied(() => issuanceEvidence(db, db, status, report, live, { ...last, statement: changed, proofHash: proofHash(changed) }, 8));
+  }
+  for (const sql of ["update batches set state='broadcast_uncertain'", "update batches set root='different'",
+    "update batches set txid=null", "update batches set recovery_paused=1", "update batches set attempted=0",
+    "delete from records where kind='commitment'", "update store_meta set restored=1",
+    "insert into records values('entry_closure','" + entry + "','{}')",
+    "insert into records select kind,'o2',value from records where kind='sales_order'"]) {
+    db.exec("savepoint change");
+    try { db.exec(sql); denied(proof); } finally { db.exec("rollback to change; release change"); }
+  }
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RecoveryModel } from "../../model/recovery.ts";
+import { RecoveryModel, installationOutcome } from "../../model/recovery.ts";
 
 test("O78: journal-only recovery pauses admission and treats an invoice without durable detection as unknown", () => {
   const model = new RecoveryModel([
@@ -31,4 +31,23 @@ test("O82: restore withholds certificates without undoing fulfillment, cancellat
   assert.deepEqual(model.orders.map(o=>o.state),["issuing","fulfilled","cancelled"]);
   assert.deepEqual(model.orders.map(o=>o.reserve),[1000,1000,0]); assert.equal(model.orders[1]!.receipt,"first");
   assert.equal(model.orders[1]!.incident,true); assert(model.orders.every(o=>!o.certificate));
+});
+
+test("O206: only replacement may restore a paused service for exactly the acknowledged mined orders", () => {
+  const row = { entry: "e", orders: ["a","b"], issuing: true, incident: false, mined: true,
+    acceptedRoot: true, sameTransaction: true, sameBinding: true };
+  const facts = { paused: true, acknowledged: true, sameTip: true, reviewPreserved: true, controllerReady: true,
+    exactProof: true, observed: [row], blockers: [{kind:"armed_entry",id:"e"},
+      {kind:"issuing_order",id:"a"}, {kind:"issuing_order",id:"b"}] };
+  assert.equal(installationOutcome("replacement", facts), "issuance-pending");
+  assert.equal(installationOutcome("update", facts), "refuse");
+  assert.equal(installationOutcome("update", { ...facts, blockers: [], observed: [] }), "paused");
+  for (const key of ["paused", "acknowledged", "sameTip", "reviewPreserved", "controllerReady", "exactProof"])
+    assert.equal(installationOutcome("replacement", { ...facts, [key]: false }), "refuse");
+  for (const change of [{ mined:false }, { acceptedRoot:false }, { sameBinding:false }, { sameTransaction:false },
+    { incident:true }, { issuing:false }, { orders:["a","c"] }, { entry:"other" }])
+    assert.equal(installationOutcome("replacement", { ...facts, observed: [{ ...row, ...change }] }), "refuse");
+  for (const kind of ["issuance_entry","active_hold","uncertain_refund_send","unknown","armed_entry","issuing_order"])
+    assert.equal(installationOutcome("replacement", { ...facts, blockers: [...facts.blockers, {kind,id:"e"}] }), "refuse");
+  assert.equal(installationOutcome("replacement", { ...facts, blockers: facts.blockers.slice(1) }), "refuse");
 });

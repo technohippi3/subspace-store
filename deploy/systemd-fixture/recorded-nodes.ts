@@ -2,6 +2,7 @@
 /** Explicit recorded native RPCs for package/application composition only. */
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 
@@ -128,8 +129,11 @@ function writeSubsState(state: SubsState): void {
   atomicJsonWrite(join(settings.subsDirectory, "state.json"), state);
 }
 
-if (role === "subs") {
-  mkdirSync(settings.subsDirectory, { recursive: true, mode: 0o700 });
+function registryConfig(): Record<string, string> {
+  const db = new DatabaseSync(join(settings.subsDirectory, "config.db"), { readOnly: true });
+  try {
+    return Object.fromEntries(db.prepare("select key,value from config").all().map(row => [String(row.key), String(row.value)]));
+  } finally { db.close(); }
 }
 
 const server = createServer(async (req, res) => {
@@ -165,8 +169,10 @@ const server = createServer(async (req, res) => {
           return;
         }
         if (parsedUrl.pathname === "/config") {
-          reply({ registry_auth_token_set: true, registry_auto_sync: false, registry_endpoint: settings.registryUrl,
-            prover_endpoint: null, prover_auth_token_set: false });
+          const config = registryConfig();
+          reply({ registry_auth_token_set: !!config.registry_auth_token, registry_auto_sync: config.registry_auto_sync !== "0",
+            registry_endpoint: config.registry_endpoint, prover_endpoint: config.prover_endpoint ?? null,
+            prover_auth_token_set: !!config.prover_auth_token });
           return;
         }
         if (parsedUrl.pathname === "/status") {
@@ -257,7 +263,8 @@ const server = createServer(async (req, res) => {
           const tokenPath =
             settings.registryTokenFile ??
             (credDir ? join(credDir, "registry-token") : "/run/credentials/subspace-fixture-subs.service/registry-token");
-          const token = readFileSync(tokenPath, "utf8").trim();
+          const token = registryConfig().registry_auth_token;
+          if (!token || token !== readFileSync(tokenPath, "utf8").trim()) throw Error("stale registry credential");
           let pulled = 0;
           let staged = 0;
           for (const [spName, target] of Object.entries(subsState.spaces)) {
