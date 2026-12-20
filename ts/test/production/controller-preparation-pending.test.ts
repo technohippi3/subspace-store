@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { httpBatchProver, validProver, type BatchProver } from "../../src/controller/prover-http.ts";
 import { advanceProof, proofOutstanding, requireAppliedProof } from "../../src/controller/batch-prover.ts";
-import type { ReceiptBlobs } from "../../src/controller/journal.ts";
+import type { ControllerEvent, ReceiptBlobs } from "../../src/controller/journal.ts";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
@@ -233,7 +233,13 @@ function stepRequest(previous: string, root: string) {
   return Buffer.concat([header, vector(previous), vector(root), vector("exclusion"), vector("batch")]);
 }
 
-async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unverified" | "before") {
+interface PreparedStep {
+  dir: string; database: string; journalDirectory: string; directory: string; url: string; endpoint: string;
+  confirmed: readonly ControllerEvent[]; prior: string; root: string; receipt: Buffer; blobs: Map<string, Buffer>;
+}
+
+async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unverified" | "before",
+  inspect?: (step: PreparedStep) => Promise<void>) {
   await withPreparation(t, async (k, f, native) => {
     const state = readNative(f.root), space = state.spaces["@space"]!, prior = "b".repeat(64);
     space.root = space.chain = prior; space.txid = "c".repeat(64); space.idx = 0;
@@ -320,6 +326,13 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       assert.equal((await prove()).state, "proved");
       assert.equal((await report()).ready, true);
       const confirmed = k.journal.entries();
+      if (inspect) {
+        await inspect({ dir: f.root, database: f.config.database, journalDirectory: f.config.journalDirectory,
+          directory: k.directory, url: native.url, endpoint: prover.endpoint, confirmed, prior, root, receipt, blobs });
+        assert.deepEqual(k.journal.entries(), confirmed);
+        assert.deepEqual([submissions, reads, writes, k.calls.broadcasts], [1, 1, 1, 0]);
+        return;
+      }
       assert.equal((await report(false)).ready, false);
       verifierDown = true;
       assert.equal((await report()).ready, false);
@@ -346,6 +359,97 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
 
 test("O198: reconcile lost fulfillment only from the exact verified native receipt and saved encrypted object", async (t) => {
   await controlledStep(t, "lost");
+});
+
+test("O203: installed readiness reads the live WAL and refuses incomplete order or proof evidence", async (t) => {
+  await controlledStep(t, "lost", async ({ dir, database, journalDirectory, directory, url, endpoint,
+    confirmed, prior, root, receipt, blobs }) => {
+    // Exercise the installed readiness entry point with its real store-order
+    // lookup and SQLite proof reader. Stub only external RPC, storage and the verifier.
+    const { openReadinessRunner } = await import("../../../deploy/native/controller-readiness.ts");
+    const { RecoveryCommand } = await import("../../src/storage/ssh-journal.ts");
+    const { frameRecord } = await import("../../src/controller/journal-protocol.ts");
+    const lock = join(dir, "maintenance.lock"), verifier = join(dir, "verify");
+    writeFileSync(lock, "", { mode: 0o600 });
+    writeFileSync(verifier, `#!${process.execPath}
+const assert = require("node:assert/strict");
+assert.deepEqual(process.argv.slice(2), ${JSON.stringify(["proof", "step", prior, root])});
+assert.equal(require("node:fs").readFileSync(0, "hex"), "${receipt.toString("hex")}");
+process.stdout.write(JSON.stringify(${JSON.stringify({ kind: "step", initial: prior, root, commitment: "00".repeat(161) })}));
+`, { mode: 0o700 });
+    const data = join(dir, "subs", "@space");
+    mkdirSync(data, { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(join(data, "subs.db"));
+    db.exec("pragma journal_mode=wal; pragma wal_autocheckpoint=0");
+    db.exec("create table commitments(id,idx,root,prev_root,commit_txid,step_receipt_id); create table receipts(id,kind,data)");
+    db.prepare("insert into commitments values(2,1,?,?,null,1)").run(root, prior);
+    db.exec("pragma wal_checkpoint(truncate)");
+    db.prepare("insert into receipts values(1,'step',?)").run(receipt);
+    assert(readFileSync(join(data, "subs.db-wal")).length > 32);
+    const entries = confirmed.map(event => {
+      const bytes = Buffer.from(frameRecord(event));
+      return { sequence: event.seq, sha256: digest(bytes), data: bytes.toString("base64") };
+    });
+    const rpc = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const part of req) chunks.push(Buffer.from(part));
+      const request = JSON.parse(Buffer.concat(chunks).toString());
+      assert.equal(request.method, "getcommitment");
+      res.end(JSON.stringify({ id: request.id, result: { state_root: prior } }));
+    });
+    await new Promise<void>(done => rpc.listen(0, "127.0.0.1", done));
+    const address = rpc.address(); assert(address && typeof address !== "string");
+    let disconnected = false;
+    const remote = t.mock.method(RecoveryCommand.prototype, "request", (req: { op: string; sha256?: string }) => {
+      if (disconnected) throw Error("journal offline");
+      if (req.op === "journal-read") return { head: entries.length, entries };
+      assert.equal(req.op, "prover-blob-get");
+      return { sha256: req.sha256, data: blobs.get(req.sha256!)!.toString("base64") };
+    });
+    const cookie = join(dir, "rpc-cookie");
+    writeFileSync(cookie, "fixture:readback", { mode: 0o600 });
+    const local = { url: "http://127.0.0.1:" + address.port, cookie_file: cookie };
+    const raw = { network: "regtest", version: 2, maintenance_lock: lock,
+      recovery_backend: { version: 1, node: process.execPath, client: join(dir, "client"), config: join(dir, "config") },
+      store: { implementation: "typescript", db: database, journal_dir: journalDirectory,
+        url, operator_token_file: lock },
+      controller: { dir, journal_dir: directory, snapshot_dir: dir, operator_wallet: "fixture" },
+      bitcoind: local, spaced: local, relay: { url }, verifier,
+      subs: { url, data_dir: join(dir, "subs"), capabilities: { attach_txid: true },
+        stop_command: ["/bin/false"], start_command: ["/bin/false"] },
+      prover: { endpoint, auth: "bearer", token_file: join(dir, "absent"), jobIdFormat: "input-sha256", verifier },
+    };
+    try {
+      const installed = await openReadinessRunner(join(import.meta.dirname, "../../src"), raw);
+      try {
+        const ready = () => installed.controller.recoveryReport!();
+        const ok = await ready();
+        assert.equal(ok.ready, true, JSON.stringify(ok.waiting));
+        db.exec("delete from receipts");
+        const absent = await ready();
+        assert.equal(absent.ready, false);
+        assert.match(JSON.stringify(absent.waiting), /native receipt readback differs/);
+        db.exec("insert into receipts values(1,'step',x'00')");
+        assert.equal((await ready()).ready, false);
+        db.prepare("update receipts set data=?").run(receipt);
+        db.prepare("update commitments set root=?").run(prior);
+        assert.equal((await ready()).ready, false);
+        db.prepare("update commitments set root=?").run(root);
+        const code = readFileSync(verifier);
+        writeFileSync(verifier, `#!${process.execPath}\nprocess.exit(1)\n`);
+        assert.equal((await ready()).ready, false);
+        writeFileSync(verifier, code);
+        disconnected = true;
+        await assert.rejects(async () => ready(), /journal offline/);
+        disconnected = false;
+        assert.equal((await ready()).ready, true);
+      } finally { installed.close(); }
+      const missing = await openReadinessRunner(join(import.meta.dirname, "../../src"),
+        { ...raw, store: { ...raw.store, db: join(dir, "missing-store.db") } });
+      try { await assert.rejects(async () => missing.controller.recoveryReport!(), /missing store order/); }
+      finally { missing.close(); }
+    } finally { db.close(); remote.mock.restore(); rpc.close(); }
+  });
 });
 
 test("O199: controller proof uncertainty blocks recovery and cannot repeat a submission, receipt pull or fulfillment", async (t) => {

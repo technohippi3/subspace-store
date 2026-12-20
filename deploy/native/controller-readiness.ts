@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Reduce the actual attended runner's recovery proof to a packaging receipt. */
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,62 +8,11 @@ import { canonicalJson, command, config, jsonFile, requireCondition } from "./co
 import { maintenance } from "./host.ts";
 import { preflight } from "./host-preflight.ts";
 
-const SINGLE_USE = { Connection: "close" } as const;
-
-class DirectRpc {
-  private n = 0;
-  private readonly url: string;
-  private readonly cookieFile: string;
-  constructor(url: string, cookieFile: string) {
-    this.url = url;
-    this.cookieFile = cookieFile;
-  }
-  async call(method: string, ...params: unknown[]): Promise<unknown> {
-    const cookie = readFileSync(this.cookieFile, "utf8").trim();
-    const id = ++this.n;
-    const response = await fetch(this.url, {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-      headers: {
-        ...SINGLE_USE,
-        "Content-Type": "application/json",
-        Authorization: "Basic " + Buffer.from(cookie).toString("base64"),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-    });
-    const row = JSON.parse(await response.text()) as { result?: unknown; error?: unknown };
-    if (row.error !== null && row.error !== undefined) throw Error(`RPC ${method} failed`);
-    return row.result;
-  }
-}
-
-class DirectSubs {
-  private readonly origin: string;
-  constructor(origin: string) {
-    this.origin = origin.replace(/\/+$/, "");
-  }
-  async get(path: string): Promise<unknown> {
-    const response = await fetch(this.origin + path, {
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-      headers: SINGLE_USE,
-    });
-    if (!response.ok) throw Error(`subs HTTP ${response.status}`);
-    return JSON.parse(await response.text()) as unknown;
-  }
-  async post(path: string, body?: unknown): Promise<unknown> {
-    const response = await fetch(this.origin + path, {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-      headers: { ...SINGLE_USE, "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
-    });
-    if (!response.ok) throw Error(`subs HTTP ${response.status}`);
-    const text = await response.text();
-    return text ? (JSON.parse(text) as unknown) : {};
-  }
+// Keep the installed order lookup, proof reader and journal identical to
+// the attended runner. The HTTP store peer alone cannot look up local orders.
+export async function openReadinessRunner(appSrc: string, config: unknown) {
+  const runner: typeof import("../../ts/src/runner.ts") = await import(pathToFileURL(join(appSrc, "runner.ts")).href);
+  return runner.buildRunnerFromHostConfig(config);
 }
 
 async function main(): Promise<void> {
@@ -77,9 +26,6 @@ async function main(): Promise<void> {
       ? join(release, "app/ts/src")
       : resolve(here, "../../ts/src");
 
-    const { buildRunnerFromHostConfig } = await import(pathToFileURL(join(appSrc, "runner.ts")).href);
-    const { RecoveryHostController } = await import(pathToFileURL(join(appSrc, "controller/recovery-host.ts")).href);
-    const { RemoteControllerJournal } = await import(pathToFileURL(join(appSrc, "controller/journal.ts")).href);
     const { RecoveryCommand, backendReference } = await import(pathToFileURL(join(appSrc, "storage/ssh-journal.ts")).href);
     const { acknowledgedControllerPosition } = await import(pathToFileURL(join(appSrc, "controller/recovery-backend.ts")).href);
 
@@ -96,28 +42,7 @@ async function main(): Promise<void> {
     mkdirSync(controllerDir, { recursive: true, mode: 0o700 });
     const controllerDbPath = join(controllerDir, "controller.db");
 
-    let hostController: InstanceType<typeof RecoveryHostController> | null = null;
-    const runner = buildRunnerFromHostConfig(runnerRaw, {
-      openController: (checked: any, store: any) => {
-        const writeUrl = checked.subs.write_url ?? checked.subs.url;
-        hostController = new RecoveryHostController({
-          databasePath: controllerDbPath,
-          journal: new RemoteControllerJournal(recoveryCmd),
-          store,
-          btc: new DirectRpc(checked.bitcoind.url, checked.bitcoind.cookie_file),
-          spaced: new DirectRpc(checked.spaced.url, checked.spaced.cookie_file),
-          subs: new DirectSubs(writeUrl),
-          subsRead: new DirectSubs(checked.subs.url),
-          operatorWallet: checked.controller.operator_wallet,
-          capabilities: checked.subs.capabilities,
-          snapshotDir: checked.controller.snapshot_dir ?? join(controllerDir, "snapshots"),
-          network: checked.network,
-          recoveryBackend: recoveryCmd,
-        });
-        return hostController;
-      },
-    });
-
+    const runner = await openReadinessRunner(appSrc, runnerRaw);
     let bootstrap = false;
     try {
       const storeStatus = await runner.store.status();
@@ -144,11 +69,10 @@ async function main(): Promise<void> {
         requireCondition(net.ok === true, "controller-network-not-ready");
       }
 
-      const recState = hostController!.recoveryState();
-      const report = recState !== null ? await runner.recovery() : await hostController!.recoveryReport();
-      requireCondition(report.ready === true && !hostController!.journalDown(), "controller-not-reconciled");
+      const recState = await runner.controller.recoveryState!();
+      const report = recState !== null ? await runner.recovery() : await runner.controller.recoveryReport!();
+      requireCondition(report.ready === true && (await runner.controller.journalDown!()) === false, "controller-not-reconciled");
     } finally {
-      hostController?.close();
       runner.close();
     }
 

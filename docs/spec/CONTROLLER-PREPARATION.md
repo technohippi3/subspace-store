@@ -252,9 +252,11 @@ Before and after checkpoint and at the first-send fence, recheck completed
 proof history, saved objects, native receipt bytes and verification. Invalid,
 unrelated, uncertain or incomplete proof history blocks recovery readiness.
 A proved or checkpointed unsent batch must pass the same native pipeline,
-receipt and verifier checks during readiness as at checkpoint. A matching
-handle root does not prove receipt application. Use a read-only port with
-no submit, poll, receipt download or fulfillment capability. A missing port
+receipt and verifier checks during readiness as at checkpoint. Installed readiness
+uses the attended runner’s order lookup and read-only proof checks for
+receipts still in the SQLite write-ahead log of the running native service.
+A matching handle root does not prove receipt application. Use a read-only
+port with no submit, poll, receipt download or fulfillment capability. A missing port
 for controller-owned work refuses readiness. Check an unattempted issuance
 the same way while its commitment is still pending. An already sent or
 retired batch requires its own recorded proof history and saved objects.
@@ -275,6 +277,7 @@ controller journal. They grant no authority to use a paid service.
 | O199 | A competing submitter or wrong root refuses before billing. Lost acceptance, failed verification and an unobserved fulfillment remain blocked across reopen without another effect. |
 | O200 | Bearer credentials stay on the provider connection. Enforce digest acceptance, bounded transport and exact latest unsent commitment readback. |
 | O201 | Verify both fold inputs and the exact prior step before dispatch. Preserve order and recheck both receipts at checkpoint. |
+| O203 | Installed readiness reads a verified receipt still in the live SQLite write-ahead log. Missing orders, unavailable journals, verifier failure and changed or absent native evidence block readiness without provider access. |
 
 The coordinated checkpoint port is a first-party TypeScript adapter, not test
 database seeding. It stops `subs` through the configured command, requires the
