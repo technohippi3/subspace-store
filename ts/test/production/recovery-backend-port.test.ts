@@ -867,8 +867,14 @@ test("O157: fresh-host restore materializes remote snapshot into a private stage
     },
   };
   const rpcPeer = {
-    call: (method: string) => {
-      if (method === "getrawmempool") return [];
+    call: (method: string, ...params: unknown[]) => {
+      if (method === "gettxspendingprevout") {
+        const outputs = Array.isArray(params[0]) ? params[0] as { txid?: unknown; vout?: unknown }[] : [];
+        return outputs.map(o => ({ txid: o.txid, vout: o.vout }));
+      }
+      if (method === "getmempoolentry") {
+        throw Object.assign(Error("RPC getmempoolentry rejected"), { rpcCode: -5, rpcMessage: "Transaction not in mempool" });
+      }
       if (method === "walletlisttransactions") return [];
       if (method === "getcommitment") return null;
       throw Error(`unexpected RPC ${method}`);

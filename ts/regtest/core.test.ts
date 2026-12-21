@@ -8,6 +8,8 @@ import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { Effect, Exit, Scope } from "effect";
 import { BitcoinRpc } from "../src/bitcoin/rpc.ts";
+import { HttpRpcPeer, mempoolEntry, mempoolSpender } from "../src/controller/chain-rpc.ts";
+import { excludePreparedSpend } from "../src/runtime/prepared-recovery.ts";
 import { observeIdentity } from "../src/bitcoin/observe-identity.ts";
 import { GENESIS } from "../src/bitcoin/identity.ts";
 import { CoreAdapter } from "../src/bitcoin/core.ts";
@@ -86,6 +88,61 @@ test("Core 31.2 regtest observes payments, reorgs, spent receipts and mempool re
   assert.equal(fundingBatch.length, 1);
   assert.equal((fundingBatch[0] as {txid:string}).txid, funding);
   await run(node.call("generatetoaddress", 1, minerAddress));
+  {
+    // Verify targeted mempool lookup (gettxspendingprevout with mempool_only: true)
+    // and per-txid getmempoolentry against real Bitcoin Core 31.2 under unrelated RBF churn.
+    const delegateAddr = await run(buyer.call("getnewaddress", "", "bech32m"));
+    const delegateTxid = hex(await run(miner.call("sendtoaddress", delegateAddr, "0.01000000")));
+    await run(node.call("generatetoaddress", 1, minerAddress));
+    const unspent = await run(buyer.call("listunspent", 1, 9999, [delegateAddr])) as { txid: string; vout: number }[];
+    const delegateOut = unspent.find(u => u.txid === delegateTxid);
+    assert(delegateOut, "expected funded delegate UTXO");
+    const delegate = `${delegateOut.txid}:${delegateOut.vout}`;
+    const corePeer = new HttpRpcPeer(config.url, config.cookiePath);
+    assert.equal(await mempoolSpender(corePeer, delegate), null);
+    assert.equal(await mempoolEntry(corePeer, "0".repeat(64)), false);
+    const churnAddr = await run(miner.call("getnewaddress", "", "bech32m"));
+    const churnInitial = hex(await run(miner.call("sendtoaddress", churnAddr, "0.00100000")));
+    assert.equal(await mempoolEntry(corePeer, churnInitial), true);
+    const churnReplaced = hex(object(await run(miner.call("bumpfee", churnInitial, { fee_rate: 50 }))).txid);
+    assert.equal(await mempoolEntry(corePeer, churnInitial), false);
+    assert.equal(await mempoolEntry(corePeer, churnReplaced), true);
+    const mockSpaced = {
+      call(method: string) {
+        if (method === "getcommitment") return null;
+        if (method === "getdelegation") return "delegate-num";
+        if (method === "getnum") return { txid: delegateOut.txid, n: delegateOut.vout, spent: false };
+        throw Error(`unexpected spaced method ${method}`);
+      },
+    };
+    const coreCalls: string[] = [];
+    const trackedCore = {
+      call(method: string, ...params: unknown[]) {
+        coreCalls.push(method);
+        return corePeer.call(method, ...params);
+      },
+    };
+    const preparedCheck = {
+      bid: "b1", space: "@space", state: "checkpointed" as const, root: "1".repeat(64), priorRoot: null,
+      entryKey: null, oids: ["o1"], digest: "2".repeat(64), index: 0,
+      snapshot: { name: "1-remote", store: 1, controller: 1, digest: "3".repeat(64) },
+      prefix: { sequence: 1, sha256: "4".repeat(64) },
+    };
+    await excludePreparedSpend(preparedCheck, trackedCore, mockSpaced, new Set([churnReplaced]), node);
+    assert.equal(coreCalls.includes("getrawmempool"), false);
+    assert.equal(coreCalls.includes("gettxspendingprevout"), true);
+    const spendDest = await run(buyer.call("getnewaddress", "", "bech32m"));
+    const rawSpend = await run(buyer.call("createrawtransaction", [{ txid: delegateOut.txid, vout: delegateOut.vout }], { [spendDest as string]: 0.0099 }));
+    const signedSpend = object(await run(buyer.call("signrawtransactionwithwallet", rawSpend)));
+    assert.equal(signedSpend.complete, true);
+    const spendTxid = hex(await run(node.call("sendrawtransaction", signedSpend.hex)));
+    assert.equal(await mempoolSpender(corePeer, delegate), spendTxid);
+    assert.equal(await mempoolEntry(corePeer, spendTxid), true);
+    await assert.rejects(excludePreparedSpend(preparedCheck, trackedCore, mockSpaced, new Set(), node));
+    await run(node.call("generatetoaddress", 1, minerAddress));
+    assert.equal(await mempoolSpender(corePeer, delegate), null);
+    assert.equal(await mempoolEntry(corePeer, spendTxid), false);
+  }
   const core = await run(CoreAdapter.make({ ...config, wallet: "merchant", network: "regtest" }));
   const refunds = await run(CoreRefundWallet.make({ ...config, wallet: "merchant", network: "regtest" }));
   const sender = await run(CoreRefundSender.make({ ...config, wallet: "merchant", network: "regtest" }));

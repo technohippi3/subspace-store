@@ -22,8 +22,18 @@ export async function recoveryHost(t:TestContext,core:Awaited<ReturnType<typeof 
     }
     if(call.method==="getcommitment")return{result:state.chainRoot?{state_root:state.chainRoot,block_height:90}:null};
     if(call.method==="getblockhash"&&call.params[0]!==0)return{result:"b".repeat(64)};
+    if(call.method==="gettxspendingprevout"){
+      const outputs=Array.isArray(call.params[0])?call.params[0] as {txid?:unknown;vout?:unknown}[]:[];
+      return{result:outputs.map(o=>{
+        const spender=state.mempool.find(id=>{
+          const spec=state.transactions[id]??{};
+          return (spec.input??state.input)===o.txid&&(spec.vout??0)===o.vout;
+        });
+        return{txid:o.txid,vout:o.vout,...(spender?{spendingtxid:spender}:{})};
+      })};
+    }
     if(call.method==="getrawmempool")return{result:state.mempool};
-    if(call.method==="getmempoolentry")return state.mempool.includes(call.params[0] as string)?{result:{time:1,height:core.state.height}}:{code:-5};
+    if(call.method==="getmempoolentry")return state.mempool.includes(call.params[0] as string)?{result:{time:1,height:core.state.height}}:{code:-5,message:"Transaction not in mempool"};
     if(call.method==="decoderawtransaction")return{result:{txid:state.transactionId}};
     if(call.method==="getrawtransaction"){
       if(call.params[1]===false){

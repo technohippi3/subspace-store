@@ -95,7 +95,7 @@ class PublicWorld {
             getnetworkinfo: { version: world.version },
             getmempoolinfo: { loaded: world.loaded },
             getblockheader: { confirmations: 1 },
-            getrawmempool: [],
+            getmempoolentry: { time: 1, height: 200 },
           };
           return structuredClone(table[method]);
         },

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Effect } from "effect";
 import { ApplicationError } from "./records.ts";
 import type { SalesStore } from "./store.ts";
-import { checkoutRoute, sendCheckout } from "./checkout.ts";
+import { checkoutRoute, sendCheckout, type CheckoutSettings } from "./checkout.ts";
 
 // The recipient request has exactly two string members. Parsing that shape
 // directly retains duplicate-key rejection, which JSON.parse alone loses.
@@ -54,7 +54,7 @@ export function send(response: ServerResponse, code: number, value: unknown): vo
 }
 /** Buyer forms and JSON API, bound to loopback for the future HTTPS proxy.
  * No operator, registry, wallet or public-listening interface. */
-export function serve(store: SalesStore, port = 0, certificateExports?:CertificateExports) {
+export function serve(store: SalesStore, port = 0, certificateExports?: CertificateExports, checkoutSettings: CheckoutSettings = {}) {
   return Effect.acquireRelease(Effect.tryPromise({ try: async () => {
     const controllers = new Set<AbortController>(), pending = new Set<Promise<void>>();
     const server = createServer((request, response) => {
@@ -64,8 +64,8 @@ export function serve(store: SalesStore, port = 0, certificateExports?:Certifica
         try {
           const path = request.url ?? "", method = request.method;
           if(certificateExports&&await exportBrowserRoute(certificateExports,request,response))return;
-          const checkout = checkoutRoute(store, request, certificateExports !== undefined,
-            certificateExports ? { origin: certificateExports.origin } : {});
+          const settings: CheckoutSettings = { ...checkoutSettings, ...(certificateExports ? { origin: certificateExports.origin } : {}) };
+          const checkout = checkoutRoute(store, request, certificateExports !== undefined, settings);
           if (checkout) {
             sendCheckout(response, await Effect.runPromise(checkout, { signal: controller.signal }));
             return;

@@ -36,16 +36,25 @@ any mismatch in address, script or ownership fails the entire read. Do
 not fall back to previously checked destinations. Allocation, signing and
 dispatch never use this batching path.
 
-Prepared recovery also groups read-only `getrawtransaction` lookups with
-verbose output. The controller and store must each inspect the complete
-union of the operator wallet and current mempool transaction IDs. Use
-sequential groups of at most 32, allowing up to 30 seconds per group
-on each pass. Match every response by request ID and
-check its transaction ID. Preserve the per-response byte limit. A group
-that exceeds the limit may be split into smaller groups before use.
-A missing transaction, invalid result, ambiguous ID or oversized single
-result fails the observation. The delegate check that includes mempool
-spends and the common tip checks still apply after the scan.
+Prepared recovery checks the exact live delegate outpoint in the mempool
+with `gettxspendingprevout` (`mempool_only: true`) and separately groups
+read-only `getrawtransaction` lookups with verbose output over the operator
+wallet's distinct transaction IDs. It never enumerates the public mempool
+with `getrawmempool`, so unrelated mempool size and transaction eviction or
+replacement churn cannot fail recovery. Use sequential groups of at most 32,
+allowing up to 30 seconds per group on each pass. Match every response by
+request ID and check its transaction ID. Preserve the per-response byte
+limit. A group that exceeds the limit may be split into smaller groups
+before use. A missing operator-wallet transaction, invalid result,
+ambiguous ID, mempool spend of the delegate, or oversized single result
+fails the observation. The delegate check that includes mempool spends
+(`gettxout` with mempool included) and the common tip checks still apply
+after the scan.
+
+Uncertain-broadcast readback and rebroadcast membership checks likewise use
+targeted `gettxspendingprevout` (`mempool_only: true`) for delegate spends
+and `getmempoolentry` for single-transaction mempool presence rather than
+scanning `getrawmempool`.
 
 ## Complete receipt observations
 

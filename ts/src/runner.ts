@@ -1,4 +1,4 @@
-import { HttpRpcPeer } from "./controller/chain-rpc.ts";
+import { HttpRpcPeer, mempoolEntry } from "./controller/chain-rpc.ts";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from "node:fs";
@@ -597,15 +597,18 @@ export class Runner {
     await confirmPrompt("batch id", bid, confirm, this.ask);
     if (!this.controller.rebroadcastCommitment) throw new NotConfirmedError("controller rebroadcast unavailable; nothing was sent");
     const txid = await this.controller.rebroadcastCommitment(bid);
-    const rawPool = await this.controller.btc.call("getrawmempool");
-    const pool = new Set(Array.isArray(rawPool) ? rawPool.map(String) : []);
+    const inPool = await mempoolEntry(this.controller.btc, txid);
     const after = await this.controller.batch(bid);
     const parsedAncestors = typeof after.ancestors === "string" && after.ancestors ? JSON.parse(after.ancestors) as [string, string][] : [];
+    const ancestors = [];
+    for (const [ancestor] of parsedAncestors) {
+      ancestors.push({ txid: ancestor, in_mempool: await mempoolEntry(this.controller.btc, ancestor) });
+    }
     return {
       bid,
       txid,
-      in_mempool: pool.has(txid),
-      ancestors: parsedAncestors.map(([ancestor]) => ({ txid: ancestor, in_mempool: pool.has(ancestor) })),
+      in_mempool: inPool,
+      ancestors,
     };
   }
 

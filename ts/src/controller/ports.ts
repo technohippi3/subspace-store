@@ -170,7 +170,7 @@ export interface SupersessionChainPorts {
   readonly onchainCommitment: (space: string, root: string) => Result<Json>;
 }
 export interface RebroadcastPorts {
-  readonly rawMempool: () => Result<readonly string[]>;
+  readonly inMempool: (txid: string) => Result<boolean>;
   readonly transactionPosition: (txid: string) => Result<{ readonly height: number; readonly depth: number } | null>;
   readonly sendRawTransaction: (rawHex: string) => Result<string>;
 }

@@ -303,9 +303,10 @@ test("A10: nothing runs unless every independently configured component agrees o
 
 test("A11: resume and rebroadcast validate batch state before prompting and require exact batch confirmation", async () => {
   const { Runner, NotConfirmedError } = await import("../../src/runner.ts");
+  const madeUpTxid = "c".repeat(64);
   const rows: Record<string, Record<string, unknown>> = {
     b1: { bid: "b1", space: "@a", members: ["o1"], state: "issuing", txid: null, attempted: 0, intent: 1, ancestors: "[]" },
-    b2: { bid: "b2", space: "@a", members: ["o2"], state: "broadcast", txid: "made-up-txid", raw: "02made-up-txid", attempted: 1, intent: 1, ancestors: "[]" },
+    b2: { bid: "b2", space: "@a", members: ["o2"], state: "broadcast", txid: madeUpTxid, raw: "02" + madeUpTxid, attempted: 1, intent: 1, ancestors: "[]" },
   };
   const sent: [string, string][] = [];
   const makeRunner = (ask?: ((prompt: string) => string) | null) => new Runner(
@@ -313,14 +314,22 @@ test("A11: resume and rebroadcast validate batch state before prompting and requ
     {
       operatorWallet: "made-up-wallet",
       capabilities: { attach_txid: false },
-      btc: { call: method => method === "getrawmempool" ? ["made-up-txid"] : {} },
+      btc: {
+        call: (method, ...params) => {
+          if (method === "getmempoolentry") {
+            if (params[0] === madeUpTxid) return { time: 1, height: 10 };
+            throw Object.assign(Error("RPC getmempoolentry rejected"), { rpcCode: -5, rpcMessage: "Transaction not in mempool" });
+          }
+          return {};
+        },
+      },
       spaced: { call: () => ({}) },
       subs: { get: () => ({}), post: () => ({}) },
       subsRead: { get: () => ({}), post: () => ({}) },
       batch: bid => structuredClone(rows[bid]!),
       issue: bid => bid,
       resume: bid => { sent.push(["resume", bid]); return bid; },
-      rebroadcastCommitment: bid => { sent.push(["rebroadcast", bid]); return "made-up-txid"; },
+      rebroadcastCommitment: bid => { sent.push(["rebroadcast", bid]); return madeUpTxid; },
     },
     { network: "regtest", ask: ask ?? null },
   );
@@ -397,6 +406,19 @@ test("shipped runner CLI executes status, prepare, issue, refund, broadcast-refu
           break;
         case "getcommitment":
           result = null;
+          break;
+        case "gettxspendingprevout": {
+          const outputs = Array.isArray(body.params?.[0]) ? body.params[0] as { txid?: unknown; vout?: unknown }[] : [];
+          result = outputs.map(o => ({
+            txid: o.txid,
+            vout: o.vout,
+            ...(spState.txid && o.txid === delegateTxid && o.vout === 0 ? { spendingtxid: spState.txid } : {}),
+          }));
+          break;
+        }
+        case "getmempoolentry":
+          if (spState.txid && body.params?.[0] === spState.txid) result = { time: 1, height: w.f.node.tip };
+          else error = { code: -5, message: "Transaction not in mempool" };
           break;
         case "getrawmempool":
           result = spState.txid ? [spState.txid] : [];

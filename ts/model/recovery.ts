@@ -132,7 +132,9 @@ export interface PreparedObservation {
   acceptedPrior: boolean;
   rootObserved: boolean;
   delegateSpent: boolean | null;
+  delegateMempoolSpend: "none" | "present" | "unavailable";
   delegateInUtxoSet: boolean;
+  unrelatedMempoolChurn?: boolean;
   nativeMatches: boolean;
   receiptsVerified: boolean;
   proof?: PendingJob;
@@ -143,7 +145,8 @@ export function observePrepared(input: PreparedObservation) {
   const intact = input.fenced && input.snapshot === "matching" && input.stableUnsentHistory &&
     input.bindingsMatch && input.members.length > 0 && input.members.every(m => m === "converted" || m === "cancelled") &&
     input.memberIncident === false && !input.competingWork && input.entry === "absent" && input.acceptedPrior && !input.rootObserved &&
-    input.delegateSpent === false && input.delegateInUtxoSet && input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
+    input.delegateSpent === false && input.delegateMempoolSpend === "none" && input.delegateInUtxoSet &&
+    input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
   const observed = intact && (input.phase === "committed_local"
     ? input.key === null && input.proof !== undefined && pendingJob(input.proof)
     : !input.proof && (input.phase === "checkpointed" || (input.phase === "proved" && input.key === null)));

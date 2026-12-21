@@ -42,7 +42,7 @@ export function startRuntime(value: unknown) {
     yield* store.observe();
     const exports=config.certificateExport;
     const certificateExports=exports?new CertificateExports({store,artifacts:new NativeArtifacts({binary:exports.binary,artifactManifest:exports.artifactManifest,directory:exports.directory,anchorsFor:trustedRootAnchors(exports.spaced,core)}),origin:exports.trustedOrigin,clock:()=>Math.floor(Date.now()/1000),ttlSeconds:exports.ttlSeconds,allowLoopbackHttp:config.network==="regtest"}):undefined;
-    const buyer = yield* serve(store, config.listen.buyer,certificateExports);
+    const buyer = yield* serve(store, config.listen.buyer, certificateExports, config.operatorEmail ? { operatorEmail: config.operatorEmail } : undefined);
     const operator = yield* serveOperator(store, tokens.operator, config.listen.operator);
     const subs = yield* servePending(store, tokens.subs, config.listen.subs);
     const poll = Effect.gen(function* () {

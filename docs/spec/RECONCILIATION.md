@@ -209,16 +209,19 @@ prover. Verify every required receipt against both the saved and live
 databases and the corresponding controller histories.
 
 The controller and store each require the prior root on chain, absence
-of the prepared root in Spaces, no evidence for it in any inspected Core
-mempool or operator wallet transaction, and the live delegate unspent
-including mempool spends. Require the pinned Spaces `getnum` result to
+of the prepared root in Spaces, no evidence for it or for a delegate spend
+in any inspected operator wallet transaction, no mempool spend of the live
+delegate via `gettxspendingprevout` (`mempool_only: true`), and the live
+delegate unspent including mempool spends. Require the pinned Spaces `getnum` result to
 say `spent: false` explicitly and Core to return that exact output from
-`gettxout` with the mempool included. Missing or null spend flags refuse.
+`gettxout` with the mempool included. Missing or null spend flags or an
+unavailable prevout lookup refuse.
 Use a coherent tip and the installed synced
-transaction index. Read transactions in independent bounded groups in
-each pass as specified in [CORE-SPEC.md](CORE-SPEC.md). Unavailable
-transactions or malformed evidence refuse.
-Unrelated mempool traffic need not stand still. Chain absence alone cannot
+transaction index. Read operator wallet transactions in independent bounded
+groups in each pass as specified in [CORE-SPEC.md](CORE-SPEC.md).
+Unavailable operator-wallet transactions or malformed evidence refuse.
+Unrelated public mempool size or churn must not be scanned with
+`getrawmempool` and does not block recovery. Chain absence alone cannot
 prove a batch unsent.
 
 Keep the exact version-1 inventory fields for the offline compatibility
@@ -335,7 +338,7 @@ An incident on a prepared member still vetoes that preparation.
 | O208 | an unarmed entry is present but a member is absent from its native root | reconcile with a final predecessor | retain quarantine and preserve the entire controller journal and both batch states |
 | O209 | proved or checkpointed preparation saved before entry creation | observe the exact remote snapshot on replacement and retry | preserve the batch and optional checkpoint key without any new permission |
 | O210 | ambiguous preparation, changed membership, stale snapshot or prior send evidence | attempt prepared recovery | refuse completion and preserve quarantine |
-| O211 | a pending local root and a synced wallet | check the native pipeline, chain, wallet, mempool and live delegate | require complete proofs and refuse any contradictory spend or unavailable evidence |
+| O211 | a pending local root and a synced wallet | check the native pipeline, chain, operator wallet, targeted delegate mempool spend and live delegate UTXO | require complete proofs and refuse any contradictory spend or unavailable evidence without failing on unrelated mempool churn |
 | O213 | a closure exists without an entry | inspect prepared recovery history | require its exact rebuilt predecessor and exclude any overlap with the prepared key or root |
 | O214 | a prepared observation crosses the store and controller completion boundary | inject tip drift, a missing completion handler or lost acknowledgments | keep startup quarantined and all orders intact until a fresh statement and both final confirmations pass |
 | O215 | a reversal incident survives release of a replacement entry and a fresh supersession | recover a prepared batch containing that order | refuse before the statement and retain quarantine even with no live entry blockers |

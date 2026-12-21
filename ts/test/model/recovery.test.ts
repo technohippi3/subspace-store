@@ -79,7 +79,7 @@ test("O208: any unverified open entry blocks the entire observation plan", () =>
 
 const prepared: PreparedObservation = { phase:"checkpointed", key:null, snapshot:"matching", fenced:true,
   stableUnsentHistory:true, bindingsMatch:true, members:["converted","cancelled"], memberIncident:false, competingWork:false,
-  entry:"absent", acceptedPrior:true, rootObserved:false, delegateSpent:false, delegateInUtxoSet:true,
+  entry:"absent", acceptedPrior:true, rootObserved:false, delegateSpent:false, delegateInUtxoSet:true, delegateMempoolSpend:"none",
   nativeMatches:true, receiptsVerified:true,
   journalsCurrent:true, storeAcknowledged:true };
 
@@ -105,11 +105,18 @@ test("O210: incomplete preparation history or a competing entry keeps the model 
 });
 
 test("O211: prepared recovery requires an explicit unspent delegate in both independent views", () => {
-  for (const delegateSpent of [false, true, null]) for (const delegateInUtxoSet of [false, true]) {
-    const result = observePrepared({ ...prepared, delegateSpent, delegateInUtxoSet });
-    assert.equal(result.quarantined, delegateSpent !== false || !delegateInUtxoSet);
-    assert(result.paused && !result.maySend);
+  for (const delegateSpent of [false, true, null]) {
+    for (const delegateInUtxoSet of [false, true]) {
+      for (const delegateMempoolSpend of ["none", "present", "unavailable"] as const) {
+        const result = observePrepared({ ...prepared, delegateSpent, delegateInUtxoSet, delegateMempoolSpend });
+        assert.equal(result.quarantined, delegateSpent !== false || !delegateInUtxoSet || delegateMempoolSpend !== "none");
+        assert(result.paused && !result.maySend);
+      }
+    }
   }
+  const withChurn = observePrepared({ ...prepared, unrelatedMempoolChurn: true });
+  assert.equal(withChurn.quarantined, false);
+  assert(withChurn.paused && !withChurn.maySend);
 });
 
 test("O212: prepared recovery is ineligible for an update even when the store has no blockers", () => {

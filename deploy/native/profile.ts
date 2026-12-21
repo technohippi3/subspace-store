@@ -387,9 +387,15 @@ function nodeEndpoint(value: unknown): void {
 type Input = Record<string, any>;
 
 function validate(input: unknown): Input {
-  exact(input, ["profile", "installation", "network", "publicOrigin", "tlsCAFile", "core", "spaced", "proverUrl", "relayUrl", "ports", "limits",
-    "minimumFeeRateSatVb", "maximumFeeRateSatVb", "riskBudgetSats", "refundPolicy", "merchantDestinations", "recovery", "secrets", "certificateTTLSeconds"]);
+  const keys = ["profile", "installation", "network", "publicOrigin", "tlsCAFile", "core", "spaced", "proverUrl", "relayUrl", "ports", "limits",
+    "minimumFeeRateSatVb", "maximumFeeRateSatVb", "riskBudgetSats", "refundPolicy", "merchantDestinations", "recovery", "secrets", "certificateTTLSeconds"];
+  if (object(input) && Object.hasOwn(input, "operatorEmail")) keys.push("operatorEmail");
+  exact(input, keys);
   const p = input as any;
+  if (p.operatorEmail !== undefined) {
+    require(typeof p.operatorEmail === "string" && p.operatorEmail.length >= 3 && p.operatorEmail.length <= 254 &&
+      /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(p.operatorEmail), "invalid-operator-email");
+  }
   require(p.profile === PROFILE && (p.network === "mainnet" || p.network === "regtest"), "unsupported-profile");
   require(typeof p.installation === "string" && ID.test(p.installation), "invalid-installation");
   exact(p.ports, ["buyer", "operator", "registry", "subs", "https"]);
@@ -446,7 +452,7 @@ export function generate(source: string, destinationInput: string): Record<strin
     listen: { buyer: ports.buyer, operator: ports.operator, subs: ports.registry },
     core: { url: p.core.url, wallet: p.core.wallet, cookiePath: credential("store", "core-cookie") },
     credentials: { operator: credential("store", "operator-token"), subs: credential("store", "registry-token") },
-    recoveryBackend: backend("store"), riskBudgetSats: p.riskBudgetSats, refundPolicy: p.refundPolicy, merchantDestinations: p.merchantDestinations,
+    recoveryBackend: backend("store"), ...(p.operatorEmail !== undefined ? { operatorEmail: p.operatorEmail } : {}), riskBudgetSats: p.riskBudgetSats, refundPolicy: p.refundPolicy, merchantDestinations: p.merchantDestinations,
     pollMilliseconds: 2000, certificateExport: { trustedOrigin: origin, binary: `${current}/bin/subspace-export`,
       artifactManifest: `${current}/share/native/subspace-export.manifest.json`, directory: `${base}/store/exports`, ttlSeconds: p.certificateTTLSeconds,
       spaced: { url: p.spaced.url, cookiePath: credential("store", "spaced-cookie") } } };

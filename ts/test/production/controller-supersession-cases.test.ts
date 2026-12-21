@@ -207,7 +207,7 @@ function makeSupersessionWorld(t: TestContext): SupersessionWorld {
           onchainCommitment: () => Effect.sync(() => world.rootOnChain as never),
         },
         rebroadcast: {
-          rawMempool: () => Effect.succeed([]),
+          inMempool: () => Effect.succeed(false),
           transactionPosition: () => Effect.succeed(null),
           sendRawTransaction: () => Effect.die("unexpected sendrawtransaction"),
         },

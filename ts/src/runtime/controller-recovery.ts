@@ -1,4 +1,4 @@
-import { type RpcClientPeer, HttpRpcPeer, captureTransaction, coreTransactionAbsent, delegateSpend, spacedCommitment, transactionBlock } from "../controller/chain-rpc.ts";
+import { type RpcClientPeer, HttpRpcPeer, captureTransaction, coreTransactionAbsent, delegateSpend, mempoolSpender, spacedCommitment, transactionBlock, walletTransactions } from "../controller/chain-rpc.ts";
 import { BitcoinRpc } from "../bitcoin/rpc.ts";
 import { execFile } from "node:child_process";
 import { SINGLE_USE } from "../http-client.ts";
@@ -316,30 +316,25 @@ async function activeTransaction(core: RpcClientPeer, tx: Record<string, unknown
   catch (error) { if ((error as { rpcCode?: unknown }).rpcCode === -5) return false; throw error; }
 }
 async function mempoolPositive(core: RpcClientPeer, delegate: string, root: string): Promise<Set<string>> {
-  const positive = new Set<string>(), pool = await core.call("getrawmempool");
-  if (!Array.isArray(pool)) fail("invalid mempool readback");
-  for (const candidate of pool as unknown[]) {
-    if (!hex(candidate)) fail("invalid mempool transaction identity");
-    const tx = await core.call("getrawtransaction", candidate, true);
-    if (delegateSpend(tx, candidate as string, delegate, root)) positive.add(candidate as string);
-  }
+  const positive = new Set<string>();
+  const spender = await mempoolSpender(core, delegate);
+  if (spender === null) return positive;
+  const tx = await core.call("getrawtransaction", spender, true);
+  const seen = delegateSpend(tx, spender, delegate, root);
+  if (seen === null) fail("invalid broadcast readback evidence");
+  if (seen) positive.add(spender);
   return positive;
 }
 async function walletPositive(core: RpcClientPeer, spaced: RpcClientPeer, wallet: string, delegate: string, root: string): Promise<Set<string>> {
   const positive = new Set<string>();
-  for (let page = 0; page < 1000; page++) {
-    const rows = await spaced.call("walletlisttransactions", wallet, 100, page * 100) as unknown;
-    if (!Array.isArray(rows)) fail("operator wallet history is malformed");
-    for (const rowValue of rows as unknown[]) {
-      const row = object(rowValue); if (!hex(row.txid)) fail("operator wallet history is malformed");
-      let raw: unknown;
-      try { raw = await core.call("getrawtransaction", row.txid, true); }
-      catch (error) { if (coreTransactionAbsent(error)) continue; throw error; }
-      if (delegateSpend(raw, row.txid as string, delegate, root) && await activeTransaction(core, object(raw), row.txid as string)) positive.add(row.txid as string);
-    }
-    if ((rows as unknown[]).length < 100) return positive;
+  for (const row of await walletTransactions(spaced, wallet)) {
+    const txid = row.txid as string;
+    let raw: unknown;
+    try { raw = await core.call("getrawtransaction", txid, true); }
+    catch (error) { if (coreTransactionAbsent(error)) continue; throw error; }
+    if (delegateSpend(raw, txid, delegate, root) && await activeTransaction(core, object(raw), txid)) positive.add(txid);
   }
-  return fail("operator wallet history exceeds recovery inspection limit");
+  return positive;
 }
 async function captureSigned(core: RpcClientPeer, db: BatchDatabase, journal: ControllerJournal, b: Batch): Promise<Batch> {
   if (!b.txid || (b.raw && b.ancestors)) return b;

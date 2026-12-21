@@ -47,6 +47,14 @@ export function coreTransactionAbsent(error: unknown): boolean {
     /^No such mempool or blockchain transaction(?:\. Use gettransaction for wallet transactions)?\.?$/.test(rpcMessage);
 }
 
+// Only for Core getmempoolentry. Distinct from -8 invalid parameter or warmup.
+export function coreMempoolAbsent(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { rpcCode, rpcMessage } = error as { rpcCode?: unknown; rpcMessage?: unknown };
+  return rpcCode === -5 && typeof rpcMessage === "string" &&
+    /^Transaction not in mempool\.?$/.test(rpcMessage);
+}
+
 // The pinned spaced RPC returns an optional value. Errors are never evidence of absence.
 export async function spacedCommitment(spaced: RpcClientPeer, space: string, root?: string): Promise<Record<string, unknown> | null> {
   const value = await spaced.call("getcommitment", space, ...(root === undefined ? [] : [root]));
@@ -57,10 +65,48 @@ function natural(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export async function mempoolIds(core: RpcClientPeer): Promise<string[]> {
-  const ids = await core.call("getrawmempool");
-  if (!Array.isArray(ids) || !ids.every(hash)) throw Error("invalid raw mempool response");
-  return ids;
+export async function mempoolEntry(core: RpcClientPeer, txid: string): Promise<boolean> {
+  if (!hash(txid)) throw Error("invalid mempool transaction identity");
+  try {
+    record(await core.call("getmempoolentry", txid));
+    return true;
+  } catch (error) {
+    if (coreMempoolAbsent(error)) return false;
+    throw error;
+  }
+}
+
+// Targeted O(1) mempool prevout spend lookup. Avoids getrawmempool size limits
+// and unrelated mempool eviction churn on mainnet.
+export async function mempoolSpender(core: RpcClientPeer, delegate: string): Promise<string | null> {
+  const match = /^([0-9a-f]{64}):([0-9]+)$/.exec(delegate);
+  if (!match) throw Error("invalid delegate outpoint");
+  const txid = match[1]!, vout = Number(match[2]);
+  if (!natural(vout) || vout > 0xffffffff || String(vout) !== match[2]) throw Error("invalid delegate outpoint");
+  const reply = await core.call("gettxspendingprevout", [{ txid, vout }], { mempool_only: true });
+  if (!Array.isArray(reply) || reply.length !== 1) throw Error("invalid mempool prevout response");
+  const row = record(reply[0]);
+  if (row.txid !== txid || row.vout !== vout || row.blockhash !== undefined) {
+    throw Error("invalid mempool prevout response");
+  }
+  if (row.spendingtxid === undefined) return null;
+  if (!hash(row.spendingtxid)) throw Error("invalid mempool spender identity");
+  return row.spendingtxid;
+}
+
+export async function walletTransactions(spaced: RpcClientPeer, wallet: string): Promise<Record<string, unknown>[]> {
+  const all: Record<string, unknown>[] = [];
+  for (let page = 0; page < 1000; page++) {
+    const rows = await spaced.call("walletlisttransactions", wallet, 100, page * 100);
+    if (!Array.isArray(rows)) throw Error("operator wallet history is malformed");
+    for (const rowValue of rows) {
+      const row = record(rowValue);
+      if (!hash(row.txid)) throw Error("operator wallet history is malformed");
+      all.push(row);
+    }
+    if (rows.length < 100) return all;
+  }
+  throw Error("operator wallet history exceeds recovery inspection limit");
 }
 
 // A different input is unrelated. A spend without the expected commitment is negative evidence.
@@ -70,6 +116,7 @@ export function delegateSpend(raw: unknown, candidate: string, delegate: string,
   let spends = false;
   for (const value of tx.vin) {
     const input = record(value);
+    if (typeof input.coinbase === "string" && input.txid === undefined && input.vout === undefined) continue;
     if (!hash(input.txid) || !natural(input.vout) || input.vout > 0xffffffff) throw Error("invalid transaction input");
     if (input.txid === txid && input.vout === Number(index)) spends = true;
   }

@@ -6,7 +6,7 @@ import { preparedMembers, type PreparedBinding } from "../application/prepared-r
 import type { RecoveryInventory } from "../application/reconciliation-records.ts";
 import { type BitcoinRpc, RpcError, TRANSACTION_BATCH_SIZE } from "../bitcoin/rpc.ts";
 import { carriesCommitmentRoot } from "../bitcoin/commitment.ts";
-import { mempoolIds, spacedCommitment, type RpcClientPeer } from "../controller/chain-rpc.ts";
+import { mempoolSpender, spacedCommitment, type RpcClientPeer } from "../controller/chain-rpc.ts";
 import { journalEvidence, latest, type ControllerEvent, type ControllerJournal } from "../controller/journal.ts";
 import { batch, hash, outpoint, possibleSend, sameIdentity, type Batch } from "../controller/records.ts";
 import { preparationHistory } from "../controller/preparation-history.ts";
@@ -195,8 +195,8 @@ async function* transactionGroup(ids: readonly string[], reader: TransactionRead
   }
 }
 
-async function* transactionEvidence(pool: readonly string[], wallet: ReadonlySet<string>, reader: TransactionReader) {
-  const ids = [...new Set([...pool, ...wallet])];
+async function* transactionEvidence(wallet: ReadonlySet<string>, reader: TransactionReader) {
+  const ids = [...wallet].sort();
   for (let at = 0; at < ids.length; at += TRANSACTION_BATCH_SIZE)
     yield* transactionGroup(ids.slice(at, at + TRANSACTION_BATCH_SIZE), reader);
 }
@@ -211,17 +211,14 @@ export async function excludePreparedSpend(p: PreparedBinding, core: RpcClientPe
   check(typeof num === "string" && num.length > 0);
   const d = record(await spaced.call("getnum", num));
   check(hash(d.txid) && Number.isSafeInteger(d.n) && outpoint(d.txid + ":" + String(d.n)) && d.spent === false);
-  const pool = (await mempoolIds(core)).sort();
-  const inPool = new Set(pool);
-  check(inPool.size === pool.length);
-  for await (const [id,tx] of transactionEvidence(pool, walletIds, reader)) {
-    check(Array.isArray(tx.vout) && tx.vout.length);
-    if (inPool.has(id)) {
-      check(Array.isArray(tx.vin) && tx.vin.length > 0);
-      for (const item of tx.vin) {
-        const vin = record(item);
-        check(hash(vin.txid) && Number.isSafeInteger(vin.vout) && (vin.txid !== d.txid || vin.vout !== d.n));
-      }
+  const delegate = `${d.txid}:${d.n}`;
+  check(await mempoolSpender(core, delegate) === null);
+  for await (const [, tx] of transactionEvidence(walletIds, reader)) {
+    check(Array.isArray(tx.vin) && tx.vin.length > 0 && Array.isArray(tx.vout) && tx.vout.length > 0);
+    for (const item of tx.vin) {
+      const vin = record(item);
+      if (typeof vin.coinbase === "string" && vin.txid === undefined && vin.vout === undefined) continue;
+      check(hash(vin.txid) && Number.isSafeInteger(vin.vout) && (vin.txid !== d.txid || vin.vout !== d.n));
     }
     for (const output of tx.vout) {
       const script = record(record(output).scriptPubKey).hex;

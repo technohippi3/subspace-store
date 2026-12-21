@@ -968,9 +968,9 @@ export class BoundController {
       }
       const rebroadcast = yield* checked("require rebroadcast ports", () =>
         self.ports.rebroadcast ?? refuse("rebroadcast ports are not configured", "unavailable"));
-      const pool = new Set(yield* rebroadcast.rawMempool());
+      const inPool = yield* rebroadcast.inMempool(b.txid);
       const pos = yield* rebroadcast.transactionPosition(b.txid);
-      if (pos !== null || pool.has(b.txid)) {
+      if (pos !== null || inPool) {
         return yield* Effect.fail(new ControllerError({ code: "refused", message: "the commitment is still on the chain or in the mempool" }));
       }
       const acked = current.get(bid);
@@ -1003,7 +1003,7 @@ export class BoundController {
       }
       const ancestors = JSON.parse(b.ancestors) as [string, string][];
       for (const [atxid, araw] of ancestors) {
-        if (pool.has(atxid) || (yield* rebroadcast.transactionPosition(atxid)) !== null) continue;
+        if ((yield* rebroadcast.inMempool(atxid)) || (yield* rebroadcast.transactionPosition(atxid)) !== null) continue;
         yield* rebroadcast.sendRawTransaction(araw);
       }
       const sentTxid = yield* rebroadcast.sendRawTransaction(b.raw);

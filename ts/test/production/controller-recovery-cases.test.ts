@@ -29,7 +29,7 @@ import { ControllerError } from "../../src/controller/errors.ts";
 import { RecoveryInventoryRegistry } from "../../src/controller/host.ts";
 import { BoundController } from "../../src/controller/issuance.ts";
 import { FileControllerJournal, latest } from "../../src/controller/journal.ts";
-import { HttpRpcPeer, type RpcClientPeer } from "../../src/controller/chain-rpc.ts";
+import { HttpRpcPeer, mempoolEntry, mempoolSpender, type RpcClientPeer } from "../../src/controller/chain-rpc.ts";
 import { buildHostControllerPorts } from "../../src/controller/host-adapters.ts";
 import type { ControllerPorts } from "../../src/controller/ports.ts";
 import { batch as validBatch, type Batch } from "../../src/controller/records.ts";
@@ -58,6 +58,7 @@ const scoped = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>)
 
 const absentMessage = "No such mempool or blockchain transaction";
 const absentTransaction = () => Object.assign(Error("RPC getrawtransaction rejected"), { rpcCode: -5, rpcMessage: absentMessage });
+const absentMempoolEntry = () => Object.assign(Error("RPC getmempoolentry rejected"), { rpcCode: -5, rpcMessage: "Transaction not in mempool" });
 
 function recoveryPorts(root: string, peer: RpcClientPeer) {
   const url = "http://127.0.0.1:1";
@@ -77,8 +78,12 @@ test("O98: host readback binds the candidate, delegate outpoint and encoded comm
   const id = "a".repeat(64), input = "b".repeat(64), commitment = "c".repeat(64);
   let script = "6a5220" + commitment, txid = id;
   const readback = recoveryPorts(root, {
-    call(method) {
-      if (method === "getrawmempool") return [id];
+    call(method, ...params) {
+      if (method === "gettxspendingprevout") {
+        assert.deepEqual(params[1], { mempool_only: true });
+        const outputs = params[0] as { txid: string; vout: number }[];
+        return outputs.map(o => ({ txid: o.txid, vout: o.vout, ...(o.txid === input && o.vout === 2 ? { spendingtxid: id } : {}) }));
+      }
       if (method === "walletlisttransactions") return [{ txid: id }];
       assert.equal(method, "getrawtransaction");
       return { txid, vin: [{ txid: input, vout: 2 }], vout: [{ scriptPubKey: { hex: script } }] };
@@ -95,6 +100,49 @@ test("O98: host readback binds the candidate, delegate outpoint and encoded comm
   txid = input;
   await assert.rejects(mempool(), /invalid broadcast readback evidence/);
   await assert.rejects(wallet(), /invalid broadcast readback evidence/);
+
+  // Paginated wallet history past 100 rows finds late spends and skips explicit Core -5 absent entries.
+  const padded = Array.from({ length: 150 }, (_, i) => (i + 1).toString(16).padStart(64, "0"));
+  const absentId = padded[0]!, coinbaseId = padded[1]!, lateSpend = padded[149]!;
+  const pages: [number, number][] = [];
+  const paginated = recoveryPorts(root, {
+    call(method, ...params) {
+      if (method === "walletlisttransactions") {
+        const count = Number(params[1]), skip = Number(params[2]);
+        pages.push([count, skip]);
+        return padded.slice(skip, skip + count).map(entry => ({ txid: entry }));
+      }
+      assert.equal(method, "getrawtransaction");
+      const requested = String(params[0]);
+      if (requested === absentId) throw absentTransaction();
+      if (requested === coinbaseId) return { txid: coinbaseId, vin: [{ coinbase: "0100" }], vout: [{ scriptPubKey: { hex: "51" } }] };
+      if (requested === lateSpend) {
+        return { txid: lateSpend, vin: [{ txid: input, vout: 2 }], vout: [{ scriptPubKey: { hex: "6a5220" + commitment } }] };
+      }
+      return { txid: requested, vin: [{ txid: "9".repeat(64), vout: 0 }], vout: [{ scriptPubKey: { hex: "51" } }] };
+    },
+  }).readback!;
+  const found = await run(paginated.walletSpendWithRoot(input + ":2", commitment));
+  assert.deepEqual(pages, [[100, 0], [100, 100]]);
+  assert.deepEqual(found, [{ txid: lateSpend, blockHeight: null, rootSeen: true, events: null }]);
+
+  // Wallet history exceeding 100,000 rows refuses rather than silently truncating.
+  const oversized = recoveryPorts(root, {
+    call(method) {
+      assert.equal(method, "walletlisttransactions");
+      return Array.from({ length: 100 }, () => ({ txid: id }));
+    },
+  }).readback!;
+  await assert.rejects(run(oversized.walletSpendWithRoot(input + ":2", commitment)), /exceeds recovery inspection limit/);
+
+  // Targeted mempoolEntry and mempoolSpender fail closed on non-absence RPC errors or malformed responses.
+  assert.equal(await mempoolEntry({ call: () => ({ time: 1 }) }, id), true);
+  assert.equal(await mempoolEntry({ call: () => { throw absentMempoolEntry(); } }, id), false);
+  await assert.rejects(mempoolEntry({ call: () => { throw Object.assign(Error("bad"), { rpcCode: -8, rpcMessage: "Invalid parameter" }); } }, id), /bad/);
+  await assert.rejects(mempoolEntry({ call: () => { throw Object.assign(Error("bad"), { rpcCode: -5, rpcMessage: "Block not found" }); } }, id), /bad/);
+  await assert.rejects(mempoolEntry({ call: () => ({}) }, "not-a-txid"), /invalid mempool transaction identity/);
+  await assert.rejects(mempoolSpender({ call: () => [{ txid: input, vout: 2, blockhash: "f".repeat(64) }] }, input + ":2"), /invalid mempool prevout response/);
+  await assert.rejects(mempoolSpender({ call: () => [] }, input + ":2"), /invalid mempool prevout response/);
 });
 
 test("A15: host readback distinguishes typed Core absence from index, transport and spaced errors", async (t) => {
@@ -190,7 +238,10 @@ test("A15: unconfirmed commitment ancestors are journaled parents-first and rebr
   const host = recoveryPorts(root, {
     call(method, ...params) {
       const id = String(params[0]);
-      if (method === "getrawmempool") return Object.keys(txs).filter(key => txs[key] === null);
+      if (method === "getmempoolentry") {
+        if (txs[id] === null) return { time: 1, height: 400 };
+        throw absentMempoolEntry();
+      }
       if (method === "sendrawtransaction") {
         sentRaw.push(id);
         txs[id.slice(2)] = null;
@@ -417,8 +468,14 @@ function makeRunnerWorld(t: TestContext) {
 
   const btc = {
     call: (method: string, ...params: unknown[]): unknown => {
-      if (method === "getrawmempool") {
-        return Object.entries(txs).filter(([, h]) => h === null).map(([id]) => id);
+      if (method === "getmempoolentry") {
+        const txid = String(params[0]);
+        if (txs[txid] === null) return { time: 1, height: tip };
+        throw absentMempoolEntry();
+      }
+      if (method === "gettxspendingprevout") {
+        const outputs = Array.isArray(params[0]) ? params[0] as { txid?: unknown; vout?: unknown }[] : [];
+        return outputs.map(o => ({ txid: o.txid, vout: o.vout }));
       }
       if (method === "getrawtransaction") {
         const txid = String(params[0]);
@@ -1146,7 +1203,11 @@ function makeBoundRecoveryWorld(t: TestContext) {
       if (method === "walletgetinfo") return { tip: walletTip };
       if (method === "walletlisttransactions") return walletIds.map(id => ({ txid: id }));
       if (method === "getserverinfo") return { tip: { hash: tip } };
-      if (method === "getrawmempool") return [];
+      if (method === "gettxspendingprevout") {
+        const outputs = Array.isArray(args[0]) ? args[0] as { txid?: unknown; vout?: unknown }[] : [];
+        return outputs.map(o => ({ txid: o.txid, vout: o.vout }));
+      }
+      if (method === "getmempoolentry") throw absentMempoolEntry();
       if (method === "getrawtransaction") {
         const verbose = Boolean(args[1]);
         if (!verbose) return "02" + txid;
@@ -1499,6 +1560,12 @@ async function restoreBoundaryTs(
       case "walletlisttransactions":
         result = options.knownInWallet && spaceTxid ? [{ txid: spaceTxid }] : [];
         break;
+      case "gettxspendingprevout": {
+        const params = Array.isArray(parsed.params) ? parsed.params : [];
+        const outputs = Array.isArray(params[0]) ? params[0] as { txid?: unknown; vout?: unknown }[] : [];
+        result = outputs.map(o => ({ txid: o.txid, vout: o.vout }));
+        break;
+      }
       case "getrawmempool":
         result = [];
         break;

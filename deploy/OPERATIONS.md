@@ -42,7 +42,10 @@ node deploy/native/release.ts --source "$candidate_workspace/payload" \
 ```
 
 Use `native/profile-input.example.json` as the input shape, replacing every
-network, wallet, origin, endpoint, policy and limit with reviewed values.
+network, wallet, origin, endpoint, policy and limit with reviewed values. An
+optional bare `operatorEmail` string may be added to the profile input so
+generated `store.json` displays a contact mailbox on incident and rejected-key
+order pages.
 `native/inspect-native.ts --help` describes read-only wallet identity inspection.
 For updates, the release builder accepts explicit `--upgrade-from` predecessors
 and `--rollback-to` compatible targets. Matching database DDL alone is insufficient.

@@ -144,7 +144,8 @@ async function assertInterruptedAttemptQuarantined(x:Awaited<ReturnType<typeof i
   const reopened=new BatchDatabase(join(x.h.host.controller.dir,"controller.db"));
   const local=reopened.get(x.batch.bid);reopened.close();
   assert.equal(local.state,"issuing");assert.equal(local.attempted,1);assert.equal(local.txid,null);assert.equal(local.answer,null);
-  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="gettxspendingprevout"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),false);
   assert.equal(x.core.calls.some(call=>call.method==="walletlisttransactions"),true);
   assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
 }
@@ -234,7 +235,7 @@ test("O98: a lost commitment broadcast reply is adopted from positive mempool ev
   const unchangedDb=new BatchDatabase(join(conflictingIds.h.host.controller.dir,"controller.db"));
   const unchanged=unchangedDb.get(conflictingIds.batch.bid);unchangedDb.close();
   assert.equal(unchanged.txid,conflictingIds.txid);assert.equal(unchanged.raw,null);assert.equal(unchanged.ancestors,null);
-  assert.equal(conflictingIds.core.calls.some(call=>call.method==="getrawmempool"),false);
+  assert.equal(conflictingIds.core.calls.some(call=>call.method==="getrawmempool"||call.method==="gettxspendingprevout"),false);
   assert.equal(conflictingIds.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
 
   const mined=await interruptedAttemptFixture(t);
@@ -252,8 +253,8 @@ test("O98: a lost commitment broadcast reply is adopted from positive mempool ev
   await assertInterruptedAttemptQuarantined(absent,/armed transaction unknown/);
 
   const conflict=await interruptedAttemptFixture(t),conflicting="e".repeat(64);
-  conflict.h.state.mempool=[conflict.txid,conflicting];
-  conflict.h.state.transactions[conflicting]={txid:conflicting,input:conflict.h.state.input,vout:0,root:conflict.root};
+  conflict.h.state.mempool=[conflict.txid];conflict.h.state.walletIds=[conflicting];
+  conflict.h.state.transactions[conflicting]={txid:conflicting,input:conflict.h.state.input,vout:0,root:conflict.root,mined:true};
   await assertInterruptedAttemptQuarantined(conflict,/conflicting positive broadcast readback evidence/);
 
   const wrongOutput=await interruptedAttemptFixture(t);
@@ -315,7 +316,8 @@ async function assertRestartProcessProof(x:Awaited<ReturnType<typeof interrupted
   assert.equal(batch.state,"broadcast");assert.equal(batch.txid,x.txid);assert.equal(batch.attempted,1);assert.equal(batch.raw,"aa");assert.equal(batch.ancestors,expectedAncestors);
   const journaled=latest(new FileControllerJournal(x.h.journal,"runner").entries()).get(x.batch.bid);
   assert.equal(journaled?.raw,"aa");assert.equal(journaled?.ancestors,expectedAncestors);
-  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="gettxspendingprevout"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),false);
   assert.equal(x.core.calls.some(call=>call.method==="walletlisttransactions"),true);
   assert.equal(x.core.calls.some(call=>call.method==="getrawtransaction"&&call.params[0]===x.txid),true);
   assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
@@ -369,7 +371,8 @@ function assertUncertainQuarantined(x:Awaited<ReturnType<typeof interruptedUncer
   const db=new BatchDatabase(join(x.h.host.controller.dir,"controller.db")),batch=db.get(x.batch.bid);
   assert.equal(batch.state,"broadcast_uncertain");assert.equal(batch.txid,null);assert.equal(batch.raw,null);assert.equal(batch.ancestors,null);
   assert.throws(()=>db.requireRecoveryReady(),/recovery is not ready/);db.close();
-  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="gettxspendingprevout"),true);
+  assert.equal(x.core.calls.some(call=>call.method==="getrawmempool"),false);
   assert.equal(x.core.calls.some(call=>call.method==="walletlisttransactions"),true);
   assert.equal(x.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
 }
@@ -389,8 +392,8 @@ test("interrupted host recovery resumes a journaled adoption after replay uncert
   assertUncertainQuarantined(missing);
 
   const conflict=await interruptedUncertainAdoptionFixture(t),conflicting="e".repeat(64);
-  conflict.h.state.mempool=[conflict.txid,conflicting];conflict.h.state.walletIds=[];conflict.core.calls.length=0;
-  conflict.h.state.transactions[conflicting]={txid:conflicting,input:conflict.h.state.input,vout:0,root:conflict.root};
+  conflict.h.state.mempool=[conflict.txid];conflict.h.state.walletIds=[conflicting];conflict.core.calls.length=0;
+  conflict.h.state.transactions[conflicting]={txid:conflicting,input:conflict.h.state.input,vout:0,root:conflict.root,mined:true};
   await assert.rejects(promisify(execFile)(process.execPath,[conflict.input.helper,conflict.input.configFile,conflict.h.file,conflict.input.inventoryFile],{timeout:20000}),/conflicting positive broadcast readback evidence/);
   assertUncertainQuarantined(conflict);
 
@@ -406,7 +409,7 @@ test("interrupted host recovery resumes a journaled adoption after replay uncert
     mismatchedDb.patch(mismatched.batch.bid,patch);mismatchedDb.close();mismatched.core.calls.length=0;
     await assert.rejects(promisify(execFile)(process.execPath,[mismatched.input.helper,mismatched.input.configFile,mismatched.h.file,mismatched.input.inventoryFile],{timeout:20000}),/controller database does not agree/);
     assert.equal(Buffer.compare(readFileSync(mismatched.journalFile),mismatched.journalBefore),0);
-    assert.equal(mismatched.core.calls.some(call=>call.method==="getrawmempool"),false);
+    assert.equal(mismatched.core.calls.some(call=>call.method==="getrawmempool"||call.method==="gettxspendingprevout"),false);
     assert.equal(mismatched.core.calls.some(call=>call.method==="walletlisttransactions"),false);
     assert.equal(mismatched.core.calls.filter(call=>/sendrawtransaction|sendtoaddress|broadcast/.test(call.method)).length,0);
   }
@@ -430,8 +433,8 @@ test("interrupted host recovery resumes a journaled adoption and completes its a
   assertQuarantinedAfterFailedRestart(missing.x,missing.journalBefore,"issuing");
 
   const conflict=await interruptAfterJournalAdoption(t),conflicting="e".repeat(64);
-  conflict.x.h.state.mempool=[conflict.x.txid,conflicting];conflict.x.h.state.walletIds=[];
-  conflict.x.h.state.transactions[conflicting]={txid:conflicting,input:conflict.x.h.state.input,vout:0,root:conflict.x.root};
+  conflict.x.h.state.mempool=[conflict.x.txid];conflict.x.h.state.walletIds=[conflicting];
+  conflict.x.h.state.transactions[conflicting]={txid:conflicting,input:conflict.x.h.state.input,vout:0,root:conflict.x.root,mined:true};
   await assert.rejects(promisify(execFile)(process.execPath,[conflict.input.helper,conflict.input.configFile,conflict.x.h.file,conflict.input.inventoryFile],{timeout:20000}),/conflicting positive broadcast readback evidence/);
   assertQuarantinedAfterFailedRestart(conflict.x,conflict.journalBefore,"issuing");
 });
@@ -460,8 +463,8 @@ test("interrupted host recovery completes signed-byte capture after local adopti
   assertQuarantinedAfterFailedRestart(missing.x,missing.journalBefore,"broadcast");
 
   const conflict=await interruptBeforeCapture(t),conflicting="e".repeat(64);
-  conflict.x.h.state.mempool=[conflict.x.txid,conflicting];
-  conflict.x.h.state.transactions[conflicting]={txid:conflicting,input:conflict.x.h.state.input,vout:0,root:conflict.x.root};
+  conflict.x.h.state.mempool=[conflict.x.txid];conflict.x.h.state.walletIds=[conflicting];
+  conflict.x.h.state.transactions[conflicting]={txid:conflicting,input:conflict.x.h.state.input,vout:0,root:conflict.x.root,mined:true};
   await assert.rejects(promisify(execFile)(process.execPath,[conflict.input.helper,conflict.input.configFile,conflict.x.h.file,conflict.input.inventoryFile],{timeout:20000}),/conflicting positive broadcast readback evidence/);
   assertQuarantinedAfterFailedRestart(conflict.x,conflict.journalBefore,"broadcast");
 });
@@ -858,7 +861,7 @@ async function assertPredecessorPreserved(t: TestContext, state: "committed_loca
   try { assert.deepEqual(reopened.batches().map(b => b.state), ["final", state]); }
   finally { reopened.close(); }
   assert.deepEqual(readFileSync(x.journalFile), before);
-  assert.equal(x.core.calls.some(c => /getrawmempool|walletlisttransactions|send|sign|fund/.test(c.method)), false);
+  assert.equal(x.core.calls.some(c => /getrawmempool|gettxspendingprevout|walletlisttransactions|send|sign|fund/.test(c.method)), false);
 }
 
 test("O207: a later unbound commitment cannot regress a final batch before refusing recovery", async (t) => {
@@ -987,27 +990,32 @@ test("O211: the prepared root must be absent from the chain, wallet and mempool 
     {commitment_idx:1},{proof_index:1},{steps:{...pipe.steps,proving:"pending"}}]) {
     assert.throws(()=>preparedPipeline(p,{...pipe,...change}));
   }
-  for (const defect of ["none","wallet","mempool","chain","delegate","outage","moved","stale","malformed","spent","missing","null","numeric","string"]) {
-    let reads=0;
+  for (const defect of ["none","churn","wallet","mempool","mempool_outage","mempool_malformed","mempool_blockhash","chain","delegate","outage","stale","malformed","spent","missing","null","numeric","string"]) {
     const rpc={call(method:string,...args:unknown[]){
       if(method==="getcommitment")return defect==="chain"&&args.length===2?{state_root:p.root}:null;
       if(method==="getdelegation")return "num";
       if(method==="getnum")return defect==="missing" ? {txid:id,n:0} : {
         txid:id,n:0,spent:defect==="null"?null:defect==="numeric"?0:defect==="string"?"false":defect==="spent"
       };
-      if(method==="getrawmempool")return defect==="mempool"||defect==="moved"&&reads++>0?[id]:[];
+      if(method==="gettxspendingprevout"){
+        assert.deepEqual(args,[ [{txid:id,vout:0}], {mempool_only:true} ]);
+        if(defect==="mempool_outage")throw Error("unavailable");
+        if(defect==="mempool_malformed")return [];
+        if(defect==="mempool_blockhash")return [{txid:id,vout:0,blockhash:input.tipHash}];
+        return [{txid:id,vout:0,...(defect==="mempool"?{spendingtxid:"7".repeat(64)}:{})}];
+      }
       if(method==="gettxout")return defect==="delegate"?null:{bestblock:defect==="stale"?id:input.tipHash};
       if(method==="getblockchaininfo")return {bestblockhash:input.tipHash};
       if(method==="getrawtransaction"){
         if(defect==="outage")throw Error("unavailable");
         return {txid:id,vin:[{txid:"2".repeat(64),vout:1}],vout:[{scriptPubKey:{hex:"6a5220"+id}},{scriptPubKey:{
-          hex:defect==="wallet"||defect==="mempool"?"6a5220"+p.root:defect==="malformed"?"bad":"00"}}]};
+          hex:defect==="wallet"?"6a5220"+p.root:defect==="malformed"?"bad":"00"}}]};
       }
       throw Error("unexpected call");
     }};
-    const check=excludePreparedSpend(p,rpc,rpc,new Set(defect==="mempool"?[]:[id]), {
+    const check=excludePreparedSpend(p,rpc,rpc,new Set(defect==="mempool"||defect==="churn"?[]:[id]), {
       transactions:ids => Effect.sync(() => ids.map(id => rpc.call("getrawtransaction",id,true))) });
-    if(defect==="none"||defect==="moved")await check;else await assert.rejects(check,/unavailable|evidence/,defect);
+    if(defect==="none"||defect==="churn")await check;else await assert.rejects(check,/unavailable|evidence|invalid/,defect);
   }
 });
 
@@ -1291,19 +1299,23 @@ test("O223: the store rejects mismatched proof snapshot fields and a pending pro
 import { BitcoinRpc as ScanRpc } from "../../src/bitcoin/rpc.ts";
 import { rpcFixture as scanFixture } from "./core-fixture.ts";
 
-test("O211: both independent scans cover every distinct wallet and mempool transaction in bounded groups", async (t) => {
+test("O211: targeted delegate mempool check and bounded operator-wallet scan exclude prepared spends", async (t) => {
   const f = preparedFixture(), p = f.observe().prepared, tip = f.input.tipHash;
   const ids = Array.from({length: 81}, (_, i) => (i+1).toString(16).padStart(64,"0"));
-  const pool = ids.slice(0,65), wallet = new Set(ids.slice(40)), delegate = "e".repeat(64);
-  let defect = "", final = 0;
-  const peer = { call(method:string) {
+  const wallet = new Set(ids), delegate = "e".repeat(64);
+  let defect = "", final = 0, mempoolChecks = 0;
+  const peer = { call(method:string,...args:unknown[]) {
     if (method === "getcommitment") return null;
     if (method === "getdelegation") return "fixture";
     if (method === "getnum") return {txid:delegate,n:0,spent:false};
-    if (method === "getrawmempool") return pool;
+    if (method === "gettxspendingprevout") {
+      mempoolChecks++;
+      assert.deepEqual(args, [[{ txid: delegate, vout: 0 }], { mempool_only: true }]);
+      return [{ txid: delegate, vout: 0, ...(defect === "mempool_spend" ? { spendingtxid: ids[0] } : {}) }];
+    }
     if (method === "gettxout") { final++; return {bestblock:tip}; }
     if (method === "getblockchaininfo") return {bestblockhash:tip};
-    throw Error("unexpected single RPC");
+    throw Error("unexpected single RPC " + method);
   }};
   const http = await scanFixture(t,call => {
     assert.equal(call.method,"getrawtransaction");
@@ -1311,7 +1323,7 @@ test("O211: both independent scans cover every distinct wallet and mempool trans
     const id = call.params[0], last = id === ids.at(-1);
     if (defect === "missing" && last) return {code:-5};
     return {result:{ txid:defect === "identity" && last ? ids[0] : id,
-      vin:[{txid:defect === "spend" && id === pool.at(-1) ? delegate : tip,vout:0}],
+      vin:id === ids[0] ? [{coinbase:"0100"}] : [{txid:defect === "spend" && last ? delegate : tip,vout:0}],
       vout:[{scriptPubKey:{hex: defect === "commit" && last ? "6a5220"+p.root : "51"}}] }};
   });
   const read = (maximumBytes?: number) => excludePreparedSpend(p,peer,peer,wallet,
@@ -1322,8 +1334,9 @@ test("O211: both independent scans cover every distinct wallet and mempool trans
     assert.deepEqual(http.calls.slice(first).map(c=>c.params[0]),ids);
     assert.deepEqual(http.batches.slice(-3),[32,32,17]);
     assert.equal(final,pass+1);
+    assert.equal(mempoolChecks,pass+1);
   }
-  for (defect of ["missing","identity","spend","commit"]) await assert.rejects(read());
+  for (defect of ["mempool_spend","missing","identity","spend","commit"]) await assert.rejects(read());
   defect="";
   assert.equal(final,2);
   const reversed = http.batch.transform;

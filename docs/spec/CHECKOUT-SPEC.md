@@ -83,14 +83,20 @@ verification is separate. The example status is illustrative and makes
 no claim about the buyer's device or support for any export format.
 
 Two optional presentation settings come from the embedding runtime, never
-from a request. With an operator mailbox, the pages that ask the buyer to
+from a request. Version 2 runtime configuration and the native profile
+generator accept an optional bare `operatorEmail` mailbox (`local@domain`).
+With an operator mailbox, the pages that ask the buyer to
 write show it as a plain `mailto:` link with no subject, body or order link
 prefilled, and ask the buyer to keep the order link out of email. With the
 public `https` origin, the order-created page shows the whole link to save.
-A value that is not a bare mailbox or origin is not rendered. Without them
+A value that is not a bare mailbox or origin is refused in configuration
+and not rendered. Without them
 the page says to contact the operator and shows the link's path. When
 exports are enabled, the runtime supplies their trusted storefront origin
-for the link text and destination. The mailbox is optional. Request headers
+for the link text and destination, and renders the export selection and
+certificate-only view pages with the same scriptless inline stylesheet as
+the rest of checkout without claiming mobile client import support. The
+mailbox is optional. Request headers
 including `Host` and forwarded host names cannot select the origin.
 
 All browser responses, including redirects, errors and downloads, carry

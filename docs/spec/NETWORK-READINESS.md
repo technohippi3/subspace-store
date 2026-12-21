@@ -6,7 +6,8 @@ transaction or open paid sales. The Python owner-only store and its private
 attended test remain at their frozen behavioral baseline.
 
 Version 1 runtime configuration keeps its exact regtest-only grammar. Version 2
-adds exactly `installation: {genesis, descriptorHash}` and `maintenanceLock`,
+adds required `installation: {genesis, descriptorHash}` and `maintenanceLock`,
+optional `certificateExport`, `recoveryBackend` and bare `operatorEmail`,
 and accepts `main` or
 `regtest`. The expected genesis must be the matching Bitcoin Core 31.2 genesis.
 The wallet name remains explicit in `core.wallet`. Neither startup nor recovery

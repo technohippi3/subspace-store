@@ -560,6 +560,16 @@ const server = createServer(async (req, res) => {
         value = params[0] === delegateTxid && params[1] === 0 && params[2] === true && !readBroadcastState()
           ? { bestblock: tip.hash } : null;
         break;
+      case "gettxspendingprevout": {
+        const outputs = Array.isArray(params[0]) ? params[0] as { txid?: unknown; vout?: unknown }[] : [];
+        const bcast = readBroadcastState();
+        value = outputs.map(o => ({
+          txid: o.txid,
+          vout: o.vout,
+          ...(bcast && !bcast.mined && o.txid === delegateTxid && o.vout === 0 ? { spendingtxid: bcast.txid } : {}),
+        }));
+        break;
+      }
       case "getrawmempool": {
         const bcast = readBroadcastState();
         value = bcast && !bcast.mined ? [bcast.txid] : [];

@@ -146,6 +146,7 @@ test("explicit profile has shipped commands, remote-only refs, trusted export or
   const runtime = JSON.parse(readFileSync(join(out, "store.json"), "utf8"));
   const runner = JSON.parse(readFileSync(join(out, "runner.json"), "utf8"));
   assert.equal(runtime.certificateExport.trustedOrigin, host.publicOrigin);
+  assert.equal("operatorEmail" in runtime, false);
   assert.deepEqual(Object.keys(runtime.recoveryBackend).sort(), ["client", "config", "node", "version"]);
   assert.deepEqual(Object.keys(runner.recovery_backend).sort(), ["client", "config", "node", "version"]);
   assert.ok(Object.hasOwn(host.services.store, "externalCredentials"));
@@ -155,6 +156,16 @@ test("explicit profile has shipped commands, remote-only refs, trusted export or
   assert.throws(() => generate(join(f.root, "input.json"), out));
 
   rmSync(out, { recursive: true, force: true });
+  f.input.operatorEmail = "ops@store.fixture.test";
+  const withEmailOut = f.make();
+  assert.equal(JSON.parse(readFileSync(join(withEmailOut, "store.json"), "utf8")).operatorEmail, "ops@store.fixture.test");
+  rmSync(withEmailOut, { recursive: true, force: true });
+  for (const badEmail of ["", "ops@localhost", "ops@store.test?subject=x", "ops@store..test", 42]) {
+    f.input.operatorEmail = badEmail;
+    assert.throws(() => f.make());
+    assert.equal(existsSync(join(f.root, "generated")), false);
+  }
+  delete f.input.operatorEmail;
   const endpoint = f.input.proverUrl;
   f.input.proverUrl = "http://provider.invalid";
   assert.throws(() => f.make());

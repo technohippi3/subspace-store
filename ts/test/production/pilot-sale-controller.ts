@@ -111,7 +111,7 @@ const result = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       onchainCommitment: (space, rootHash) => http.commitment!.commitmentRoot(space, rootHash).pipe(Effect.map(v => v ?? null)),
     },
     rebroadcast: {
-      rawMempool: () => Effect.sync(() => readChainControl().mempool ?? []),
+      inMempool: txid => Effect.sync(() => (readChainControl().mempool ?? []).includes(txid)),
       transactionPosition: txid => http.commitment!.transactionPosition(txid),
       sendRawTransaction: rawHex => Effect.sync(() => {
         appendFileSync(join(root, "raw-sends.log"), rawHex + "\n");

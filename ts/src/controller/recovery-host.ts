@@ -1,4 +1,4 @@
-import { captureTransaction, delegateSpend, mempoolIds, spacedCommitment, transactionBlock } from "./chain-rpc.ts";
+import { captureTransaction, delegateSpend, mempoolEntry, mempoolSpender, spacedCommitment, transactionBlock } from "./chain-rpc.ts";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -462,7 +462,7 @@ export class RecoveryHostController {
     const b = this.batch(bid);
     if (!b.txid) return false;
     if (await this.txPosition(b.txid)) return true;
-    return (await mempoolIds(this.btc)).includes(b.txid);
+    return await mempoolEntry(this.btc, b.txid);
   }
 
   async captureBytes(bid: string): Promise<boolean> {
@@ -492,10 +492,9 @@ export class RecoveryHostController {
     if ((acked.ancestors ?? null) !== (b.ancestors ?? null)) {
       refuse("the ancestors' bytes aren't the journaled ones; nothing sent");
     }
-    const pool = new Set(await mempoolIds(this.btc));
     const ancestors = JSON.parse(b.ancestors) as [string, string][];
     for (const [atxid, araw] of ancestors) {
-      if (pool.has(atxid) || await this.txPosition(atxid)) continue;
+      if (await mempoolEntry(this.btc, atxid) || await this.txPosition(atxid)) continue;
       await this.btc.call("sendrawtransaction", araw);
     }
     const txid = String(await this.btc.call("sendrawtransaction", b.raw));
@@ -510,12 +509,12 @@ export class RecoveryHostController {
     if (!b.root || !b.delegate_in) refuse("uncertain broadcast lacks readback identity");
     const chain = await spacedCommitment(this.spaced, b.space, b.root);
     let mempoolMatch: string | null = null;
-    for (const candidate of await mempoolIds(this.btc)) {
-      const tx = await this.btc.call("getrawtransaction", candidate, true);
-      if (delegateSpend(tx, candidate, b.delegate_in, b.root)) {
-        if (mempoolMatch && mempoolMatch !== candidate) refuse("conflicting mempool delegate spends");
-        mempoolMatch = candidate;
-      }
+    const spender = await mempoolSpender(this.btc, b.delegate_in);
+    if (spender !== null) {
+      const tx = await this.btc.call("getrawtransaction", spender, true);
+      const seen = delegateSpend(tx, spender, b.delegate_in, b.root);
+      if (seen === null) refuse("invalid broadcast readback evidence");
+      if (seen) mempoolMatch = spender;
     }
     const walletMatches = this.walletSpendWithRootOverride && b.delegate_in && b.root
       ? await this.walletSpendWithRootOverride(b.delegate_in, b.root)

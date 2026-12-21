@@ -8,9 +8,13 @@ import type { SalesStore } from "./store.ts";
 export type OrderView = Effect.Success<ReturnType<SalesStore["order"]>>;
 export type Catalog = Effect.Success<ReturnType<SalesStore["catalog"]>>;
 export interface CheckoutResponse { code: number; data: string | Buffer; location?: string }
-/** Optional presentation settings. The runtime configuration does not supply
- * them yet; without them a page names no mailbox and shows the order path. */
+/** Optional presentation settings. Version 2 runtime configuration may supply
+ * a bare operatorEmail; without them a page names no mailbox and shows the order path. */
 export interface CheckoutSettings { operatorEmail?: string; origin?: string }
+export function validOperatorEmail(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 3 && value.length <= 254 &&
+    /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(value);
+}
 export const checkoutHeaders = {
   "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
   "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -69,6 +73,7 @@ textarea,input{width:100%;background:var(--fog);border:1px solid var(--line);bor
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:0 2px;color:var(--ink);font-weight:500;text-decoration:none;cursor:pointer;list-style:none}.row::-webkit-details-marker{display:none}
 .act{display:flex;align-items:center;gap:8px;color:var(--teal);font-weight:600}.chev{flex:none;color:var(--muted)}details[open] .chev{transform:rotate(180deg)}details[open] .go{transform:rotate(90deg)}.fold input{background:var(--foam)}
 .fold,.fold form{display:flex;flex-direction:column;gap:12px}.fold{padding:2px 2px 16px}:focus-visible{outline:3px solid var(--amber);outline-offset:3px}
+.qr{display:flex;justify-content:center;padding:14px;background:var(--foam);border:1px solid var(--line);border-radius:14px}.qr svg{display:block;width:100%;max-width:240px;height:auto}
 `;
 const caution = '<svg class="ico" width="15" height="14" viewBox="0 0 15 14" aria-hidden="true"><path d="M7.5 1.2 14 12.6H1L7.5 1.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.5 5.4v3.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7.5" cy="10.6" r=".9" fill="currentColor"/></svg>';
 const tick = '<svg width="10" height="10" viewBox="0 0 14 14" aria-hidden="true"><path d="m2.5 7.4 2.8 2.8 6.2-6.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -80,6 +85,9 @@ const warn = (html: string, id = "") => `<p class="warn"${id ? ` id="${id}"` : "
 const hero = (title: string, sub = "") => `<div class="hero"><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div>`;
 const para = (html: string) => `<p class="body">${html}</p>`;
 const note = (html: string, id = "") => `<p class="note center"${id ? ` id="${id}"` : ""}>${html}</p>`;
+export function checkoutPage(code: number, title: string, content: string): CheckoutResponse {
+  return page(code, title, content);
+}
 function page(code: number, title: string, content: string): CheckoutResponse {
   return { code, data: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Subspace</title><style>${style}</style></head><body><main>${content}</main></body></html>` };
 }
@@ -156,7 +164,7 @@ export function orderPage(v: OrderView, token: string, code = 200, pending: "" |
   const price = v.price_sats ?? v.quoted_price_sats;
   const sub = `${name}${price === null ? "" : ` · ${amount(price)} sats`}`;
   const cap = v.buyer_refund_fee_ceiling_sats === null ? null : `${amount(v.buyer_refund_fee_ceiling_sats)} sats`;
-  const email = settings.operatorEmail && /^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$/.test(settings.operatorEmail) ? esc(settings.operatorEmail) : null;
+  const email = validOperatorEmail(settings.operatorEmail) ? esc(settings.operatorEmail) : null;
   const origin = settings.origin && /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(settings.origin) ? settings.origin : "";
   const contact = email ? `Email <a href="mailto:${email}">${email}</a>. Keep your order link out of email.` : "Contact the operator.";
   const stop = (text: string) => banner(`<b>${text}</b>`);

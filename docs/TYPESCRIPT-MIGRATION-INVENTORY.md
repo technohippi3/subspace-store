@@ -10,11 +10,11 @@ a behavioral reference because its pilot still depended on Python. This document
 authorizes no deployment, wallet action, mainnet transaction or opening of
 sales. Paid sales remain closed.
 
-## All-TypeScript port status, 2026-12-05
+## All-TypeScript port status
 
-- **Production case discovery and sandbox manifest (`447/447`)**: Both
+- **Production case discovery and sandbox manifest (`487/487`)**: Both
   `node ts/tools/case-coverage.ts --check` and `python3 tools/case_coverage.py --check`
-  report `459/459` fixed-price development cases and `447/447` applicable pilot
+  report `499/499` fixed-price MVP cases and `487/487` applicable pilot
   production cases (`without production tests: 0`) across the 85-file
   Python-free manifest (`ts/test/python-free-manifest.json`).
 - **Controller, attended runner and host lifecycle**: `ts/src/runner.ts` and
@@ -190,9 +190,10 @@ The two-sale regtest exercised a real proof on the second commitment and
 verified buyer and relay certificates. After restart and retry, Core recorded
 one refund broadcast and mempool acceptance. Refund confirmation still needs
 evidence on the candidate. The source manifest describes an uncommitted run.
-Eleven of its 140 recorded source-file hashes differed from the audited tree.
-[Two-sale report](../regtest/evidence/typescript-milestone-011/REPORT.md)
-· [Source manifest](../regtest/evidence/typescript-milestone-011/source-manifest.json)
+Eleven of its 140 recorded source-file hashes differed from the audited tree
+(the uncommitted local two-sale report and source manifest under
+`regtest/evidence/typescript-milestone-011/` were not retained in the
+repository).
 
 The operator regtest also used working-tree sources. It restored known
 history, reconciled a lost broadcast, preserved a pending refund and
@@ -201,8 +202,9 @@ Its report records source hashes without a commit revision. Nine of 170
 differed from the audited tree. The pilot
 targets are under one minute for representative 10,000-order replay and
 under four hours from replacement-host setup through chain catch-up and
-safe resumption of issuance and refunds. [Operator rehearsal](../regtest/evidence/typescript-operator-recovery/report.json)
-· [Adopted targets](spec/PAYMENT-SPEC.md)
+safe resumption of issuance and refunds (the uncommitted local rehearsal report
+under `regtest/evidence/typescript-operator-recovery/report.json` was not
+retained in the repository). [Adopted targets](spec/PAYMENT-SPEC.md)
 
 The five completed O149 phase profiles used development container storage.
 Page-read file syncs consumed 26.7–42.2 seconds of each restore. All other

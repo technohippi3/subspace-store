@@ -8,7 +8,7 @@ import { SINGLE_USE } from "../http-client.ts";
 import { queryRootAnchors, type RpcClientPeer, type SubsClientPeer } from "../runtime/controller-recovery.ts";
 import type { Json } from "../storage/codec.ts";
 import type { RecoveryCommand } from "../storage/ssh-journal.ts";
-import { captureTransaction, delegateSpend, mempoolIds, spacedCommitment, transactionBlock } from "./chain-rpc.ts";
+import { captureTransaction, coreTransactionAbsent, delegateSpend, mempoolEntry, mempoolSpender, spacedCommitment, transactionBlock, walletTransactions } from "./chain-rpc.ts";
 import { localCheckpoint, remoteCheckpoint } from "./checkpoint.ts";
 import { ControllerError, refuse } from "./errors.ts";
 import { boundedResponseBody } from "./http.ts";
@@ -198,26 +198,24 @@ export function buildHostControllerPorts(
       tryEffect("spaced delegation readback unavailable", async () => (await queryLiveDelegate(space)) as unknown as Json),
     mempoolSpendWithRoot: (delegateOutpoint, root) =>
       tryEffect("Core mempool readback unavailable", async (): Promise<MempoolSpendReadback | null> => {
-        let match: MempoolSpendReadback | null = null;
-        for (const candidate of await mempoolIds(btc)) {
-          const tx = await btc.call("getrawtransaction", candidate, true);
-          const seen = delegateSpend(tx, candidate, delegateOutpoint, root);
-          if (seen === null) continue;
-          if (match && match.txid !== candidate) invalid("conflicting mempool delegate spends");
-          match = { txid: candidate, location: seen ? "mempool" : "mempool_spend_without_root" };
-        }
-        return match;
+        const spender = await mempoolSpender(btc, delegateOutpoint);
+        if (spender === null) return null;
+        const tx = await btc.call("getrawtransaction", spender, true);
+        const seen = delegateSpend(tx, spender, delegateOutpoint, root);
+        if (seen === null) invalid("invalid broadcast readback evidence");
+        return { txid: spender, location: seen ? "mempool" : "mempool_spend_without_root" };
       }),
     walletSpendWithRoot: (delegateOutpoint, root) =>
       tryEffect("spaced wallet readback unavailable", async (): Promise<readonly WalletSpendReadback[]> => {
-        const list = await spaced.call("walletlisttransactions", config.controller.operator_wallet, 50, 0);
-        if (!Array.isArray(list)) invalid("invalid wallet transaction list");
-        const found: WalletSpendReadback[] = [];
-        for (const item of list) {
-          const rec = asRecord(item);
-          const txid = rec.txid;
-          if (!hash(txid)) invalid("invalid wallet transaction identity");
-          const raw = await btc.call("getrawtransaction", txid, true);
+        const list = await walletTransactions(spaced, config.controller.operator_wallet);
+        const found: WalletSpendReadback[] = [], seen = new Set<string>();
+        for (const rec of list) {
+          const txid = rec.txid as string;
+          if (seen.has(txid)) continue;
+          seen.add(txid);
+          let raw: unknown;
+          try { raw = await btc.call("getrawtransaction", txid, true); }
+          catch (error) { if (coreTransactionAbsent(error)) continue; throw error; }
           const rootSeen = delegateSpend(raw, txid, delegateOutpoint, root);
           if (rootSeen !== null) {
             found.push({
@@ -356,8 +354,8 @@ export function buildHostControllerPorts(
   };
 
   const rebroadcast: RebroadcastPorts = {
-    rawMempool: () =>
-      tryEffect("getrawmempool unavailable", () => mempoolIds(btc)),
+    inMempool: txid =>
+      tryEffect("getmempoolentry unavailable", () => mempoolEntry(btc, txid)),
     transactionPosition: txid => tryEffect("transactionPosition unavailable", () => queryTxPosition(txid)),
     sendRawTransaction: rawHex =>
       tryEffect("sendrawtransaction unavailable", async () => String(await btc.call("sendrawtransaction", rawHex))),

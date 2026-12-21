@@ -26,10 +26,13 @@ function publicConfig(config: RuntimeConfig): RuntimeConfig {
 test("O120: version 2 requires explicit supported genesis and public descriptor fingerprint while version 1 stays regtest",async(t)=>{
   const f=await runtimeFixture(t),config=publicConfig(f.config);
   assert.deepEqual(configuration(config),config);
-  for(const changed of [{...f.config,network:"main"},{...config,installation:undefined},{...config,maintenanceLock:undefined},
+  const withEmail = { ...config, operatorEmail: "ops@store.example" };
+  assert.deepEqual(configuration(withEmail), withEmail);
+  for(const changed of [{...f.config,network:"main"},{...f.config,operatorEmail:"ops@store.example"},{...config,installation:undefined},{...config,maintenanceLock:undefined},
     {...config,network:"signet"},{...config,installation:{genesis:GENESIS.regtest,descriptorHash}},
     {...config,installation:{genesis:GENESIS.main,descriptorHash:"bad"}},
-    {...config,installation:{...config.installation,descriptor:"sensitive-marker"}}])
+    {...config,installation:{...config.installation,descriptor:"sensitive-marker"}},
+    {...config,operatorEmail:""},{...config,operatorEmail:"ops@localhost"},{...config,operatorEmail:"ops@store.example?subject=x"},{...config,operatorEmail:"ops@store..example"}])
     assert.throws(()=>configuration(changed),/invalid runtime configuration/);
   assert.equal(f.calls.length,0);
 });
@@ -138,6 +141,43 @@ test("O152: version 2 enables the cold-start barrier internally before its buyer
       const view = await f.api(runtime.buyer, "/orders/" + token);
       assert.equal(view.status, 200); assert.equal(view.value.address, null);
       assert.equal(view.value.payment_history, "unknown"); assert.equal(view.value.payment_request_open, false);
+    });
+  }));
+});
+
+test("version 2 runtime passes optional operatorEmail to buyer order pages", async (t) => {
+  const f = await runtimeFixture(t); f.state.chain = "main"; f.state.txids = [];
+  const config = { ...publicConfig(f.config), operatorEmail: "ops@store.example" };
+  await scoped(Effect.gen(function* () {
+    const runtime = yield* startRuntime(config);
+    yield* runtime.store.listName("n0@space", 1000);
+    yield* runtime.store.listName("n1@space", 1000);
+    const command = { action: "admission" as const, window_seconds: 600, maximum_requests: 12, maximum_orders: 100 };
+    const preview = yield* runtime.store.seller.preview(command);
+    yield* runtime.store.seller.apply(command, preview.review);
+    yield* runtime.store.pause(false);
+    const first = yield* runtime.store.request({ handle: "n0@space", script_pubkey: script });
+    const second = yield* runtime.store.request({ handle: "n1@space", script_pubkey: script });
+    let nextAddr = 0;
+    const paidScript = "5120" + "3".padStart(64, "0");
+    f.state.mutate = call => {
+      if (call.method === "getnewaddress") return { result: `mock-addr-${++nextAddr}` };
+      if (call.method === "getaddressinfo") return { result: { address: call.params[0], scriptPubKey: call.params[0] === "mock-addr-2" ? paidScript : "5120" + "4".padStart(64, "0"), ismine: true } };
+      if (call.method === "listsinceblock") return { result: { lastblock: f.state.hash, transactions: f.state.txids.map(txid => ({ address: "mock-addr-2", txid })) } };
+      if (call.method === "gettransaction") return { result: { txid: call.params[0], confirmations: 3, blockhash: "b".repeat(64), decoded: { txid: call.params[0], vout: [{ n: 0, value: 0.00001, scriptPubKey: { hex: paidScript } }] } } };
+      return undefined;
+    };
+    yield* runtime.store.quote(first.token);
+    yield* runtime.store.quote(second.token);
+    f.state.conf = 3;
+    f.state.txids = ["c".repeat(64)];
+    yield* runtime.store.observe();
+    yield* Effect.promise(async () => {
+      const response = await fetch(`${runtime.buyer}/o/${first.token}`);
+      assert.equal(response.status, 200);
+      const html = await response.text();
+      assert.match(html, /Can&#39;t issue to this key\.|Can't issue to this key\./);
+      assert.match(html, /mailto:ops@store\.example/);
     });
   }));
 });

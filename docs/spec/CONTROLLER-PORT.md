@@ -204,6 +204,14 @@ specific unknown-transaction response to `getrawtransaction` (code `-5`
 with the mempool-or-blockchain absence message) establishes absence.
 Unavailable indexes and unrelated errors stop the operation. For
 `spaced` only a successful null `getcommitment` result establishes absence.
+Host mempool readback checks the exact delegate outpoint with
+`gettxspendingprevout` (`mempool_only: true`) and fetches only the reported
+spending transaction rather than enumerating `getrawmempool`. Rebroadcast
+checks single-transaction mempool presence with `getmempoolentry`, where
+only Core code `-5` (`Transaction not in mempool`) establishes absence.
+Host wallet readback paginates `walletlisttransactions` in 100-row pages
+up to 100,000 rows, refusing overflow and skipping only explicit Core `-5`
+absent transactions.
 
 ## Known-unsent release and rebuild
 

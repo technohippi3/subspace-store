@@ -1,5 +1,6 @@
 import {backendReference,type RecoveryBackendReference} from "../storage/ssh-journal.ts";
-import {externalOrigin} from "../application/certificate-export.ts";
+import { externalOrigin } from "../application/certificate-export.ts";
+import { validOperatorEmail } from "../application/checkout.ts";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
 import { Effect } from "effect";
@@ -13,6 +14,7 @@ export interface RuntimeConfig {
   version: 1 | 2; network: "main" | "regtest";
   certificateExport?:CertificateExportConfig;
   recoveryBackend?:RecoveryBackendReference;
+  operatorEmail?: string;
   maintenanceLock?: string;
   installation?: { genesis: string; descriptorHash: string };
   database: string; journalDirectory: string;
@@ -34,9 +36,11 @@ export function configuration(value: unknown): RuntimeConfig {
     fields(value, "version,network,database,journalDirectory,listen,core,credentials,riskBudgetSats,refundPolicy,merchantDestinations,pollMilliseconds" +
       ((value as {version?:unknown})?.version === 2 ? ",installation,maintenanceLock" : "") +
       ((value as {version?:unknown;certificateExport?:unknown})?.version===2&&Object.hasOwn(value as object,"certificateExport")?",certificateExport":"") +
-      ((value as {version?:unknown})?.version===2&&Object.hasOwn(value as object,"recoveryBackend")?",recoveryBackend":""));
+      ((value as {version?:unknown})?.version===2&&Object.hasOwn(value as object,"recoveryBackend")?",recoveryBackend":"") +
+      ((value as {version?:unknown})?.version===2&&Object.hasOwn(value as object,"operatorEmail")?",operatorEmail":""));
     if (value.version === 1 ? value.network !== "regtest" : value.version !== 2 || (value.network !== "main" && value.network !== "regtest")) throw invalid();
     if (Object.hasOwn(value,"recoveryBackend")) backendReference(value.recoveryBackend);
+    if (Object.hasOwn(value, "operatorEmail") && !validOperatorEmail(value.operatorEmail)) throw invalid();
     fields(value.listen, "buyer,operator,subs");
     for (const port of Object.values(value.listen)) { whole(port, 1); if (port > 65535) throw invalid(); }
     if (new Set(Object.values(value.listen)).size !== 3) throw invalid();
