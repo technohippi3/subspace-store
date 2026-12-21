@@ -146,8 +146,7 @@ export class RemoteControllerJournal implements ControllerJournal {
   entries(): readonly ControllerEvent[] {
     // Policy must never derive its next write from history that excludes this
     // instance's unresolved exact batch, including a loss before forwarding.
-    if (this.pendingBatch) this.confirmPendingBatch(this.pendingBatch);
-    return this.readEntries();
+    return this.pendingBatch ? this.confirmPendingBatch(this.pendingBatch) : this.readEntries();
   }
   private callRemote<T>(request: Record<string, unknown>): T {
     try {
@@ -222,19 +221,23 @@ export class RemoteControllerJournal implements ControllerJournal {
   appendEvents(events: readonly { kind: string; data: Readonly<Record<string, Json>> }[]): void {
     if (!events.length) return;
     const values = events.map(event => eventData(event.kind, event.data)), encoded = values.map(value => JSON.stringify(value));
+    let before: readonly ControllerEvent[];
     if (this.pendingBatch) {
       const pending = this.pendingBatch, same = pending.values.length === encoded.length &&
         pending.values.every((value, index) => value === encoded[index]);
-      this.confirmPendingBatch(pending);
+      before = this.confirmPendingBatch(pending);
       if (same) return;
-    }
-    const start = this.entries().length + 1, batch = this.planned(events, start - 1);
+    } else before = this.readEntries();
+    const start = before.length + 1, batch = this.planned(events, start - 1);
     if (!this.fits(start - 1, batch.raws)) refuse("controller journal exceeds replay bounds", "invalid");
     this.pendingBatch = { values: batch.encoded, raws: batch.raws, start };
-    this.confirmPendingBatch(this.pendingBatch);
+    this.confirmPendingBatch(this.pendingBatch, before);
   }
-  private confirmPendingBatch(batch: { values: string[]; raws: string[]; start: number }): void {
-    let entries = this.readEntries(), durable = entries.length - batch.start + 1;
+  // The immediately preceding full replay already determines the append
+  // position. An interrupted append always starts again with a fresh replay.
+  private confirmPendingBatch(batch: { values: string[]; raws: string[]; start: number },
+    entries = this.readEntries()): readonly ControllerEvent[] {
+    let durable = entries.length - batch.start + 1;
     if (durable < 0) refuse("controller journal prefix changed", "invalid");
     const confirmed = Math.min(durable, batch.raws.length);
     for (let index = 0; index < confirmed; index++)
@@ -253,5 +256,6 @@ export class RemoteControllerJournal implements ControllerJournal {
     if (durable < batch.raws.length || batch.raws.some((raw, index) => this.prefix[batch.start - 1 + index] !== raw))
       refuse("controller journal readback differs", "unavailable");
     if (this.pendingBatch === batch) this.pendingBatch = undefined;
+    return entries;
   }
 }

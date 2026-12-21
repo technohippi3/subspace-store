@@ -695,3 +695,41 @@ test("O191: a completed lookup cannot authorize the pull of a different restored
   assert.equal(journal.entries().length, 3);
   assert.equal(pulls, 0);
 });
+
+test("O220: controller appends use one authenticated preflight and one complete readback and retry exact lost replies", () => {
+  const backend = retryBackend();
+  const events: string[] = [];
+  let damage = false;
+  const journal = new RemoteControllerJournal({
+    request<T>(request: Record<string,unknown>): T {
+      events.push(String(request.op));
+      const reply = backend.command.request<T>(request);
+      if (damage && request.op === "journal-append") {
+        const old = backend.objects.get(1)!;
+        const raw = Buffer.from(old.data, "base64");
+        const changed = Buffer.from(raw.toString().replace("unchanged", "different"));
+        assert(!raw.equals(changed));
+        backend.objects.set(1, {sequence:1, data:changed.toString("base64"),
+          sha256:createHash("sha256").update(changed).digest("hex")});
+      }
+      return reply;
+    },
+  });
+  const read = "journal-read", append = "journal-append";
+  journal.appendEvents(["unchanged","second"].map(value => ({kind:"test_event",data:{value}})));
+  assert.deepEqual(events.splice(0), [read,append,append,read]);
+  backend.loseAck(3);
+  assert.throws(() => journal.appendEvent("test_event",{value:"third"}),/lost journal acknowledgment/);
+  assert.deepEqual(events.splice(0), [read,append]);
+  assert.deepEqual(retryValues(journal),["unchanged","second","third"]);
+  assert.deepEqual(events.splice(0),[read,read]);
+  backend.failReadAt(3);
+  assert.throws(() => journal.appendEvent("test_event",{value:"fourth"}),/readback failure/);
+  assert.deepEqual(events.splice(0),[read]);
+  assert.equal(backend.objects.size,3);
+  damage = true;
+  assert.throws(() => journal.appendEvent("test_event",{value:"fourth"}),/prefix|digest|frame|checksum/);
+  assert.deepEqual(events.splice(0), [read,append,read]);
+  assert.throws(() => journal.entries(), /prefix|digest|frame|checksum/);
+  assert.deepEqual(events, [read]);
+});

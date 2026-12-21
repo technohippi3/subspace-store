@@ -136,6 +136,14 @@ head falls outside the page it is read and synced separately. Manifests
 are disposable on import and must be excluded from manual imports.
 Append retries, blobs and snapshots keep their original durability checks.
 
+Each controller append batch uses one fresh full replay to choose its
+first sequence and one complete replay after the last append to confirm
+the entire prefix and every new byte. Within the same operation the
+final verified replay of a pending batch can serve as the next preflight.
+An interrupted operation starts with a fresh replay and may only append
+the missing exact suffix. An earlier read from a separate operation,
+a local cache or a matching remote head cannot replace either check.
+
 For controller-owned proof receipts the remote journal stores the ordered
 encrypted blob identifiers and the verified completion metadata. Each
 512 KiB or smaller piece is encrypted under the installation, operation
@@ -244,6 +252,7 @@ client/helper and OpenSSH qualifications remain separately identified.
 | O187 | A ten-member entry uses one fresh full-prefix proof per receipt. Arming verifies both sides of the write and fails closed on lost evidence. |
 | O196 | Empty block advances do not grow the journal. Payment depth, a height-based hold expiry and a retreat below the durable tip remain durable. A day of blocks advances mined refund and payment depths across restart without repeating the broadcast. |
 | O197 | A fresh single-request confirmation rejects earlier corruption, a lost append reply with a changed head, a stale proof, altered chunks, a different key and unavailability. Reopen and exact retry recover the bound prefix. |
+| O220 | Count remote replays around a controller batch and a lost acknowledgment. Missing preflight, rewritten prefix and failed readback still refuse. |
 | O181 | Actual concurrent helper processes and OpenSSH store/controller clients serialize transient lock contention; a two-second held-lock timeout returns storage-busy before publication and leaves original history unchanged. |
 | O182 | A real live SQLite acknowledgment advances after an initial pending snapshot copy; only a fresh complete copy with exact remote proof uploads. Persistent pending suffix, malformed markers, remote failure and mismatched bytes retain stopped subs and proved state without upload or local repair. |
 | O183 | Native @space tree/index/database paths round trip byte-for-byte through the encrypted client and actual OpenSSH helper; hostile paths, oversized components and @ installation/snapshot identifiers remain refused. |
