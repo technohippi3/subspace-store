@@ -46,14 +46,17 @@ Core/spaced wallets and explicit prover and relay endpoints, and does not requir
 [deploy/NATIVE-PACKAGE.md](deploy/NATIVE-PACKAGE.md) for the package boundary and
 [deploy/OPERATIONS.md](deploy/OPERATIONS.md) for its commands.
 
-Verified native SCRT and libveritas Message exports and certificate-only QR
-links exist. The inspected Android Nacho 0.1.1 build 18 still uses a legacy
-JSON manual-import path; its bundled native decoder is not connected to that
-screen. Client import compatibility is a known blocker. Phone import, record
-signing, transfer and independent recovery acceptance remain open.
+Automatic relay pickup is the v1 buyer delivery path; manual file and QR import
+are dropped from the v1 buyer gate while optional native SCRT and libveritas
+Message exports and certificate-only QR links remain available for compatible
+clients (no Nacho manual-import compatibility is claimed; Android Nacho 0.1.1
+build 18 still uses a legacy JSON manual-import screen). Automatic pickup
+through public relays on mainnet, two-name control, record signing, transfer
+and clean-install recovery acceptance remain open and unproved on mainnet.
 The [device handoff](docs/NACHO-TEST.md), [buyer gate](docs/BUYER-GATE.md) and
 [native export contract](docs/spec/NATIVE-EXPORT.md) describe the required
-evidence. Browser QR checks are not phone import evidence.
+evidence. Local regtest probes and browser QR checks are not mainnet buyer
+acceptance evidence.
 
 Paid sales remain closed. Same-payload native/browser and buyer/operator
 acceptance, explicit commercial settings and the workspace_owner's activation

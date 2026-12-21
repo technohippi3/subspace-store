@@ -267,7 +267,8 @@ test("actual OpenSSH pins the host, preserves encrypted recovery after seller lo
   command("docker", ["exec", name, "chown", "-R", "recovery:recovery", "/recovery/store"]);
   command("docker", ["exec", name, "sync", "-f", "/recovery/store"]);
   let lastReadProcess: { elapsedMs: number; status: number | null; signal: string | null; errorCode: string | null; stderr: string } | null = null;
-  const pagingClient = new RecoveryClient(config, (cmd, args, opts) => {
+  // Match the shipped profile's 30-second per-operation limit for large page reads while keeping the 60-second total read cap.
+  const pagingClient = new RecoveryClient({ ...config, operationTimeoutSeconds: 30 }, (cmd, args, opts) => {
     const start = performance.now();
     const child = spawnSync(cmd, args, opts);
     lastReadProcess = {
@@ -287,18 +288,16 @@ test("actual OpenSSH pins the host, preserves encrypted recovery after seller lo
     const readStarted = performance.now();
     try {
       const page = journalRead(pagingClient, "store", after, 1024);
-      if (process.env.SUBSPACE_TEST_PAGE_TIMES === "1") {
-        t.diagnostic(
-          JSON.stringify({
-            operation: "journal-read",
-            after,
-            pages,
-            entries: page.entries.length,
-            elapsedMs: Math.round(performance.now() - readStarted),
-            sshMs: (lastReadProcess as { elapsedMs?: number } | null)?.elapsedMs,
-          }),
-        );
-      }
+      t.diagnostic(
+        JSON.stringify({
+          operation: "journal-read",
+          after,
+          pages,
+          entries: page.entries.length,
+          elapsedMs: Math.round(performance.now() - readStarted),
+          sshMs: (lastReadProcess as { elapsedMs?: number } | null)?.elapsedMs,
+        }),
+      );
       after += page.entries.length;
       pages++;
     } catch (error) {

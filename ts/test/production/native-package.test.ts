@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { statSync, cpSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { statSync, cpSync, chmodSync, readdirSync, mkdtempSync, mkdirSync, rmSync, accessSync, constants, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,13 @@ function prepare(){return prepared??=(async()=>{
   mkdirSync(deployment);
   for(const name of ['native','client','recovery','alchemy','ssh-fixture','systemd-fixture','replay'])cpSync(join(repository,'deploy',name),join(deployment,name),
     {recursive:true,filter:path=>!path.split('/').some(part=>['node_modules','__pycache__','.alchemy','vm-cache','evidence'].includes(part))});
+  // Bind-mounted /code inside the recovery SSH container runs as the unprivileged
+  // recovery user, so copied helper sources must stay readable even under umask 077.
+  const recoveryCode = join(deployment, 'recovery');
+  chmodSync(recoveryCode, 0o755);
+  for (const entry of readdirSync(recoveryCode, { withFileTypes: true })) {
+    if (entry.isFile()) chmodSync(join(recoveryCode, entry.name), 0o644);
+  }
   await Promise.all([run('docker',['build','--tag','subspace-recovery-ssh-fixture:20261112',join(deployment,'ssh-fixture')]),
     run(npmBinary,['ci','--ignore-scripts','--no-audit','--no-fund'],join(deployment,'alchemy'))]);
 })();}

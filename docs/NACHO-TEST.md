@@ -49,15 +49,14 @@ it was suitable only for this negative format test and not for positive
 cross-device buyer acceptance. No signing, transfer or recovery step is
 authorized by this result.
 
-The next compatibility question for the Nacho maintainer is which Android
-build supports importing an SCRT v1 `.spacecert` both from Downloads and from
-a QR-linked binary URL. Once such a build is identified, repeat the file and
-QR tests with fresh certificates issued to recipient scripts generated and
-controlled on the phone. For a manual-import buyer gate, only after both
-manual imports succeed should the import-based signing, transfer and
-clean-recovery sequence below proceed. The relay probe described next is
-compatibility reconnaissance and does not substitute for that gate unless the
-workspace_owner explicitly retires the file and QR requirements.
+The workspace_owner has decided that automatic relay pickup is the v1 delivery
+path and dropped the manual file and QR import requirements from the v1 buyer
+gate. Optional native file and QR downloads remain available for compatible
+clients, without claiming Nacho manual-import support. Two-name issuance to
+distinct recipient scripts, automatic pickup through public relays on mainnet,
+independent control, verified signed records, transfer and clean recovery with
+the store unavailable all remain required before paid sales. Public-relay
+pickup on mainnet has not yet been proved.
 
 A separate relay probe on the same installed build has now succeeded in an
 isolated local regtest fixture. In an ephemeral managed Android test profile,
@@ -111,15 +110,15 @@ The independently verified numeric certificate for `#5043-1-0` showed the same
 recipient script. The earlier Nostr record was still carried but was dropped,
 as expected, because it was signed with the prior key.
 
-These results demonstrate relay delivery, persistence of phone-controlled
-ownership, one independently verified signed record, and one independently
-verified transfer on Android Nacho 0.1.1 build 18 in the isolated regtest
-fixture. They do not close the buyer gate. Only one issued handle has been
-tested, the transfer recipient was a disposable local test key rather than a
-second client, clean-client recovery had not yet been tested, and relay pickup
-does not satisfy the separate file-import and QR-import requirements if those
-remain part of v1. No production network, sale or real-funded transaction was
-used; all value movements were local regtest fixtures.
+These results demonstrate isolated regtest relay delivery, persistence of
+phone-controlled ownership, one independently verified signed record, and one
+independently verified transfer on Android Nacho 0.1.1 build 18. They do not
+close the buyer gate. Only one issued handle was tested in that pass, the
+transfer recipient was a disposable local test key rather than a second client,
+clean-client recovery had not yet been tested, and automatic pickup through
+public relays on mainnet remains unproved. No production network, sale or
+real-funded transaction was used; all value movements were local regtest
+fixtures.
 
 A clean-client recovery probe then advanced further for a second disposable
 handle, `phn731@test10000`. The store operator and prover were stopped after
@@ -181,7 +180,8 @@ See [the buyer-gate steps](BUYER-GATE.md#steps).
 One recipient usability question remains open. The second client holds the
 `phn731` recipient key under its request for `phn732`. Resolve verifies the
 transferred name, but the tested flows did not add it to Handles using that
-existing key. The required native file and QR imports also remain open.
+existing key. Manual file and QR import are no longer part of the v1 buyer
+gate, while automatic pickup through public relays on mainnet remains unproved.
 
 The store offers `certificate.spacecert` (official SCRT CertificateChain v1),
 `certificate.spacemsg` (official libveritas 0.4.4 Message) and the original
@@ -218,10 +218,11 @@ authorize an additional checkout payment.
 
 1. Complete the browser checkout for both approved test requests. Keep the
    private order links private. Check each displayed handle, recipient and
-   payment state against its request, then wait for fresh verified delivery.
-2. Create the selected native certificate export for each order. Download one
-   on the phone and scan the other's certificate-only QR from another screen.
-   Record the exact filename, SHA256, format and what the client accepts.
+   payment state against its request, then wait for verified relay delivery.
+2. Prove automatic pickup in Nacho through public relays on mainnet for both
+   names, confirming each shows sovereign with a final certificate and survives
+   a cold app restart. Optional native file and QR downloads remain available
+   for compatible clients but are not required for the v1 buyer gate.
 3. Verify both names and their independent recipient scripts in the client.
    Sign one record update for each. Independently verify the resulting signed
    records against the corresponding certificate and trusted Spaces anchors.
@@ -231,16 +232,15 @@ authorize an additional checkout payment.
    the client's documented recovery procedure, verify the remaining name,
    sign another independently verified record and transfer it.
 
-Record a result and evidence for every step. An unsupported import is a client
-compatibility failure with an exact build and format, rather than a completed
-buyer gate. Preserve the files and error text so a supported adapter or client
-change can be reviewed against the real decoder. Do not fabricate a legacy
-certificate wrapper.
+Record a result and evidence for every step. Failure to discover and verify
+either name through public relays on mainnet is a buyer-gate failure. Do not
+fabricate a legacy certificate wrapper.
 
 ## Passing result
 
-The buyer gate passes when both import paths, independent recipient control,
-verified records, transfer and recovery with the store unavailable succeed in
-the identified client. [BUYER-GATE.md](BUYER-GATE.md) retains the complete gate
-and transaction-plan requirements. Operator recovery, official release signing
-and authorization to open the first commercial pilot remain separate gates.
+The buyer gate passes when automatic pickup through public relays on mainnet,
+two-name independent recipient control, verified records, transfer and recovery
+with the store unavailable all succeed in the identified client.
+[BUYER-GATE.md](BUYER-GATE.md) retains the complete gate and transaction-plan
+requirements. Operator recovery, official release signing and authorization to
+open the first commercial pilot remain separate gates.

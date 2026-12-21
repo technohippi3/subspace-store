@@ -37,8 +37,10 @@ sales. Paid sales remain closed.
 - **Remaining external gates before opening sales (paid sales remain closed)**:
   1. Journal-host `O149` sync and 10,000-order replay measurement on the
      intended production recovery filesystem (`docs/RECOVERY-SYNC-MEASUREMENT.md`).
-  2. Buyer-gate acceptance on an identified Nacho build supporting `.spacecert`
-     or `.spacemsg` through Downloads and QR (`docs/NACHO-COMPATIBILITY-REPORT.md`).
+  2. Buyer-gate acceptance in Nacho on mainnet proving automatic certificate
+     pickup through public relays, two-name independent control, signed
+     records, transfer and clean recovery (`docs/BUYER-GATE.md`,
+     `docs/NACHO-TEST.md`; manual file and QR import are dropped for v1).
   3. All four launch demonstrations (buyer control, service sale and refund,
      bounded attended space with ten-conversion review pause, and replacement-host
      recovery followed by issuance) bound to one signed release candidate.

@@ -1437,11 +1437,13 @@ handoff into this file on 2026-11-08, unchanged except for the timing
 measurements.
 
 Buyer gate, on a throwaway space, with Nacho as the client. Its plan is
-`docs/BUYER-GATE.md`.
+`docs/BUYER-GATE.md`. Automatic relay pickup is the v1 delivery path; the
+earlier manual QR and file import requirements are dropped from the v1 buyer
+gate by workspace_owner decision (optional native file and QR downloads remain
+available for compatible clients without claiming Nacho manual-import support).
 1. Issue two names to one buyer, each to its own script.
-2. Import each certificate and verify it in the client: one by scanning a
-   QR code shown on another device, the other from a file on the phone
-   itself.
+2. Prove automatic pickup and on-device verification of both certificates in
+   Nacho through public relays on mainnet.
 3. Sign a record update on each from the client, and verify it.
 4. Transfer one, and confirm that the other stays under its holder's
    independent control.
@@ -1468,9 +1470,12 @@ needs `subs` with the U1(b) capability or another reviewed recovery
 procedure. Pausing safely when recovery can't continue is right, but it
 doesn't pass the gate.
 
-As of 2026-12-19 both gates remain open and paid sales stay closed.
-The connected Android client still reports version 0.1.1 build 18. Manual
-file and QR import and recipient key reuse need verified device evidence.
+As of 2026-12-21 both gates remain open and paid sales stay closed.
+The v1 buyer gate uses automatic relay pickup rather than manual file or QR
+import, and automatic pickup through public relays on mainnet remains unproved
+alongside mainnet two-name control, signed records, transfer and clean
+recovery. The connected Android client reports version 0.1.1 build 18; manual
+file and QR import remain unsupported in that build.
 The December 12 local qualification predates the updated replay workload.
 The intended storage and a replacement host still need a timed recovery
 through subsequent issuance on the same signed candidate.

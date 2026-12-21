@@ -1,6 +1,6 @@
 # Native certificate export
 
-This public-pilot extension adds explicit native libveritas 0.4.4 export profiles and certificate-only URLs. It preserves the existing raw certificate.message route and the controller's original certificate verification. It does not qualify any unidentified mobile app build. The pinned historical public app schema is incompatible with these native formats; neither unknown profiles nor a legacy JSON wrapper are exported.
+This public-pilot extension adds optional native libveritas 0.4.4 export profiles and certificate-only URLs. It preserves the existing raw certificate.message route and the controller's original certificate verification. Automatic relay pickup is the v1 Nacho delivery path; manual file and QR import are not part of the v1 buyer gate. These optional exports do not qualify any mobile app build for manual import. The pinned historical public app schema is incompatible with these native formats; neither unknown profiles nor a legacy JSON wrapper are exported.
 
 The spacecert-v1 profile is the official CertificateChain SCRT container version 1, filename certificate.spacecert. It contains final native root and leaf certificates. The spacemsg-0.4.4 profile is an official native Message reconstructed and verified with the original anchored chain proof, filename certificate.spacemsg. Both use application/octet-stream. The JSON manifest describes these profiles and their exact hashes; it is not a mobile import certificate.
 

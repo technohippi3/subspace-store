@@ -155,10 +155,10 @@ test("checkout gallery: every drawn buyer state renders its own title and paymen
   for (const name of ["order-created", "invoice-not-ready", "invoice", "payment-detected"]) {
     assert.match(pages.get(name)!, new RegExp(`action="/o/${token}/cancel"`), name); assert.match(pages.get(name)!, new RegExp(`action="/o/${token}/refund-address"`), name);
   }
-  // The certificate file and QR lead; the order link's own download is the raw message.
+  // Optional certificate exports stay secondary; the order link's own download is the raw message.
   const ready = pages.get("certificate-ready")!;
   assert(ready.indexOf('id="native-exports"') > 0 && ready.indexOf('id="native-exports"') < ready.indexOf('id="certificate"'));
-  assert.match(ready, /class="btn" id="native-exports" href="[^"]+\/exports">Get certificate file or QR/);
+  assert.match(ready, /class="btn quiet" id="native-exports" href="[^"]+\/exports">Certificate files and QR/);
   assert.match(ready, /<details id="advanced-certificate">.*Advanced.*id="certificate" href="[^"]+\/certificate"><span>Raw message file<\/span>.*<\/details>/);
   assert.match(ready, /Relay delivery pending/);
   assert.doesNotMatch(ready, /Sovereign/);

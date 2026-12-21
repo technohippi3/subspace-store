@@ -17,11 +17,12 @@ scope agreement authorizes none of these steps.
 ## The gate
 
 From "Acceptance gates" in `spec/PAYMENT-SPEC.md`. On a throwaway space,
-with Nacho as the client:
+with Nacho as the client (automatic relay pickup is the v1 delivery path;
+the earlier QR and file manual-import requirements are dropped from the v1
+buyer gate by workspace_owner decision):
 1. Issue two names to one buyer, each to its own script.
-2. Import each certificate and verify it in the client: one by scanning a
-   QR code shown on another device, the other from a file on the phone
-   itself.
+2. Prove automatic pickup and on-device verification of both certificates in
+   Nacho through public relays on mainnet.
 3. Sign a record update on each from the client, and verify it.
 4. Transfer one, and confirm that the other stays under its holder's
    independent control.
@@ -41,7 +42,7 @@ test. Which space it is gets decided in the transaction plan, not here.
 The first commitment of a space needs no proof at the pinned `subs`
 commit: only later commitments create a proving request. One initial
 commitment carrying two names therefore exercises issuance, certificates,
-import, record signing and independent control without the prover or the
+public-relay pickup, record signing and independent control without the prover or the
 store. Names are added through `subs`' own `POST /requests`. The store's
 later batches do need the Spaces protocol's issuance proofs; those have
 worked on regtest (`regtest/REPORT.md`) and are not part of this gate.
@@ -276,26 +277,17 @@ document carrying base64 certificates, is a candidate format for the import
 in M8, not the verifier's input. Which formats Nacho accepts is still open
 (client question 2).
 
-Current format note, 2026-11-12. The store's supported native export profiles
-are `certificate.spacecert` (SCRT CertificateChain v1) and
-`certificate.spacemsg` (libveritas 0.4.4 Message); the original
-`certificate.message` download remains. The export JSON manifest is metadata,
-not a mobile import certificate. The historical public Nacho decoder at
-`32a1d438438de959ab7ce2b83d789d48057d373d` expects a different JSON schema and
-is incompatible with these native artifacts. Neither that schema nor the
-base64 JSON from `/certs/:handle` has a reviewed conversion for the
-workspace_owner's installed client. Inspection on 2026-11-13 identifies
-Android Nacho 0.1.1, versionCode 18. Its waiting-request file picker requests
-JSON, and installed-bundle inspection traces both manual import paths through
-the legacy JSON parser. Bundled native SCRT support is not connected to that
-screen's import and persistence path. This is a compatibility blocker, not
-an accepted certificate. [NACHO-TEST.md](NACHO-TEST.md) records the inspection
-limits, unavailable client fix and potential existing-build relay discovery
-route, and describes the device handoff. Relay discovery remains unproved on
-the phone and cannot substitute for the separate file/QR acceptance;
-all gate steps, transaction-plan requirements and authorizations below remain
-in force. [NACHO-COMPATIBILITY-REPORT.md](NACHO-COMPATIBILITY-REPORT.md) is
-the draft maintainer report for that blocker.
+Current format note, 2026-12-21. The workspace_owner dropped manual file and
+QR import from the v1 buyer gate and selected automatic relay pickup as the v1
+delivery path. The store still offers optional native downloads
+(`certificate.spacecert`, `certificate.spacemsg` and `certificate.message`) for
+compatible clients without claiming Nacho manual-import support; the export
+JSON manifest is metadata. Android Nacho 0.1.1, versionCode 18 remains unable
+to import native binary files or QR links manually
+([NACHO-COMPATIBILITY-REPORT.md](NACHO-COMPATIBILITY-REPORT.md)). Automatic
+pickup through public relays on mainnet remains unproved on the phone; all
+remaining gate steps, transaction-plan requirements and authorizations below
+stay in force.
 
 M6 (operator). Publish both handles with one explicit call to
 `/spaces/:space/publish`, by label, and read back each handle's
@@ -305,13 +297,15 @@ controller's publisher makes of a relay (`controller/publication.py`), and
 verify each answer as in M5, with the same comparisons. Evidence: the call,
 its answer, the statuses, and each relay answer with its verification.
 
-M7. Before importing anything, note whether Nacho shows either name by
-itself. Only now, with both certificates shown to be on a public relay, does
-"Nacho shows nothing" say something about Nacho's discovery.
+M7 (workspace_owner's phone). With both certificates verified on a public relay
+in M6, prove that Nacho automatically picks up and verifies both names on device
+through public relays on mainnet, showing each as sovereign with a final
+certificate and persisting across a cold app restart. Evidence: what Nacho
+showed step by step, including anchor refresh and cold-restart checks.
 
-M8 (workspace_owner's phone). Import the first certificate by scanning a QR
-code shown on another device. Import the second on the same phone, from the
-file. Evidence: what Nacho accepted and showed, step by step.
+M8 (retired for v1). Manual QR and file certificate import were dropped from
+the v1 buyer gate by workspace_owner decision; automatic public-relay pickup in
+M7 is the required v1 delivery check.
 
 M9 (workspace_owner's phone). Publish a record on each name from Nacho.
 Verify each signed record against its certificate as P3 describes: read
@@ -374,7 +368,8 @@ The test stops, with the evidence kept, if any of these happens:
   verification or a comparison;
 - a record set Nacho published is dropped by the verifier, or never
   appears in a verified relay answer;
-- Nacho rejects an import;
+- Nacho fails to discover and verify either certificate through public relays
+  on mainnet;
 - any amount or fee would exceed what the transaction plan authorizes;
 - any step would need a seed phrase or private key in a session.
 
@@ -386,7 +381,7 @@ the repository knows now. None has a maintainer answer recorded here.
 | # | Question | State |
 | --- | --- | --- |
 | 1 | Nacho's key derivation and backup, and whether it changed between versions | open, and no longer blocks M11, which uses the documented backup and restore. The workspace_owner's phone runs Nacho 0.1.1 for Android (`com.impervious.nacho`, versionCode 18, updated 2026-11-06), read with adb on 2026-11-08; the evidence for M11 names the version it ran on. Its interface text says handles are derived from the 12-word seed phrase and restored with a `.sqlite` backup file; the path isn't in the package's text (M11) |
-| 2 | whether Nacho finds a third-party operator's certificates by itself, and which import formats it accepts, on the same phone too | open; M7 and M8 observe it, after M6 shows the certificates on a public relay. On 2026-11-08 a waiting request's page said the certificate "will appear once it's issued" and offered "Import certificate"; that is Nacho's copy, not evidence of discovery |
+| 2 | whether Nacho finds a third-party operator's certificates through public relays on mainnet | open; M7 observes and proves it after M6 shows both certificates on a public relay. Local regtest relay pickup succeeded on build 18, but mainnet public-relay pickup remains unproved. Manual file and QR import are dropped from the v1 buyer gate |
 | 3 | whether Nacho always makes a fresh key per request | open; P1 shows two distinct scripts, not the rule |
 | 4 | how a holder transfers a name and signs records in Nacho | open; M9 and M10 observe it |
 | 5 | which client or library verifies a certificate and a signed record without a relay | libveritas 0.4.4, as in `regtest/verifier`, for both; signed records exercised on regtest with the harness as the client (P3). Whether Nacho's records verify is what M9 observes |

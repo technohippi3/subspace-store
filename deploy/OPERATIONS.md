@@ -208,6 +208,79 @@ An unavailable job, interrupted provider effect or lost fulfillment
 requires investigation. Never retry a consuming request by hand. A
 checkpoint grants no permission to issue or reopen sales.
 
+## Quarantine runbook
+
+A store or controller quarantine stops normal service startup and blocks sales
+until verified evidence settles the installation's state. Follow these hard
+rules on every quarantine event:
+
+- Keep admission paused throughout diagnosis, recovery and post-recovery review.
+- Fence the old host before starting a replacement: stop its store, subs and
+  proxy units and revoke or block its wallet, recovery SSH and remote journal
+  access. The local maintenance lock never fences another machine.
+- Never clear recovery markers, `recovery.json`, startup latches or quarantine
+  flags by hand. Never resubmit a proof job outside guarded `runner.ts continue`,
+  never repeat a fulfillment by hand and never roll back or discard an armed or
+  uncertain commitment manually.
+
+### Supported exits versus manual disposition
+
+Supported exits are strictly those defined in `docs/spec/RECONCILIATION.md`.
+Do not invent additional exits or bypass failed checks.
+
+| Quarantine state | Supported exit | Required operator action after exit |
+| --- | --- | --- |
+| Complete known bound histories (`O88`) | `recover` / `reconcile` -> paused normal start | Verify paused status, reverify invalidated certificates and resolve restore incidents before any maintenance or reopening. |
+| Interrupted broadcast reply with positive Core mempool or active-chain spend of exact delegate and root (`O98`) | `recover` / `reconcile` -> adopts exact `txid` and archives bytes/ancestors (`issuance-pending`, paused) | Wait for mining and finality; never send a manual or repeated wallet broadcast. If the adopted transaction later leaves both the active chain and the node mempool, use only attended `runner.ts rebroadcast <batch_id> --confirm <batch_id>` once its own checks allow it. |
+| Restored first delivery on a final anchored commitment with only `application_restored` incidents (`O216`) | `recover` / `reconcile` -> `delivery-review` (paused) | Reverify each restored certificate (`runner.ts certify`) and explicitly resolve each restore incident before further maintenance. |
+| Completed unsent preparation (`proved` or `checkpointed`) matching exact remote snapshot, live native tree, unspent delegate and incident-free members (`O209`–`O215`) | `recover` / `reconcile` -> `prepared-pending` (paused) | Confirm batch identity and run guarded `runner.ts continue` to finish checkpointing before any attended issuance. |
+| Single keyless `committed_local` batch with exact `prove-<input SHA-256>` snapshot and no dispatch, one digest-addressed accepted job, or one verified saved receipt (`O222`) | `recover` / `reconcile` -> `proving-pending` (paused) | Confirm batch ID, provider authorization and spend budget, then run guarded `runner.ts continue`. |
+
+The following quarantine states have no supported automatic or CLI exit. Leave
+the installation quarantined and paused, preserve all logs, databases,
+snapshots and journals untouched, and escalate for a separately reviewed
+`operator` and `workspace_owner` decision:
+
+- Unknown armed transaction identity with no positive Core mempool or
+  active-chain spend evidence (`A52`, `O98`), or conflicting positive broadcast
+  readback evidence (`O98`).
+- Attempted or intent-bearing unarmed open entry, missing batch-to-entry
+  binding, or unbound `issuing`, `ready` or `fulfilled` order (`A53`, `O207`,
+  `O208`).
+- Missing or older coordinated snapshot, or a locally committed batch without
+  its matching `prove-<input SHA-256>` snapshot (`O210`, `O223`).
+- Host loss after native proof fulfillment intent before the next coordinated
+  snapshot, an unresolved destructive receipt claim, or a missing, failed or
+  cancelled provider job (`O202`, `O223`).
+- Active hold still open (wait for the hold to expire rather than clearing it),
+  or an uncertain refund send whose broadcast outcome is unconfirmed.
+- Any unresolved recovery incident on a member of a prepared batch, or any open
+  incident other than `application_restored` blocking delivery review (`O215`,
+  `O217`).
+- Missing, truncated, corrupt or unavailable store or controller journal, or
+  mismatched wallet, Core or Spaces state (`O90`, `O95`, `O96`, `A54`).
+
+### Buyer communication and unresolved payments or refunds
+
+The `operator` identifies affected orders from read-only inspection of the
+paused or quarantined store records and, with `workspace_owner` authorization,
+contacts affected buyers through the configured `operatorEmail` or private
+operator support channel. Never place private order links, bearer tokens,
+cookies or key material in email.
+
+While quarantined, buyer listeners stay offline or order pages withhold payment
+addresses and instruct buyers not to pay again. Never invite a replacement
+payment. Durable payment detections, confirmed funds, excess payments and
+refund reservations remain intact in the acknowledged history. After a
+supported exit reaches paused operation, eligible refunds may be prepared only
+from buyer payment outputs that have reached settled depth (six confirmations,
+`c >= 6`) above `price_reserve`, through attended `operator` preparation and
+explicit confirmation under the recorded `refundPolicy`. Each refund obligation
+group stays open and reserved until the broadcast refund transaction itself
+reaches settled depth (six confirmations, `c >= 6`). If a quarantine state has
+no supported exit, unresolved payments and refunds wait untouched until the
+`workspace_owner` approves a reviewed disposition; take no ad-hoc wallet action.
+
 ## Alchemy
 
 Run the pinned Alchemy CLI from a private operator directory. Supply the opaque

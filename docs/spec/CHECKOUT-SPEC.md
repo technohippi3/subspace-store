@@ -75,12 +75,15 @@ node has seen its transaction. A recorded send intent alone is shown as an
 unconfirmed broadcast: the wallet may never have been called. A refund
 flagged for rebuilding is shown as needing it, not as being rebuilt.
 
-When exports are enabled, the primary certificate action opens
-`/o/<token>/exports` for the file or QR. Advanced holds the raw message
-download. Without exports the raw message remains available directly.
-Store checks cover certificate verification and relay delivery. Phone
-verification is separate. The example status is illustrative and makes
-no claim about the buyer's device or support for any export format.
+Automatic relay pickup is the v1 buyer delivery path (mainnet public-relay
+pickup remains to be proved in the buyer gate). Buyer delivery copy stays short
+and makes no claim that mainnet pickup works yet or that Nacho supports manual
+import. When exports are enabled, a secondary certificate action opens
+`/o/<token>/exports` for optional native files or QR, and Advanced holds the
+raw message download. Without exports the raw message remains available
+directly. Store checks cover certificate verification and relay delivery. Phone
+verification is separate. The example status is illustrative and makes no claim
+about the buyer's device or support for any export format.
 
 Two optional presentation settings come from the embedding runtime, never
 from a request. Version 2 runtime configuration and the native profile

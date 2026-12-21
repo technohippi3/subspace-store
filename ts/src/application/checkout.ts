@@ -214,7 +214,7 @@ export function orderPage(v: OrderView, token: string, code = 200, pending: "" |
     const delivered = v.status === "fulfilled";
     title = delivered ? "Your name is ready." : "Certificate ready."; warned = false;
     content = `<ul class="checks">${v.certificate_available ? `<li class="done"><i>${tick}</i>Store verified the certificate</li>` : ""}<li class="${delivered ? "done" : "now"}"><i>${delivered ? tick : ""}</i>${delivered ? "Store verified relay delivery" : "Relay delivery pending"}</li></ul>${delivered ?
-      `<div class="card"><h2>Check in Nacho</h2><p>Open ${name} on your phone. Only Nacho can confirm verification on your device.</p><div class="mock"><p class="caps">Example after phone verification</p><h2>${esc(v.handle)}</h2><dl class="kv"><dt>Status</dt><dd>Sovereign</dd><dt>Certificate</dt><dd>Final</dd></dl></div></div><div class="banner small">${caution}<p>Not showing yet? Wait, and don't buy again.</p></div>` :
+      `<div class="card"><h2>Check in Nacho</h2><p>Open ${name} in Nacho. Only your device can confirm verification.</p><div class="mock"><p class="caps">Example after phone verification</p><h2>${esc(v.handle)}</h2><dl class="kv"><dt>Status</dt><dd>Sovereign</dd><dt>Certificate</dt><dd>Final</dd></dl></div></div><div class="banner small">${caution}<p>Not showing yet? Wait, and don't buy again.</p></div>` :
       note("You can leave. Your link brings you back.")}`;
   } else if (paid) { title = "Payment confirmed."; content = stop("Don't pay again.") + progress(base, 3); }
   else if (sent) { title = "Refund sent."; content = ""; warned = false; }
@@ -250,7 +250,7 @@ export function orderPage(v: OrderView, token: string, code = 200, pending: "" |
   const full = v.price_sats !== null && v.confirmed_sats >= v.price_sats;
   const raw = `<a class="row" id="certificate" href="${base}/certificate"><span>${exportsEnabled ? "Raw message file" : "Certificate · raw message file"}</span>${go}</a>`;
   const primary = v.certificate_available && exportsEnabled
-    ? `<a class="btn" id="native-exports" href="${base}/exports">Get certificate file or QR</a>` : "";
+    ? `<a class="btn quiet" id="native-exports" href="${base}/exports">Certificate files and QR</a>` : "";
   const certificate = !v.certificate_available ? "" : !exportsEnabled ? raw :
     `<details id="advanced-certificate"><summary class="row"><span>Advanced</span>${chevron}</summary><div class="fold">${raw}</div></details>`;
   const options = `${primary}<div class="rows">${certificate}${

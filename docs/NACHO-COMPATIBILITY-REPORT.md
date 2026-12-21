@@ -18,8 +18,9 @@ verification or persistence can begin.
 The installed application also contains native libveritas certificate support
 and can export a `.spacecert` for an already controlled handle. That native
 support is not connected to the manual file/QR import path identified here.
-Automatic relay discovery may use it, but relay discovery does not satisfy the
-buyer gate's separate file-import and QR-import requirements.
+By subsequent workspace_owner decision, v1 uses automatic relay pickup as its
+delivery path and drops manual file and QR import from the v1 buyer gate;
+automatic pickup through public relays on mainnet remains unproved.
 
 ## Exact client and source identity
 
@@ -295,11 +296,18 @@ after clean recovery. Those steps are the buyer-gate sequence in
 
 There is no currently identified Nacho build or matching public source release
 that accepts the store's native certificate formats through both manual file
-and QR import. The installed Android Nacho 0.1.1 build 18 has now failed both
+and QR import. The installed Android Nacho 0.1.1 build 18 has failed both
 manual routes on device. The store cannot repair this client screen, and a
 store-side JSON wrapper would be a format shim rather than verified ownership
-evidence. The buyer gate remains blocked on a client fix or a reviewed
-compatible client build.
+evidence.
+
+Following the workspace_owner's v1 decision, automatic relay pickup is now the
+v1 delivery path and manual file and QR import are dropped from the v1 buyer
+gate. Optional native `.spacecert` and `.spacemsg` downloads remain available
+for compatible clients without claiming Nacho manual-import support. The v1
+buyer gate still remains open until automatic pickup through public relays on
+mainnet, two-name independent control, verified signed records, transfer and
+clean recovery are proved on mainnet.
 
 A team update relayed to the project anticipates a manual-import fix in
 a forthcoming Android build. The update gave no build identifier. Build 18

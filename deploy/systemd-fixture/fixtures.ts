@@ -186,8 +186,11 @@ export class Hosts {
   private startRecovery(): void {
     const server = join(this.root, "recovery-server");
     mkdirSync(server, { mode: 0o755 });
+    // The container's unprivileged recovery user needs the public fixture key
+    // even under umask 077. The parent directory stays private on the host.
+    chmodSync(server, 0o755);
     run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f", join(server, "host")]);
-    write(join(server, "client.pub"), readFileSync(`${this.clientKey}.pub`));
+    write(join(server, "client.pub"), readFileSync(`${this.clientKey}.pub`), 0o644);
     const configuration = [
       `Port ${this.recoveryPort}`,
       "ListenAddress 127.0.0.1",

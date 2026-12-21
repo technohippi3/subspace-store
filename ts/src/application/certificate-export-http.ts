@@ -36,13 +36,13 @@ export async function exportBrowserRoute(service: CertificateExports, request: I
         200,
         "Certificate export",
         `<div class="nav"><span class="brand">Subspace</span><span class="step">Certificate only</span></div>` +
-        `<div class="hero"><h1>Certificate export</h1><p class="sub">Certificate-only link. It does not open or manage an order.</p></div>` +
+        `<div class="hero"><h1>Certificate export</h1><p class="sub">Certificate-only link. Cannot open or manage an order.</p></div>` +
         `<div class="card">` +
         `<div class="qr" id="certificate-qr" aria-label="Certificate download URL QR code">${svg}</div>` +
         `<a class="btn" id="native-download" href="${esc(manifest.url)}">Download ${esc(manifest.filename)}</a>` +
         `<dl class="kv"><dt>Profile</dt><dd><code>${esc(manifest.profile)}</code></dd><dt>Format</dt><dd>Native Spaces (libveritas 0.4.4)</dd><dt>Expires</dt><dd>${time(manifest.expires)}</dd></dl>` +
         `</div>` +
-        `<p class="note">The QR code contains only the certificate download URL. No Nacho app manual-import compatibility is claimed; use a client that supports this native format, or wait for relay discovery.</p>` +
+        `<p class="note">QR holds only this download URL. For other compatible apps. Nacho 0.1.1 can't import these files.</p>` +
         `<p class="note center"><a href="${esc(service.url(view[1]!, "manifest.json"))}">Native format manifest</a></p>`,
       );
       return true;
@@ -59,9 +59,9 @@ export async function exportBrowserRoute(service: CertificateExports, request: I
         200,
         "Certificate files",
         `<div class="nav"><a href="/o/${order[1]!}">‹ Back to order</a><span class="step">Subspace</span></div>` +
-        `<div class="hero"><h1>Certificate files</h1><p class="sub">Create a temporary download link or QR code for your verified certificate.</p></div>` +
-        `<div class="banner small"><p>These are native Spaces (libveritas 0.4.4) files. No Nacho app manual-import compatibility is claimed; check whether your client imports <code>.spacecert</code> or <code>.spacemsg</code> files, or fetches certificates from relays automatically.</p></div>` +
-        `<div class="card"><h2>Create a certificate-only link</h2>${forms}<p class="note">Each new link replaces your previous link for that format, expires automatically, and does not grant access to your order.</p></div>` +
+        `<div class="hero"><h1>Certificate files</h1><p class="sub">Optional native certificate downloads and QR links.</p></div>` +
+        `<div class="banner small"><p>For other compatible apps. Nacho 0.1.1 can't import these files.</p></div>` +
+        `<div class="card"><h2>Create a certificate-only link</h2>${forms}<p class="note">Each link replaces the last one for that format, expires automatically, and cannot open your order.</p></div>` +
         `<div class="card"><h2>Manage existing links</h2><form method="post" action="/o/${order[1]!}/exports"><input type="hidden" name="action" value="revoke"><button class="btn quiet" type="submit">Revoke all certificate-only links</button></form></div>`,
       );
       return true;
