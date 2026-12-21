@@ -25,6 +25,6 @@ export function confirmControllerReceipt(command:RecoveryCommand,receipt:{positi
  const head=command.request<{sequence:number;sha256:string|null}>({op:"journal-head",stream:"controller"});
  if(head.sequence!==receipt.position||head.sha256!==last||!row||Object.keys(row).sort().join()!=="kind,proofHash,seq,statement"||row.seq!==receipt.position||row.kind!=="store_reconciliation"||row.proofHash!==receipt.proofHash||proofHash(row.statement)!==receipt.proofHash)throw invalid();
  const statement=row.statement as {version?:number;prepared?:{prefix?:{sequence:number;sha256:string}}};
- if(statement?.version===2 && (statement.prepared?.prefix?.sequence!==receipt.position-1 ||
+ if((statement?.version===2 || statement?.version===3) && (statement.prepared?.prefix?.sequence!==receipt.position-1 ||
     statement.prepared.prefix.sha256!==prefix.digest("hex")))throw invalid();
 }

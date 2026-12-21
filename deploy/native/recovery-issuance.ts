@@ -11,6 +11,19 @@ const digest = (value: unknown) => createHash("sha256").update(canonicalJson(val
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 const bound = (ok: unknown) => requireCondition(ok, "recovery-issuance-unbound");
 
+/** This is a non-ready report. Only the replacement path may bind it to
+ * an exact, paused recovery statement. Every other wait still refuses. */
+export function solePendingProof(report: Row, expected?: string): boolean {
+  if (report.ready !== false || !Array.isArray(report.paused) || report.paused.length !== 0 ||
+      !Array.isArray(report.waiting) || report.waiting.length !== 1 || !report.batches) return false;
+  const rows = Object.entries(report.batches as Record<string, Row>);
+  const pending = rows.filter(([,b]) => b.verdict === "proving_pending");
+  if (pending.length !== 1 || !rows.every(([,b]) => ["closed","reconciled","proving_pending"].includes(b.verdict))) return false;
+  const [bid, item] = pending[0]!;
+  return (expected === undefined || bid === expected) && item.state === "committed_local" &&
+    typeof item.why === "string" && report.waiting[0] === `${bid}: ${item.why}`;
+}
+
 /** A prepared successor may coexist only with complete prior deliveries.
  * No issuing order or in-progress send is allowed on that path. */
 export function armedEvidence(store: DatabaseSync, controller: DatabaseSync, status: Row, report: Row,
@@ -19,9 +32,10 @@ export function armedEvidence(store: DatabaseSync, controller: DatabaseSync, sta
   const marker = status.application_recovery;
   const meta = store.prepare("select store,restored from store_meta where id=1").get();
   bound(status.paused === true && status.acknowledged === true && status.chain &&
-    report.ready === true && report.paused?.length === 0 && report.waiting?.length === 0 &&
+    (prepared && statement.version === 3 ? solePendingProof(report, statement.prepared.bid) :
+      report.ready === true && report.paused?.length === 0 && report.waiting?.length === 0) &&
     Number.isSafeInteger(position) && position > 0 && last.seq === position &&
-    last.kind === "store_reconciliation" && statement.version === (prepared ? 2 : 1) &&
+    last.kind === "store_reconciliation" && (prepared ? statement.version === 2 || statement.version === 3 : statement.version === 1) &&
     last.proofHash === digest(statement) && meta?.restored === 0 && meta.store === statement.store &&
     (marker === null || (marker?.version === 2 && marker.required === false && report.store_reconciled === true)));
   const tip = { height: statement.tipHeight, hash: statement.tipHash };

@@ -234,8 +234,57 @@ marking controller replay complete and clearing the store latch. Preserve
 the batch, its key and all predecessors unchanged. Never create an entry,
 arm, promote a proved batch, discard work or broadcast during this procedure.
 The [installer](NATIVE-PACKAGE.md) reports prepared-pending and keeps sales
-paused. A missing or older snapshot and a merely committed local batch
-still require an attended disposition outside this procedure.
+paused. A missing or older snapshot and a locally committed batch without
+the proof evidence below still require a separate attended disposition.
+
+## Observation during native proving
+
+A replacement may instead record a version 3 statement for one keyless
+`committed_local` batch with a non-initial commitment. Apply every version 2
+guard except for the proved transition and the completion of the current
+and later proofs. Keep all other batches under the ordinary complete proof
+rules. Require the latest coordinated snapshot to have the exact same
+batch at that phase. Its name must bind the full digest of the next
+request through the `prove-<input SHA-256>` label. The controller and
+store independently read the next native request and pending pipeline.
+Require no configured native prover and no active native job. Require
+the pinned `in_progress` proving step. The store checks the request
+digest, commitment index, native ID, tag, counts and ownership flags.
+The controller authenticates the operation, provider job and saved
+receipt history. These assertions grant no authority to the store.
+
+The statement adds a proving record to the preparation. Bind proof kind,
+native commitment ID, input digest, complete operation digest including
+billing and endpoint, previous step receipt digest if any, accepted job ID
+if any and current receipt digest if saved. For a pending step the saved and
+live native databases both have no receipt for this commitment. For a
+pending fold both have only the same verified step, applied and acknowledged
+before the snapshot and also embedded in the fold request. Verify the
+accumulator, member scripts, native index, IDs and both roots. A step is
+first. A fold is second and requires index two or higher.
+
+After this snapshot allow only the exact current job history in order and
+previous reconciliation statements for this snapshot and the exact
+journal and job prefix at each earlier position. No dispatch, one digest-addressed
+acceptance or a complete, verified and size-bounded encrypted receipt are
+the only permitted outcomes. A recorded operation alone has no dispatch.
+An unanswered submission, consuming read, fulfillment intent, later
+fulfillment, missing blob or changed proof input refuses. A receipt must
+never be applied a second time. A loss after native fulfillment but before
+the next coordinated copy can therefore still require manual disposition.
+
+Observation invokes no provider, writes no native proof and leaves the
+batch and all existing store permissions unchanged. Confirm the entire
+controller prefix, statement and store as for version 2. The controller
+continues to report a waiting job. Only an attended continuation of this
+batch may submit a job with no dispatch, poll its acknowledged job or use
+a saved receipt. Missing or failed jobs do not permit another submission.
+The final checkpoint and fresh send fences remain mandatory. Continuing
+a job with no dispatch takes a fresh coordinated copy. The first journal
+advance ends the replacement diagnostic. If attendance stops, investigate
+the current batch on the paused host and retry only the same guarded
+continuation. An unanswered effect still needs manual reconciliation.
+Do not recreate the installation marker on a running host.
 
 ## Restored delivery
 
@@ -276,6 +325,8 @@ An incident on a prepared member still vetoes that preparation.
 | O94 | completion journaled but local latch still set | kill process then retry | normal startup refuses; fresh reconciliation clears the latch without a duplicate address or send |
 | O95 | changed Core transaction, stale/missing wallet history or Spaces/subs mismatch | independently verify evidence | refuse all mismatches without wallet mutation |
 | O96 | controller proof followed by a newer write, truncation, corruption or outage | confirm current journal | exact latest contiguous proof and digest required before completion |
+| O222 | a coordinated copy for a pending step or fold with no dispatch, an accepted job or a saved receipt | replace the host | bind exact native and journal evidence, contact no provider and keep the batch keyless |
+| O223 | a missing predecessor receipt, wrong request, interrupted effect, changed snapshot, legacy ownership or unexpected event | inspect a proving batch | retain quarantine without a retry or another submission |
 | O202 | unfinished preparation or unmatched or uncertain proof work, including a retired parent | reconcile offline | refuse the statement and retain any pending controller recovery without another native or provider request |
 | O205 | process death before and after placement and its database marker, followed by a lost start reply | retry native recovery | preserve the snapshot, establish a new stop before restart, rotate the registry credential and perform no send |
 | O207 | a final predecessor and a later committed batch without its required entry | reconcile against the older snapshot | refuse before transaction adoption and preserve both batch states and the controller journal |

@@ -6,6 +6,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { httpBatchProver, validProver, type BatchProver } from "../../src/controller/prover-http.ts";
 import { advanceProof, proofOutstanding, requireAppliedProof } from "../../src/controller/batch-prover.ts";
+import { pendingProof, pendingAtHead } from "../../src/controller/pending-proof.ts";
+import { proofHash } from "../../src/application/reconciliation-records.ts";
 import type { CheckpointPorts } from "../../src/controller/ports.ts";
 import { journalEvidence, type ControllerEvent, type ReceiptBlobs } from "../../src/controller/journal.ts";
 import { join } from "node:path";
@@ -239,7 +241,7 @@ interface PreparedStep {
   confirmed: readonly ControllerEvent[]; prior: string; root: string; receipt: Buffer; blobs: Map<string, Buffer>;
 }
 
-async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unverified" | "before",
+async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unverified" | "before" | "pending",
   inspect?: (step: PreparedStep) => Promise<void>, snapshotFault?: "missing" | "position" | "input" | "prefix") {
   await withPreparation(t, async (k, f, native) => {
     const state = readNative(f.root), space = state.spaces["@space"]!, prior = "b".repeat(64);
@@ -251,7 +253,7 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       get(_operation, _index, hash) { return blobs.get(hash)!; },
     };
     Object.assign(k.journal, { receiptBlobs });
-    let root = "", submissions = 0, reads = 0, writes = 0, applied = false, matches = false;
+    let root = "", submissions = 0, reads = 0, writes = 0, polls = 0, applied = false, matches = false;
     let configured = true, wrongRoot = true, verifierDown = false, copies = 0;
     const prover: BatchProver = {
       endpoint: "https://provider.invalid", lock: join(f.root, "billing.lock"),
@@ -264,7 +266,11 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
           if (failure === "unknown") throw Error("lost acceptance");
           return digest(input);
         },
-        async job(id) { return { job_id: id, job_type: "step", status: "complete" }; },
+        async job(id) {
+          polls++;
+          if (failure === "pending") throw Error("offline");
+          return { job_id: id, job_type: "step", status: "complete" };
+        },
         async receipt() { ++reads; return receipt; },
       },
       async next() {
@@ -331,12 +337,40 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       post: () => { throw Error("unexpected recovery write"); } };
     const report = async (withReader = true) => {
       const host = new RecoveryHostController({ databasePath: k.database, journal: k.journal,
-        ...(withReader && { proofReadback: { endpoint: prover.endpoint, applied: prover.applied, verify: prover.verify } }),
+        ...(withReader && { proofReadback: { endpoint: prover.endpoint, applied: prover.applied, verify: prover.verify, next: prover.next, pending: () => !applied } }),
         store: { boundEntries: true, order: () => ({ name: "n0@space", status: "converted", recipient_spk: scripts(1)[0]! }) },
         btc: { call: () => { throw Error("unexpected RPC"); } }, spaced: { call: () => ({ state_root: prior }) },
         subs: peer, subsRead: peer, operatorWallet: "fixture", snapshotDir: f.root });
       try { return await host.recoveryReport(); } finally { host.close(); }
     };
+    if (failure === "pending") {
+      const history = k.journal.entries(), prefix = journalEvidence(history);
+      assert.equal(history.at(-1)?.kind,"prover_acceptance");
+      assert.equal((await report()).ready,false);
+      const b = await using(subject, c => c.batch("b1"));
+      const label = digest(stepRequest(prior,root));
+      const snapshot = {name:"2-prove-"+label,digest:"9".repeat(64),store:1,controller:prefix.sequence-3};
+      const fact = { root,pending:true,txid:null,commitmentIdx:1,staged:0,pendingProofs:1,proofIndex:1,proofTotal:1,
+        provingJobActive:false,proverConfigured:false,steps:{local:"complete",proving:"in_progress",
+        broadcast:"pending",confirmed:"pending",finalized:"pending",published:"pending"} };
+      const proving = await pendingProof(b,fact,history,snapshot,k.journal,{...prover,pending:()=>true});
+      const prepared = {bid:"b1",space:b.space,root,priorRoot:prior,state:b.state,index:1,entryKey:null,
+        digest:b.digest,oids:[...b.members],proving:{...proving},snapshot,prefix};
+      const statement = {version:3,prepared};
+      k.journal.appendEvent("store_reconciliation",{statement,proofHash:proofHash(statement)});
+      const expected = [submissions,polls,reads,writes,k.calls.broadcasts];
+      const confirmed = k.journal.entries();
+      const inspected = await report();
+      assert.equal(inspected.ready,false);
+      assert.match(JSON.stringify(inspected.batches),/proving_pending/);
+      assert.doesNotMatch(JSON.stringify((await report(false)).batches),/proving_pending/);
+      wrongRoot = true;
+      assert.doesNotMatch(JSON.stringify((await report()).batches),/proving_pending/);
+      assert.deepEqual(k.journal.entries(),confirmed);
+      assert.deepEqual([submissions,polls,reads,writes,k.calls.broadcasts],expected);
+      assert.deepEqual([submissions,reads,writes],[1,0,0]);
+      return;
+    }
     const waiting = await report();
     const beforeRollback = k.journal.entries();
     await assert.rejects(using(subject, c => c.rollbackLocal("b1")), /submission or receipt uncertain|fulfillment incomplete/);
@@ -566,10 +600,11 @@ test("O200: native proof transport confines bearer auth, enforces the fulfillmen
   });
 });
 
-test("O201: a fold binds both verified commitments and the exact prior step before dispatch and checkpoint", async (t) => {
+async function twoJobs(t: TestContext, mode: "advance" | "replace" | "refuse") {
   await withPreparation(t, async (k, f) => {
     const prior = "b".repeat(64), root = "c".repeat(64), initial = "a".repeat(64);
     const b = checkpoint({ state: "committed_local", root, prior_root: prior });
+    k.journal.append(b);
     const step = stepRequest(prior, root);
     step.writeBigInt64LE(2n, 9);
     const header = Buffer.from(step.subarray(0, 154));
@@ -647,5 +682,93 @@ test("O201: a fold binds both verified commitments and the exact prior step befo
     assert.deepEqual(copies, ["prove-" + digest(step), "prove-" + digest(fold)]);
     assert.deepEqual(claims, ["step", "fold"]);
     assert.deepEqual(writes, [0, 1]);
+    if (mode === "advance") return;
+    missing = false;
+    const history = journal.entries();
+    for (const [left, input, kind, answer] of [[2, step, "step", result], [1, fold, "fold", folded]] as const) {
+      const pipeline = fact(left);
+      const reader = { next:async () => input, pending:() => true,
+        verify: port.verify, applied: port.applied, endpoint: port.endpoint };
+      const start = history.findIndex(e => e.kind === "prover_operation" && (e.identity as {kind:string}).kind === kind);
+      assert(start > 0);
+      const snapshot = { name: "11-prove-" + digest(input), controller:start, store:1, digest:"9".repeat(64) };
+      const at = (n:number) => history.slice(0,start+n);
+      const inspect = (n:number) => pendingProof(b,pipeline,at(n),snapshot,journal,reader,reader);
+      if (mode === "replace") {
+        for (const n of [0,1,3,6]) {
+          const observed = await inspect(n);
+          assert.equal(observed.kind,kind);
+          assert.equal(observed.inputDigest,digest(input));
+          assert.equal(observed.nativeId,input.subarray(1,9).toString("hex"));
+          assert.equal(observed.jobId,n >= 3 ? digest(input) : null);
+          assert.equal(observed.stepDigest,left === 1 ? digest(result) : null);
+          assert.equal(observed.receiptDigest,n === 6 ? digest(answer) : null);
+          const prefix = journalEvidence(at(n));
+          const prepared = { bid:b.bid,state:b.state,root,priorRoot:prior,space:b.space,oids:[...b.members],digest:b.digest,
+            index:2,entryKey:null,prefix,snapshot,proving:{...observed} };
+          const statement = {version:3,prepared};
+          const mark = {kind:"store_reconciliation",seq:prefix.sequence+1,statement,proofHash:proofHash(statement)};
+          const retry = [...at(n),mark];
+          assert(await pendingAtHead(b,pipeline,retry,journal,reader));
+          assert.deepEqual(await pendingProof(b,pipeline,retry,snapshot,journal,reader,reader),observed);
+          for (const change of [{prefix:{...prefix,sequence:0}},{prefix:{...prefix,sha256:"1".repeat(64)}},
+              {snapshot:{...snapshot,name:"wrong"}},{space:"@other"},{root:prior},{proving:{...observed,jobId:"2".repeat(64)}}]) {
+            const other = {version:3,prepared:{...prepared,...change}};
+            const replaced = [...at(n),{...mark,statement:other,proofHash:proofHash(other)}];
+            await assert.rejects(pendingProof(b,pipeline,replaced,snapshot,journal,reader,reader));
+          }
+          await assert.rejects(pendingAtHead(b,pipeline,[...at(n),{...mark,proofHash:"0".repeat(64)}],journal,reader));
+        }
+      } else {
+        for (const n of [2,4,5,7,8]) await assert.rejects(inspect(n));
+        for (const change of [{pendingProofs:0},{proofIndex:null},{provingJobActive:true},
+          {proverConfigured:true},{txid:"1".repeat(64)},{steps:{...pipeline.steps,proving:"complete"}}])
+          await assert.rejects(pendingProof(b,{...pipeline,...change},at(3),snapshot,journal,reader,reader));
+        for (const state of [{...b,entry_key:"1".repeat(32)},{...b,intent:1 as const},{...b,attempted:1 as const}])
+          await assert.rejects(pendingProof(state,pipeline,at(3),snapshot,journal,reader,reader));
+        await assert.rejects(pendingProof(b,pipeline,at(3),snapshot,journal,reader,{...reader,pending:()=>false}));
+        await assert.rejects(pendingProof(b,pipeline,at(3),snapshot,journal,{...reader,pending:()=>false},reader));
+        await assert.rejects(pendingProof(b,pipeline,at(3),snapshot,journal,{...reader,next:async()=>null},reader));
+        await assert.rejects(pendingProof(b,pipeline,at(3),snapshot,journal,{...reader,endpoint:"https://other.invalid"},reader));
+        await assert.rejects(pendingProof(b,pipeline,at(3),{...snapshot,name:"11-prove-"+"a".repeat(64)},journal,reader,reader));
+        await assert.rejects(pendingProof(b,pipeline,at(3),{...snapshot,controller:start+2},journal,reader,reader));
+        await assert.rejects(pendingProof(b,pipeline,at(6),snapshot,journal,{...reader,verify:()=>{throw Error("changed");}},reader));
+        for (const event of ["proof_push_intent","unexpected","prover_uncertain","prover_receipt_uncertain"]) {
+          const bad = [...at(3),{kind:event,seq:start+4,bid:b.bid,operation:at(3).at(-1)!.operation!}];
+          await assert.rejects(pendingProof(b,pipeline,bad,snapshot,journal,reader,reader));
+        }
+        const key = digest(answer);
+        blobs.delete(key);
+        await assert.rejects(inspect(6));
+        blobs.set(key,answer);
+        if (left === 1) {
+          await assert.rejects(pendingProof(b,pipeline,at(3),snapshot,journal,reader,{...reader,applied:()=>false}));
+          missing = true;
+          await assert.rejects(inspect(3));
+          missing = false;
+          await assert.rejects(pendingProof(b,pipeline,at(3),{...snapshot,controller:start-1},journal,reader,reader));
+        }
+      }
+    }
+    assert.deepEqual(journal.entries(),history);
+    assert.deepEqual(claims,["step","fold"]);
+    assert.deepEqual(writes,[0,1]);
+    assert.equal(k.calls.broadcasts,0);
   });
+}
+
+test("O201: a fold binds both verified commitments and the exact prior step before dispatch and checkpoint", async (t) => {
+  await twoJobs(t,"advance");
+});
+
+test("O222: exact pending step and fold snapshots preserve a new job, acceptance or saved receipt without provider access", async (t) => {
+  await twoJobs(t,"replace");
+});
+
+test("O223: a partial effect or drift in either native proof prefix prevents recovery", async (t) => {
+  await twoJobs(t,"refuse");
+});
+
+test("O224: the controller distinguishes one verified wait and never marks a pending batch ready", async (t) => {
+  await controlledStep(t,"pending");
 });

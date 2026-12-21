@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { canonicalJson, command, config, jsonFile, requireCondition } from "./common.ts";
 import { maintenance } from "./host.ts";
 import { pendingBatches, statusPrepared } from "./recovery-prepared.ts";
-import { statusIssuance } from "./recovery-issuance.ts";
+import { statusIssuance, solePendingProof } from "./recovery-issuance.ts";
 import { preflight } from "./host-preflight.ts";
 
 // Keep the installed order lookup, proof reader and journal identical to
@@ -77,7 +77,8 @@ async function main(): Promise<void> {
       const recState = await runner.controller.recoveryState!();
       const report = recState !== null || storeStatus.application_recovery
         ? await runner.recovery() : await runner.controller.recoveryReport!();
-      requireCondition(report.ready === true && Array.isArray(report.paused) && report.paused.length === 0 &&
+      const proving = !bootstrap && recState === null && solePendingProof(report);
+      requireCondition((report.ready === true || proving) && Array.isArray(report.paused) && report.paused.length === 0 &&
         (await runner.controller.journalDown!()) === false, "controller-not-reconciled");
       const maint = await maintenance(value);
       requireCondition(maint.acknowledged === true, "store-not-acknowledged");
@@ -98,6 +99,7 @@ async function main(): Promise<void> {
             } else issuance = statusIssuance(store, roDb, storeStatus, report, maint, last, position);
           } finally { store.close(); }
         }
+        requireCondition(!proving || prepared?.proving === true, "controller-not-reconciled");
       } finally { roDb.close(); }
     } finally {
       runner.close();
@@ -112,7 +114,7 @@ async function main(): Promise<void> {
         ...(prepared && { prepared }),
         ...(issuance && { issuance }),
         waitingSellerSetup: bootstrap,
-        diagnostic: prepared ? "prepared-pending" : preparation ? "preparation-active" : issuance?.deliveryOnly ? "delivery-review" : pending ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
+        diagnostic: prepared?.proving ? "proving-pending" : prepared ? "prepared-pending" : preparation ? "preparation-active" : issuance?.deliveryOnly ? "delivery-review" : pending ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
       }) + "\n",
     );
   } catch {

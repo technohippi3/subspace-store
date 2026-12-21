@@ -14,7 +14,7 @@ function requireProof(condition: unknown, reason: string): asserts condition {
 
 // Pinned subs Borsh format. Consume the entire inner request before
 // authorizing a billable job. The outer Option tag never reaches the prover.
-function decodeRequest(input: Buffer, b: Batch, index: number, port: BatchProver) {
+export function decodeRequest(input: Buffer, b: Batch, index: number, port: ProofReadback) {
   let cursor = 0;
   const take = (size: number) => {
     requireProof(size > 0 && cursor + size <= input.length, "invalid proof field length");
@@ -48,7 +48,7 @@ function decodeRequest(input: Buffer, b: Batch, index: number, port: BatchProver
   return { identity, id, tag, step, initial };
 }
 
-function applied(entries: readonly ControllerEvent[], identity: ProofIdentity, digest: string, b: Batch) {
+export function fulfillmentPhase(entries: readonly ControllerEvent[], identity: ProofIdentity, digest: string, b: Batch) {
   const operation = proofOperation(identity);
   const records = entries.filter(e => e.operation === operation &&
     (e.kind === "proof_fulfill_intent" || e.kind === "proof_fulfilled"));
@@ -80,7 +80,7 @@ export function proofOutstanding(entries: readonly ControllerEvent[], b: Batch, 
     endpoint = identity.endpoint;
     const state = proverState(entries, identity, journal.receiptBlobs);
     if (state.uncertain || state.receiptUncertain || state.receiptIncomplete) return "prover submission or receipt uncertain";
-    if (!state.receipt || applied(entries, identity, state.receipt.digest, b) !== 2) return "proof receipt or fulfillment incomplete";
+    if (!state.receipt || fulfillmentPhase(entries, identity, state.receipt.digest, b) !== 2) return "proof receipt or fulfillment incomplete";
     operations.add(proofOperation(identity));
   }
   if (index >= 2 && operations.size !== 2) return "fold proof remains incomplete";
@@ -167,7 +167,7 @@ export async function advanceProof(b: Batch, fact: PipelineFact, journal: Contro
       (!request || billing.id === request.id.toString("hex")), "unowned native proof advancement");
     const receipt = recoveredProverReceipt(history, identity, journal.receiptBlobs);
     requireProof(receipt, "native proof has no saved receipt");
-    const digest = sha(receipt), phase = applied(history, identity, digest, b);
+    const digest = sha(receipt), phase = fulfillmentPhase(history, identity, digest, b);
     requireProof(phase > 0, "native proof advanced before controller intent");
     port.verify(kind, billing.initial, b.root, receipt);
     requireProof(port.applied(identity, receipt), "native receipt readback differs");
@@ -177,7 +177,7 @@ export async function advanceProof(b: Batch, fact: PipelineFact, journal: Contro
       assertOwner();
       journal.appendEvent("proof_fulfilled", { version: 1, bid: b.bid, operation: proofOperation(identity), digest });
       history = journal.entries();
-      requireProof(applied(history, identity, digest, b) === 2, "proof adoption unacknowledged");
+      requireProof(fulfillmentPhase(history, identity, digest, b) === 2, "proof adoption unacknowledged");
     }
   }
   if (!input || !request) {
@@ -212,11 +212,11 @@ export async function advanceProof(b: Batch, fact: PipelineFact, journal: Contro
   requireProof(receipt && receipt.length + 9 <= 2 * 1024 * 1024, "proof receipt cannot be applied");
   port.verify(identity.kind, initial, b.root, receipt);
   const digest = sha(receipt), operation = proofOperation(identity);
-  requireProof(applied(latest, identity, digest, b) === 0, "previous proof fulfillment is unresolved");
+  requireProof(fulfillmentPhase(latest, identity, digest, b) === 0, "previous proof fulfillment is unresolved");
   requireProof((await port.next(b.space))?.equals(input), "native proof request changed before fulfillment");
   assertOwner();
   journal.appendEvent("proof_fulfill_intent", { version: 1, bid: b.bid, operation, digest });
-  requireProof(applied(journal.entries(), identity, digest, b) === 1, "proof fulfillment intent unacknowledged");
+  requireProof(fulfillmentPhase(journal.entries(), identity, digest, b) === 1, "proof fulfillment intent unacknowledged");
   assertOwner();
   await port.fulfill(b.space, Buffer.concat([id, Buffer.from([tag]), receipt]));
 }

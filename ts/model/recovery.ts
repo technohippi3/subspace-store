@@ -42,6 +42,7 @@ export interface ReplacementCheck {
   sameTip: boolean;
   reviewPreserved: boolean;
   controllerReady: boolean;
+  onlyProvingPending?: boolean;
   exactProof: boolean;
   blockers: readonly { kind: string; id: string }[];
   observed: readonly {
@@ -55,8 +56,11 @@ export interface ReplacementCheck {
 }
 
 export function installationOutcome(kind: "update" | "replacement", input: ReplacementCheck) {
-  if (!input.paused || !input.acknowledged || !input.sameTip || !input.reviewPreserved ||
-      !input.controllerReady || !input.exactProof) return "refuse";
+  const proving = input.prepared?.phase === "committed_local";
+  if (!input.paused || !input.acknowledged || !input.sameTip || !input.reviewPreserved || !input.exactProof)
+    return "refuse";
+  if (proving ? input.controllerReady !== false || input.onlyProvingPending !== true :
+      !input.controllerReady || input.onlyProvingPending) return "refuse";
   if (input.prepared && (kind !== "replacement" || observePrepared(input.prepared).quarantined)) return "refuse";
   let deliveries = 0, pending = 0;
   const expected = new Set<string>();
@@ -88,7 +92,7 @@ export function installationOutcome(kind: "update" | "replacement", input: Repla
   }
   for (const blocker of input.blockers) if (!expected.delete(blocker.kind + "/" + blocker.id)) return "refuse";
   if (expected.size) return "refuse";
-  if (input.prepared) return "prepared-pending";
+  if (input.prepared) return proving ? "proving-pending" : "prepared-pending";
   if (pending) return "issuance-pending";
   return deliveries ? "delivery-review" : "paused";
 }
@@ -131,6 +135,7 @@ export interface PreparedObservation {
   delegateInUtxoSet: boolean;
   nativeMatches: boolean;
   receiptsVerified: boolean;
+  proof?: PendingJob;
   journalsCurrent: boolean;
   storeAcknowledged: boolean;
 }
@@ -139,9 +144,11 @@ export function observePrepared(input: PreparedObservation) {
     input.bindingsMatch && input.members.length > 0 && input.members.every(m => m === "converted" || m === "cancelled") &&
     input.memberIncident === false && !input.competingWork && input.entry === "absent" && input.acceptedPrior && !input.rootObserved &&
     input.delegateSpent === false && input.delegateInUtxoSet && input.nativeMatches && input.receiptsVerified && input.journalsCurrent && input.storeAcknowledged;
-  const observed = intact && (input.phase === "checkpointed" || (input.phase === "proved" && input.key === null));
+  const observed = intact && (input.phase === "committed_local"
+    ? input.key === null && input.proof !== undefined && pendingJob(input.proof)
+    : !input.proof && (input.phase === "checkpointed" || (input.phase === "proved" && input.key === null)));
   return { phase: input.phase, key: input.key, entry: input.entry, paused: true, maySend: false,
-    quarantined: !observed, requiresCheckpoint: input.phase === "proved" };
+    quarantined: !observed, requiresCheckpoint: input.phase !== "checkpointed" };
 }
 
 /** A job may proceed only against a coordinated copy of this exact
@@ -160,4 +167,28 @@ export function provingAction(current: JobSnapshot, job: "new" | "accepted" | "s
   return acknowledged && before.request === current.request && before.prefix === current.prefix &&
     before.completed.length === current.completed.length && before.completed.every((v,i) => current.completed[i] === v)
     ? "dispatch" : "refuse";
+}
+
+/** This model observes an existing proof job. It performs no provider
+ * operation. Only a subsequent attended continuation may do that. */
+export interface PendingJob {
+  index: number;
+  next: "step" | "fold";
+  applied: readonly ("step" | "fold")[];
+  history: "unsubmitted" | "accepted" | "saved" | "uncertain" | "read-started" | "fulfill-started" | "fulfilled";
+  snapshotBeforeDispatch: boolean;
+  matchesJournal: boolean;
+  matchesNative: boolean;
+  nativeOwnsJob: boolean;
+  exactInput: boolean;
+  digestBound: boolean;
+  savedReceiptValid: boolean;
+}
+function pendingJob(job: PendingJob) {
+  const expected = job.next === "step" ? job.applied.length === 0 :
+    job.next === "fold" && job.index >= 2 && job.applied.length === 1 && job.applied[0] === "step";
+  return Number.isSafeInteger(job.index) && job.index >= 1 && expected &&
+    job.snapshotBeforeDispatch && job.matchesJournal && job.matchesNative && !job.nativeOwnsJob &&
+    job.exactInput && job.digestBound && (job.history === "unsubmitted" || job.history === "accepted" ||
+      (job.history === "saved" && job.savedReceiptValid));
 }

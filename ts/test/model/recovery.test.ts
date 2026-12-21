@@ -184,3 +184,40 @@ test("O221: each new proof job requires its own acknowledged request and prior r
       {...next, completed:[]}, {...next, completed:["different"]}])
     assert.equal(provingAction(next,"new",mismatch,true),"refuse");
 });
+
+const pendingStep: PreparedObservation = { ...prepared, phase: "committed_local", key: null,
+  proof: { index:1, next:"step", applied:[], history:"accepted", snapshotBeforeDispatch:true, matchesJournal:true,
+    matchesNative:true, nativeOwnsJob:false, exactInput:true, digestBound:true, savedReceiptValid:true } };
+
+test("O222: observing a pending step or fold keeps its existing job and grants no send authority", () => {
+  for (const history of ["unsubmitted", "accepted", "saved"] as const) {
+    for (const next of ["step", "fold"] as const) {
+      const result = observePrepared({ ...pendingStep, proof:{ ...pendingStep.proof!, history, next,
+        index: next === "step" ? 1 : 2, applied:next === "step" ? [] : ["step"] } });
+      assert.deepEqual(result, { phase:"committed_local", key:null, paused:true, quarantined:false,
+        maySend:false, entry:"absent", requiresCheckpoint:true });
+    }
+  }
+});
+
+test("O223: uncertain or rewound proof state keeps replacement quarantined", () => {
+  const invalid: Partial<NonNullable<PreparedObservation["proof"]>>[] = [
+    {index:0}, {next:"fold"}, {applied:["step"]}, {history:"uncertain"}, {history:"read-started"},
+    {history:"fulfill-started"}, {history:"fulfilled"}, {history:"saved",savedReceiptValid:false},
+    {snapshotBeforeDispatch:false}, {matchesJournal:false}, {matchesNative:false}, {nativeOwnsJob:true},
+    {exactInput:false}, {digestBound:false},
+  ];
+  for (const change of invalid)
+    assert(observePrepared({ ...pendingStep, proof:{ ...pendingStep.proof!, ...change } }).quarantined);
+  for (const change of [{key:"premature"}, {phase:"proved"}, {snapshot:"older"}, {fenced:false}, {memberIncident:true}] as const)
+    assert(observePrepared({ ...pendingStep,...change }).quarantined);
+});
+
+test("O224: only the single attested waiting job permits paused completion, including after delivery", () => {
+  const input = { ...replacement, prepared:pendingStep, controllerReady:false, onlyProvingPending:true };
+  assert.equal(installationOutcome("replacement",input),"proving-pending");
+  assert.equal(installationOutcome("update",input),"refuse");
+  for (const change of [{controllerReady:true}, {onlyProvingPending:false}, {exactProof:false}, {paused:false},
+      {acknowledged:false}, {sameTip:false}, {reviewPreserved:false}, {blockers:[]}, {observed:[]}])
+    assert.equal(installationOutcome("replacement",{ ...input,...change }),"refuse");
+});

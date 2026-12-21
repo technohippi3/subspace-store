@@ -3,6 +3,8 @@ import { SINGLE_USE } from "../http-client.ts";
 import {confirmControllerReceipt} from "./remote-controller-proof.ts";
 import { readFileSync, openSync, closeSync, fsyncSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { createHash } from "node:crypto";
+import { nextProof } from "../controller/prover-http.ts";
 import { preparedPipeline, excludePreparedSpend } from "./prepared-recovery.ts";
 import { HttpRpcPeer } from "../controller/chain-rpc.ts";
 import { runControllerRecovery, completePreparedReplay, queryRootAnchors } from "./controller-recovery.ts";
@@ -39,7 +41,7 @@ function runController(file:string,config:RuntimeConfig,input:RecoveryInventory)
 function confirmController(h:Host,receipt:ControllerReceipt){
   return checked(()=>{
     if(h.recovery_backend){const b=h.recovery_backend;confirmControllerReceipt(new RecoveryCommand(b.node,b.client,b.config),receipt,proofHash);return;}
-    if(receipt.statement.version===2)throw unavailable();
+    if(receipt.statement.version!==1)throw unavailable();
     const name=h.controller.journal_name??"runner",directory=resolve(h.controller.journal_dir);
     if(existsSync(join(directory,name+".down")))throw unavailable();
     const file=join(directory,name+".jsonl"),lines=readFileSync(file,"utf8").trim().split("\n");
@@ -65,7 +67,7 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt, delivered
       if(rows.length<100){complete=true;break;}
     }
     if(!complete||s.entries.some(e=>e.walletTxid!==null&&!known.has(e.walletTxid)))throw unavailable();
-    if(s.version===2){
+    if(s.version!==1){
       if(!h.recovery_backend || wallet.scanning===true)throw unavailable();
       await excludePreparedSpend(s.prepared,{call:(method,...args)=>rpc(node,method,...args)},
         {call:(method,...args)=>rpc(spaced,method,...args)},known);
@@ -99,7 +101,15 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt, delivered
       const chain=await rpc(spaced,"getcommitment",row.space);if((chain===null?null:object(chain).state_root)!==row.chainRoot)throw unavailable();
       const response=await fetch(h.subs.url.replace(/\/$/,"")+`/spaces/${row.space}/pipeline`,{redirect:"error",headers:SINGLE_USE,signal:AbortSignal.timeout(30000)});
       if(!response.ok)throw unavailable();const pipeline=object(await response.json());
-      if(s.version===2)preparedPipeline(s.prepared,pipeline);
+      if(s.version!==1) preparedPipeline(s.prepared,pipeline);
+      if(s.version===3){
+        const input = await nextProof(h.subs.url, row.space);
+        if (!input || input.length < 17 || !s.prepared.proving ||
+            input.readBigUInt64LE(9) !== BigInt(s.prepared.index) ||
+            createHash("sha256").update(input).digest("hex") !== s.prepared.proving.inputDigest ||
+            input.subarray(1,9).toString("hex") !== s.prepared.proving.nativeId ||
+            input[0] !== (s.prepared.proving.kind === "step" ? 0 : 1)) throw unavailable();
+      }
       if((pipeline.root??null)!==row.subsRoot||(pipeline.txid??null)!==row.subsTxid)throw unavailable();
     }
     if(object(await rpc(node,"getblockchaininfo")).bestblockhash!==s.tipHash||object(object(await rpc(spaced,"getserverinfo")).tip).hash!==s.tipHash)throw unavailable();

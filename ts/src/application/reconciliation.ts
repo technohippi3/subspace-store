@@ -59,11 +59,11 @@ export function reconcileRecovered(config: Config, adapters: Adapters, controlle
     yield* storage.flush();const completed=yield* storage.status();
     if(!(yield* storage.confirm(completed.seq)))return {ready:false,acknowledged:false,sales_paused:true,waiting:["store_journal"]};
     yield* controller.confirm(proof);
-    if(proof.statement.version===2){
+    if(proof.statement.version!==1){
       if(!controller.completePrepared)return yield* checked(()=>fail("prepared replay completion unavailable"));
       yield* controller.completePrepared(proof);
     }
     yield* storage.clearRestoreRequired(completed.seq);
-    return {ready:true,acknowledged:true,sales_paused:true,waiting:[],...(proof.statement.version===2&&{prepared_pending:true}),...deliveryReceipt(input,proof.proofHash),proof_hash:proof.proofHash,controller_sequence:proof.position};
+    return {ready:true,acknowledged:true,sales_paused:true,waiting:[],...(proof.statement.version!==1&&{prepared_pending:true}),...deliveryReceipt(input,proof.proofHash),proof_hash:proof.proofHash,controller_sequence:proof.position};
   });
 }

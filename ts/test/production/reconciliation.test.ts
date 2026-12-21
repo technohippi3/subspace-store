@@ -171,7 +171,7 @@ import { completeInventory, type ControllerReceipt, type RecoveryStatement } fro
 import { issuanceEvidence, requirePausedIssuance } from "../../../deploy/native/recovery-issuance.ts";
 import { statusPrepared, requirePausedPrepared } from "../../../deploy/native/recovery-prepared.ts";
 
-async function deliveredStore(t: TestContext, successor: boolean, partial = false) {
+async function deliveredStore(t: TestContext, successor: boolean, partial = false, proving = false) {
   const f = certificateFixture(t);
   f.adapters.chainStatus = Effect.succeed({network:"regtest",best_block_hash:f.chain.hash,blocks:f.node.tip});
   await use(f, store => Effect.gen(function* () {
@@ -201,11 +201,14 @@ async function deliveredStore(t: TestContext, successor: boolean, partial = fals
       if (!anchored) base.entries[0]!.observation!.anchorHeight = 193;
       const next = input.orders.find(o => o.id === "o3");
       const root = "7".repeat(64);
-      const statement: RecoveryStatement = next ? {...base, version:2, closures:extra.closures,
+      const job = {kind:"step" as const,operation:"7".repeat(64),nativeId:"0100000000000000",inputDigest:"8".repeat(64),
+        stepDigest:null,jobId:"8".repeat(64),receiptDigest:null};
+      const statement: RecoveryStatement = next ? {...base, version:proving?3:2, closures:extra.closures,
         spaces:[{space:"@space",subsRoot:root,chainRoot:armed.root,subsTxid:null,ahead:null}],
-        prepared:{bid:"b2",state:"checkpointed",space:"@space",entryKey:null,index:1,root,priorRoot:armed.root,
+        prepared:{bid:"b2",state:proving?"committed_local":"checkpointed",space:"@space",entryKey:null,index:1,root,priorRoot:armed.root,
+          ...(proving && {proving:job}),
           digest:successorDigest([{oid:next.id,name:next.handle,recipient_spk:next.recipient,status:"converted"}]),oids:[next.id],
-          prefix:{sequence:position,sha256:"4".repeat(64)},snapshot:{name:"2-checkpoint",digest:"5".repeat(64),store:1,controller:9}}} :
+          prefix:{sequence:position,sha256:"4".repeat(64)},snapshot:{name:proving?"2-prove-"+job.inputDigest:"2-checkpoint",digest:"5".repeat(64),store:1,controller:9}}} :
         {...base,spaces:[{space:"@space",subsRoot:armed.root,chainRoot:armed.root,subsTxid:null,ahead:null}]};
       last = {statement,proofHash:proofHash(statement),position:++position};
       return last;
@@ -231,19 +234,20 @@ async function deliveredStore(t: TestContext, successor: boolean, partial = fals
     const {statement} = last, e = statement.entries[0]!;
     db.prepare("insert into batches values('b1',?,'final',?,?,?,?,50,?,1,1,0,null,null,null,null)")
       .run(e.entry,e.space,e.root,e.walletTxid,e.delegate,JSON.stringify(e.oids));
-    if (statement.version === 2) {
+    if (statement.version !== 1) {
       const p = statement.prepared;
-      db.prepare("insert into batches values('b2',null,'checkpointed',?,?,null,null,null,?,0,0,0,?,?,null,null)")
-        .run(p.space,p.root,JSON.stringify(p.oids),p.priorRoot,p.digest);
+      db.prepare("insert into batches values('b2',null,?,?,?,null,null,null,?,0,0,0,?,?,null,null)")
+        .run(p.state,p.space,p.root,JSON.stringify(p.oids),p.priorRoot,p.digest);
     }
-    const report = {ready:true,paused:[],waiting:[],batches:{b1:{verdict:"closed"},b2:{verdict:"reconciled"}},store_reconciled:true};
+    const report = {ready:!proving,paused:[],waiting:proving?["b2: waiting"]:[],batches:{b1:{verdict:"closed"},
+      b2:{state:proving?"committed_local":"checkpointed",why:"waiting",verdict:proving?"proving_pending":"reconciled"}},store_reconciled:true};
     const tail = {seq:last.position,kind:"store_reconciliation",statement,proofHash:last.proofHash};
     const receipt = {...result,mode};
     const base = {ready:true,acknowledged:true,waitingSellerSetup:false,productionReady:false};
-    const accept = (patch:object={}, current=live, payload=tail) => {
+    const accept = (patch:object={}, current=live, payload=tail, reportPatch:object={}, diagnostic=proving?"proving-pending":"prepared-pending") => {
       if (successor) {
-        const prepared = statusPrepared(store,db,status,report,current,payload,position,successorDigest);
-        requirePausedPrepared({...receipt,...patch},current,3,{...base,prepared,diagnostic:"prepared-pending"});
+        const prepared = statusPrepared(store,db,status,{...report,...reportPatch},current,payload,position,successorDigest);
+        requirePausedPrepared({...receipt,...patch},current,3,{...base,prepared,diagnostic});
       } else {
         const issuance = issuanceEvidence(store,db,status,report,current,payload,position);
         requirePausedIssuance({...receipt,...patch},current,2,{...base,issuance});
@@ -338,5 +342,22 @@ test("O217: lost delivery coverage and altered installed evidence cannot authori
       try {connection.exec(sql);assert.throws(()=>accept(),/unbound/);}
       finally {connection.exec("rollback to change; release change");}
     }
+  }
+});
+
+test("O224: installed recovery binds a single waiting proof to its restored predecessor and both journal acknowledgments",async (t)=>{
+  const host = await deliveredStore(t,true,false,true);
+  for (const mode of ["reconcile","maintain"] as const) {
+    const {accept,live,tail,db} = await host.recover(mode);
+    accept();
+    for (const change of [{ready:true},{paused:["b1"]},{waiting:[]},{waiting:["b2: waiting","extra"]},
+      {store_reconciled:false},{waiting:["b1: waiting"]},{batches:{b1:{verdict:"closed"},b2:{verdict:"waiting"}}}])
+      assert.throws(()=>accept({},live,tail,change),/unbound/);
+    assert.throws(()=>accept({},live,tail,{},"prepared-pending"),/unbound/);
+    assert.throws(()=>accept({restored_delivery_hash:undefined}),/unbound/);
+    assert.throws(()=>accept({proof_hash:"1".repeat(64)}),/unbound/);
+    assert.throws(()=>accept({},live,{...tail,seq:tail.seq+1}),/unbound/);
+    db.exec("update batches set entry_key='unexpected' where bid='b2'");
+    assert.throws(()=>accept(),/unbound/);
   }
 });

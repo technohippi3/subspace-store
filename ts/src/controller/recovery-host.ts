@@ -7,6 +7,8 @@ import { BatchDatabase, type ControllerRecoveryRow } from "./database.ts";
 import { ControllerError, refuse } from "./errors.ts";
 import { NO_ATTACH } from "./issuance.ts";
 import { journalEvidence, latest, type ControllerEvent, type ControllerJournal } from "./journal.ts";
+import { pendingAtHead } from "./pending-proof.ts";
+import { provingPipelineFact } from "./preparation-facts.ts";
 import { requirePreparationInventory, requireRecoveryInventory, requireRecoveryProof } from "./proof-recovery.ts";
 import type { ProofReadback } from "./prover-http.ts";
 import { requirePreparationIdle } from "./preparation-history.ts";
@@ -654,6 +656,12 @@ export class RecoveryHostController {
   private async batchReadiness(b: Batch, history: readonly ControllerEvent[]): Promise<readonly [string, string]> {
     const st = b.state;
     try {
+      if (st === "committed_local" && this.proofReadback && history.at(-1)?.kind === "store_reconciliation" &&
+          await pendingAtHead(b, provingPipelineFact(await this.proofPipeline(b.space)), history,
+            this.journal, this.proofReadback)) {
+        if (!(await this.subsHolds(b))) return ["waiting", "pending proof lost its local commitment"];
+        return ["proving_pending", "verified recovery snapshot awaits attended proof continuation"];
+      }
       await requireRecoveryProof(b, history, this.journal, this.proofReadback, space => this.proofPipeline(space));
     } catch (error) {
       return ["waiting", error instanceof ControllerError ? error.message : "controller proof history or receipt unavailable"];
@@ -703,7 +711,7 @@ export class RecoveryHostController {
     for (const b of this.batches()) {
       const [verdict, why] = await this.batchReadiness(b, history);
       batchesOut[b.bid] = { space: b.space, state: b.state, verdict, why };
-      if (verdict === "waiting") waiting.push(`${b.bid}: ${why}`);
+      if (verdict === "waiting" || verdict === "proving_pending") waiting.push(`${b.bid}: ${why}`);
       else if (verdict === "paused") paused.push(`${b.bid}: ${why}`);
     }
     const spacesOut: Record<string, unknown> = {};

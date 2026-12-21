@@ -14,7 +14,7 @@ export interface RecoveryInventory {
   entries: { entry: string; root: string; space: string; oids: string[]; delegate: string | null; closed: boolean; superseded: boolean;
     txid: string | null; conflictTxid: string | null; revision: number }[];
 }
-export type RecoveryStatement = ({ version: 1 } | { version: 2; prepared: PreparedBinding; closures: ClosureBinding[] }) & { store: string; sourceSequence: number; sequence: number; tipHeight: number; tipHash: string;
+export type RecoveryStatement = ({ version: 1 } | { version: 2 | 3; prepared: PreparedBinding; closures: ClosureBinding[] }) & { store: string; sourceSequence: number; sequence: number; tipHeight: number; tipHash: string;
   entries: { entry: string; root: string; space: string; oids: string[]; delegate: string | null;
     mode: "closed" | "superseded" | "unsent" | "observed"; walletTxid: string | null; observation: CommitmentObservation | null }[];
   spaces: { space: string; subsRoot: string | null; chainRoot: string | null; subsTxid: string | null; ahead: string | null }[];
@@ -62,7 +62,8 @@ export function completeInventory(state: State, store: string, sequence: number,
 }
 export function statement(value: unknown, input: RecoveryInventory): ControllerReceipt {
   fields(value,"statement,position,proofHash"); whole(value.position,1); hash(value.proofHash);
-  const v=value.statement, prepared = (v as {version?:unknown} | null)?.version === 2;
+  const v=value.statement, version = (v as {version?:unknown} | null)?.version;
+  const prepared = version === 2 || version === 3;
   fields(v,"version,store,sourceSequence,sequence,tipHeight,tipHash,entries,spaces" + (prepared ? ",prepared,closures" : ""));
   if (!prepared && v.version !== 1) fail("invalid recovery version");
   for (const key of ["store","sourceSequence","sequence","tipHeight","tipHash"] as const) if (v[key]!==input[key]) fail("recovery inventory changed");

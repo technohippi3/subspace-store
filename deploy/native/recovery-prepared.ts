@@ -1,6 +1,6 @@
 /** Installed recovery may acknowledge custody of one prepared commitment.
  * It must never turn zero store blockers into permission to resume or update. */
-import { armedEvidence, deliveryBound } from "./recovery-issuance.ts";
+import { armedEvidence, deliveryBound, solePendingProof } from "./recovery-issuance.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalJson, Refused, requireCondition } from "./common.ts";
@@ -18,17 +18,21 @@ export function pendingBatches(db: DatabaseSync) {
 function preparedEvidence(store: DatabaseSync, controller: DatabaseSync, status: Row, report: Row,
     maintenance: Row, last: Row, position: number, memberDigest: (members: {name:string;recipient_spk:string;oid:string;status:"converted"|"cancelled"}[]) => string) {
   const s = last.statement as RecoveryStatement;
-  if (last.kind !== "store_reconciliation" || s?.version !== 2 || !same(maintenance.chain, {height:s.tipHeight,hash:s.tipHash}))
+  if (last.kind !== "store_reconciliation" || (s?.version !== 2 && s?.version !== 3) || !same(maintenance.chain, {height:s.tipHeight,hash:s.tipHash}))
     return undefined;
   const p = s.prepared, marker = status.application_recovery;
+  const proving = s.version === 3;
   const meta = store.prepare("select store,restored from store_meta where id=1").get();
   const batches = pendingBatches(controller), b = batches[0]!;
   const blocked = maintenance.blockers.length !== 0;
   const deliveries = blocked ? armedEvidence(store,controller,status,report,maintenance,last,position,true) : undefined;
   requireBound(status.paused === true && status.acknowledged === true && status.chain &&
     maintenance.paused === true && maintenance.acknowledged === true && maintenance.ready === !blocked &&
-    (!blocked || deliveries?.deliveryOnly === true) && report.ready === true && report.paused?.length === 0 && report.waiting?.length === 0 &&
-    report.batches?.[p.bid]?.verdict === "reconciled" && last.seq === position && p.prefix.sequence + 1 === position &&
+    (!blocked || deliveries?.deliveryOnly === true) &&
+    (proving ? p.state === "committed_local" && p.entryKey === null && p.proving && solePendingProof(report, p.bid) :
+      !p.proving && p.state !== "committed_local" && report.ready === true && report.paused?.length === 0 &&
+      report.waiting?.length === 0 && report.batches?.[p.bid]?.verdict === "reconciled") &&
+    last.seq === position && p.prefix.sequence + 1 === position &&
     last.proofHash === digest(s) && meta?.store === s.store && meta.restored === 0 &&
     (marker === null || (marker?.version === 2 && marker.required === false && report.store_reconciled === true)) &&
     batches.length === 1 && b.bid === p.bid && b.space === p.space && b.state === p.state && b.root === p.root &&
@@ -54,7 +58,7 @@ function preparedEvidence(store: DatabaseSync, controller: DatabaseSync, status:
         expected.some(e => e.entry === key && row.root === e.root && same(ids, e.oids)));
     }
   }
-  return { ...deliveries, position, proof:last.proofHash, tip:maintenance.chain,
+  return { ...deliveries, ...(proving && { proving: true }), position, proof:last.proofHash, tip:maintenance.chain,
     marked:marker?.version === 2 && marker.controllerSequence === position && marker.proofHash === last.proofHash };
 }
 
@@ -72,7 +76,7 @@ export function requirePausedPrepared(result: Row, live: Row, minimumReview: num
     result.sales_paused === true && Number.isSafeInteger(result.controller_sequence) && result.controller_sequence > 0 &&
     typeof result.proof_hash === "string" && /^[0-9a-f]{64}$/.test(result.proof_hash) &&
     proof.ready === true && proof.productionReady === false && proof.acknowledged === true &&
-    proof.waitingSellerSetup === false && proof.diagnostic === "prepared-pending" &&
+    proof.waitingSellerSetup === false && proof.diagnostic === (evidence?.proving ? "proving-pending" : "prepared-pending") &&
     evidence?.position === result.controller_sequence && evidence.proof === result.proof_hash &&
     (result.mode === "maintain" || (result.mode === "reconcile" && evidence.marked === true)) &&
     live.paused === true && live.acknowledged === true && live.chain && live.reviewCount >= minimumReview &&

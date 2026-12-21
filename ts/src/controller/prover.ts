@@ -241,10 +241,15 @@ export function inspectProver(journal: ControllerJournal, identity: ProofIdentit
   return proverState(journal.entries(), proofIdentity(identity), journal.receiptBlobs);
 }
 
-export function recoveredProverReceipt(entries: readonly ControllerEvent[], identityValue: ProofIdentity, blobs?: ReceiptBlobs): Buffer | null {
+/** Read the metadata and bytes from the same authenticated blob retrieval. */
+export function recoveredProof(entries: readonly ControllerEvent[], identityValue: ProofIdentity, blobs?: ReceiptBlobs) {
   const parts: Buffer[] = [];
   const state = readState(entries, proofIdentity(identityValue), blobs, parts);
-  return state.receipt ? Buffer.concat(parts) : null;
+  return { state, bytes: state.receipt ? Buffer.concat(parts) : null };
+}
+
+export function recoveredProverReceipt(entries: readonly ControllerEvent[], identityValue: ProofIdentity, blobs?: ReceiptBlobs): Buffer | null {
+  return recoveredProof(entries, identityValue, blobs).bytes;
 }
 
 export function recordedProofIdentity(entries: readonly ControllerEvent[], selector: Pick<ProofIdentity, "space" | "commitment" | "kind">): ProofIdentity | null {

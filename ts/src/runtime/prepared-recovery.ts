@@ -12,6 +12,7 @@ import { preparationHistory } from "../controller/preparation-history.ts";
 import { PreparationReadback } from "../controller/preparation-readback.ts";
 import { provingPipelineFact } from "../controller/preparation-facts.ts";
 import { httpPreparationNative } from "../controller/preparation-adapters.ts";
+import { pendingPipeline, pendingProof } from "../controller/pending-proof.ts";
 import { requireAppliedProof } from "../controller/batch-prover.ts";
 import type { ProofReadback } from "../controller/prover-http.ts";
 
@@ -20,7 +21,7 @@ function check(ok: unknown): asserts ok {
 }
 
 export function missingEntry(b: Batch, input: RecoveryInventory) {
-  return (b.state === "proved" || b.state === "checkpointed") &&
+  return (b.state === "committed_local" || b.state === "proved" || b.state === "checkpointed") &&
     !input.entries.some(e => e.entry === b.entry_key);
 }
 
@@ -28,7 +29,9 @@ export function missingEntry(b: Batch, input: RecoveryInventory) {
  * Replay every transition through the current head, including abandoned intents. */
 export function preparedHistory(b: Batch, input: RecoveryInventory, history: readonly ControllerEvent[],
     snapshot: PreparedBinding["snapshot"]) {
-  check(b.root && (b.state === "proved" || b.state === "checkpointed") && missingEntry(b, input));
+  const proving = b.state === "committed_local";
+  check(b.root && (b.state === "committed_local" || b.state === "proved" || b.state === "checkpointed") && missingEntry(b, input));
+  if (proving) check(b.prior_root && !b.entry_key && /^[0-9]+-prove-[0-9a-f]{64}$/.test(snapshot.name));
   check(snapshot.controller > 0 && snapshot.controller <= history.length && snapshot.store > 0 &&
     snapshot.store <= input.sequence && input.closures && input.pending?.length === 0);
   const phases = ["frozen", "staged", "committed_local", "proved", "checkpointed"];
@@ -65,7 +68,8 @@ export function preparedHistory(b: Batch, input: RecoveryInventory, history: rea
   check(phases[phase] === b.state && key === b.entry_key);
   const prefix = history.slice(0, snapshot.controller);
   const saved = latest(prefix).get(b.bid);
-  check(saved && (saved.state === "proved" || saved.state === "checkpointed") && sameIdentity(b, saved));
+  check(saved && sameIdentity(b, saved) && (proving ? saved.state === "committed_local" :
+    saved.state === "proved" || saved.state === "checkpointed"));
   const all = [...latest(history).values()];
   const prior = all.filter(row => row.bid !== b.bid);
   for (const row of prior) {
@@ -96,7 +100,13 @@ export function preparedHistory(b: Batch, input: RecoveryInventory, history: rea
 export function preparedPipeline(p: PreparedBinding, raw: unknown) {
   const fact = provingPipelineFact(raw);
   check(fact.root === p.root && fact.commitmentIdx === p.index && (p.index === 0) === (p.priorRoot === null) &&
-    fact.txid === null && fact.pending && fact.pendingProofs === 0 && fact.provingJobActive === false &&
+    fact.txid === null && fact.pending);
+  if (p.proving) {
+    check(p.state === "committed_local");
+    pendingPipeline(fact, p.index, p.proving.kind);
+    return fact;
+  }
+  check(p.state !== "committed_local" && fact.pendingProofs === 0 && fact.provingJobActive === false &&
     fact.proverConfigured === false && fact.proofIndex === null && fact.proofTotal === null &&
     (fact.steps.proving === "complete" || (p.index === 0 && fact.steps.proving === "skipped")));
   return fact;
@@ -130,7 +140,8 @@ export function snapshotCommitment(data: string, p: PreparedBinding, input: Reco
 }
 
 export async function inspectPrepared(b: Batch, input: RecoveryInventory, history: readonly ControllerEvent[],
-    snapshot: PreparedBinding["snapshot"], url: string, journal: ControllerJournal, data: string, saved: ProofReadback, live: ProofReadback) {
+    snapshot: PreparedBinding["snapshot"], url: string, journal: ControllerJournal, data: string, saved: ProofReadback,
+    live: ProofReadback, liveData: string) {
   const identity = preparedHistory(b, input, history, snapshot);
   const native = httpPreparationNative(url);
   const reader = new PreparationReadback({ native, chainRoot: () => Effect.succeed(b.prior_root) });
@@ -140,8 +151,16 @@ export async function inspectPrepared(b: Batch, input: RecoveryInventory, histor
   const read = await Effect.runPromise(reader.committed(b, members, identity.root, before.commitmentIdx));
   check(read.commitmentIdx === before.commitmentIdx);
   const p = { ...identity, index:read.commitmentIdx };
-  const fact = preparedPipeline(p, await Effect.runPromise(native.pipeline(b.space)));
   snapshotCommitment(data, p, input);
+  const raw = await Effect.runPromise(native.pipeline(b.space));
+  if (b.state === "committed_local") {
+    snapshotCommitment(liveData, p, input);
+    const proving = await pendingProof(b, provingPipelineFact(raw), history, snapshot, journal, live, saved);
+    const observed = { ...p, proving };
+    preparedPipeline(observed, await Effect.runPromise(native.pipeline(b.space)));
+    return observed;
+  }
+  const fact = preparedPipeline(p, raw);
   requireAppliedProof(b, fact, journal, saved, history.slice(0, snapshot.controller));
   requireAppliedProof(b, fact, journal, live, history);
   return p;

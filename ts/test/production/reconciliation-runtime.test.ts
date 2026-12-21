@@ -1210,3 +1210,79 @@ test("O219: the offline CLI reports interruption and a fresh invocation can reco
   const result = JSON.parse((await cli(args)).stdout);
   assert(result.ready && result.sales_paused && result.acknowledged);
 });
+
+import { proofReadback as readProofState } from "../../src/controller/prover-http.ts";
+
+test("O222: the pending step and fold require matching receipt columns at the native head in the live WAL", (t) => {
+  const { root } = fixture(t), space = "@space", dir = join(root, space);
+  mkdirSync(dir);
+  const db = new DatabaseSync(join(dir,"subs.db"));
+  t.after(() => db.close());
+  db.exec("pragma journal_mode=wal; pragma wal_autocheckpoint=0; " +
+    "create table commitments(id,idx,root,prev_root,commit_txid,step_receipt_id,aggregate_receipt_id); " +
+    "create table receipts(id,kind,data)");
+  const endpoint = "https://provider.invalid", commitment = "2".repeat(64), previous = "1".repeat(64);
+  const read = readProofState({endpoint,token_file:"/unused",auth:"bearer",jobIdFormat:"input-sha256",verifier:"/unused"},root);
+  const step = {endpoint,space,commitment,kind:"step" as const,inputDigest:"4".repeat(64),
+    billing:{bid:"b2",id:"0200000000000000",index:2,previous,initial:previous}};
+  const fold = {...step,kind:"fold" as const};
+  db.prepare("insert into commitments values(2,2,?,?,null,null,null)").run(commitment,previous);
+  assert(read.pending!(step));
+  assert(!read.pending!(fold));
+  const bytes = Buffer.from("saved step");
+  db.prepare("insert into receipts values(1,'step',?)").run(bytes);
+  db.exec("update commitments set step_receipt_id=1");
+  assert(!read.pending!(step));
+  assert(read.pending!(fold) && read.applied(step,bytes));
+  db.exec("insert into commitments values(7,2,'another','previous',null,null,null)");
+  assert(!read.pending!(fold) && !read.applied(step,bytes));
+  db.exec("delete from commitments where id=7");
+  assert(!read.pending!({...fold,billing:{...fold.billing,id:"0300000000000000"}}));
+  assert(!read.pending!({...fold,billing:{...fold.billing,index:1}}));
+  assert(!read.pending!({...fold,commitment:previous}));
+  db.exec("update receipts set data=x'01'");
+  assert(!read.applied(step,bytes));
+  db.exec("update commitments set aggregate_receipt_id=2");
+  assert(!read.pending!(step) && !read.pending!(fold));
+  db.exec("update commitments set aggregate_receipt_id=null,commit_txid='sent'");
+  assert(!read.pending!(fold));
+  db.exec("update commitments set commit_txid=null;insert into commitments values(3,3,null,null,null,null,null)");
+  assert(!read.pending!(fold));
+});
+
+test("O223: the store rejects mismatched proof snapshot fields and a pending proof disguised as a completed preparation", () => {
+  const f = preparedFixture("proved");
+  f.b.prior_root = "1".repeat(64);
+  f.b.state = "committed_local";
+  f.history.pop();
+  for (const e of f.history) if (e.kind === "batch") Object.assign(e.batch!,{prior_root:f.b.prior_root});
+  const inputDigest = "a".repeat(64);
+  f.snapshot.name = "123-prove-"+inputDigest;
+  f.snapshot.controller = f.history.length;
+  const s = f.observe();
+  s.version = 3;
+  const p = s.prepared;
+  p.proving = {kind:"step",operation:"3".repeat(64),inputDigest,jobId:inputDigest,nativeId:"0200000000000000",
+    stepDigest:null,receiptDigest:null};
+  f.validate(s);
+  const raw = {has_pending:true,root:p.root,commitment_idx:1,txid:null,staged_count:0,prover_configured:false,
+    proof_index:1,proof_total:1,pending_proofs:1,proving_job_active:false,
+    steps:{local:"complete",proving:"in_progress",broadcast:"pending",confirmed:"pending",finalized:"pending",published:"pending"}};
+  preparedPipeline(p,raw);
+  for (const mismatch of [{proof_index:2},{proving_job_active:true},{prover_configured:true},
+    {pending_proofs:0},{steps:{...raw.steps,proving:"complete"}}]) assert.throws(()=>preparedPipeline(p,{...raw,...mismatch}));
+  assert.throws(()=>f.validate({...s,version:2}));
+  for (const change of [{proving:undefined},{state:"proved"},{entryKey:"8".repeat(32)},{priorRoot:null},{index:0},
+    {snapshot:{...p.snapshot,name:"123-checkpoint"}},{snapshot:{...p.snapshot,controller:20}}]) {
+    const test = structuredClone(s);
+    Object.assign(test.prepared,change);
+    assert.throws(()=>f.validate(test));
+  }
+  for (const change of [{nativeId:"1"},{operation:null},{inputDigest:"8".repeat(64)},{jobId:"8".repeat(64)},
+    {jobId:null,receiptDigest:"1".repeat(64)},{kind:"fold",stepDigest:"4".repeat(64)},{stepDigest:inputDigest},
+    {extra:true}]) {
+    const test = structuredClone(s);
+    Object.assign(test.prepared.proving!,change);
+    assert.throws(()=>f.validate(test));
+  }
+});

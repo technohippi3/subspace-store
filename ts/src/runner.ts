@@ -1088,7 +1088,7 @@ function createLazyHostController(checked: HostConfig, store: RunnerStorePeer): 
       cachedRecovery = new RecoveryHostController({
         databasePath: controllerDbPath,
         journal: makeJournal(),
-        ...(checked.prover && { proofReadback: proofReadback(checked.prover, checked.subs.data_dir) }),
+        ...(checked.prover && { proofReadback: proofReadback(checked.prover, checked.subs.data_dir, checked.subs.url) }),
         store: {
           boundEntries: store.boundEntries === true,
           ordersMap: () => readStoreOrders(),

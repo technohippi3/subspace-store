@@ -290,7 +290,7 @@ export async function recover(
               if (reconcileResult.prepared_pending === true) {
                 const proof = lifecycle(value, release, "controllerReadiness");
                 requirePausedPrepared(reconcileResult, live, receipt.reviewCount, proof);
-                readyReport = { ...live, productionReady: false, preparedPending: true };
+                readyReport = { ...live, productionReady: false, preparedPending: true, proving: proof.prepared.proving === true };
               } else if (!blocked && reconcileResult.restored_delivery_hash === undefined) {
                 readyReport = await liveReady(value, release, receipt.reviewCount);
               } else {
@@ -330,7 +330,7 @@ export async function recover(
         return {
           ok: true,
           ready: !readyReport.issuancePending && !readyReport.preparedPending,
-          ...(readyReport.preparedPending && { diagnostic: "prepared-pending", reviewRequired: true }),
+          ...(readyReport.preparedPending && { diagnostic: readyReport.proving ? "proving-pending" : "prepared-pending", reviewRequired: true }),
           ...(readyReport.issuancePending && { diagnostic: readyReport.deliveryReview ? "delivery-review" : "issuance-pending", reviewRequired: true }),
           paused: true,
           release: receipt.release,

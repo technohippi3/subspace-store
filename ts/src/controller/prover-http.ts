@@ -59,6 +59,15 @@ async function request(url: string, maximum: number, body?: Buffer, auth?: strin
   return Buffer.concat(chunks);
 }
 
+/** Native-only request export. It has no provider credential or write port. */
+export async function nextProof(subs: string, space: string): Promise<Buffer | null> {
+  const url = subs.replace(/\/$/, "") + "/spaces/" + encodeURIComponent(space) + "/proving/next";
+  const raw = await request(url, 7_000_001);
+  if (raw?.length === 1 && raw[0] === 0) return null;
+  if (!raw || raw[0] !== 1 || raw.length < 2) refuse("invalid next proof option", "invalid");
+  return raw.subarray(1);
+}
+
 export function httpBatchProver(config: BatchProverConfig, subs: string, controller: string, data: string): BatchProver {
   const reader = proofReadback(config, data);
   const { endpoint } = reader;
@@ -79,12 +88,7 @@ export function httpBatchProver(config: BatchProverConfig, subs: string, control
       },
       receipt: id => request(endpoint + "/jobs/" + encodeURIComponent(id) + "/receipt", limit - 9, undefined, token, 200, true),
     },
-    async next(space) {
-      const raw = await request(native(space) + "/proving/next", 7_000_001);
-      if (raw?.length === 1 && raw[0] === 0) return null;
-      if (!raw || raw[0] !== 1 || raw.length < 2) refuse("invalid next proof option", "invalid");
-      return raw.subarray(1);
-    },
+    next: space => nextProof(subs, space),
     async fulfill(space, body) {
       if (body.length <= 9 || body.length > limit) refuse("invalid proof fulfillment size", "invalid");
       const raw = await request(native(space) + "/proving/fulfill", 65536, body);
@@ -93,46 +97,69 @@ export function httpBatchProver(config: BatchProverConfig, subs: string, control
   };
 }
 
-export type ProofReadback = Pick<BatchProver, "endpoint" | "applied" | "verify">;
+export type ProofReadback = Pick<BatchProver, "endpoint" | "applied" | "verify"> & {
+  next?: BatchProver["next"];
+  pending?: (identity: ProofIdentity) => boolean;
+};
 
 /** No provider token, job API or native write port is needed during recovery. */
-export function proofReadback(config: BatchProverConfig, data: string): ProofReadback {
+export function proofReadback(config: BatchProverConfig, data: string, subs?: string): ProofReadback {
   if (!validProver(config)) refuse("invalid controller prover configuration", "invalid");
   return {
     endpoint: new URL(config.endpoint).origin,
-    applied(identity, receipt) {
-      // At the pin only a fold updates chain.tip_receipt_id. A drained
-      // queue alone cannot prove what was attached to this commitment.
-      const fields = identity.billing as Record<string, string>;
-      if (!/^@[a-z0-9][a-z0-9-]{0,62}$/.test(identity.space) ||
-          !/^[0-9a-f]{16}$/.test(fields.id ?? "")) return false;
-      const dir = join(data, identity.space), file = join(dir, "subs.db");
-      if (!lstatSync(data).isDirectory() || !lstatSync(dir).isDirectory()) return false;
-      const stat = lstatSync(file);
-      if (!stat.isFile() || stat.nlink !== 1) return false;
-      const db = new DatabaseSync(file, { readOnly: true });
-      try {
-        db.exec("pragma query_only=on; pragma trusted_schema=off");
-        const column = identity.kind === "fold" ? "aggregate_receipt_id" : "step_receipt_id";
-        const row = db.prepare(`select 1 from commitments c join receipts r on r.id=c.${column}
-          where c.id=? and c.idx=? and c.root=? and c.prev_root=? and c.commit_txid is null
-          and c.idx=(select max(idx) from commitments) and r.kind=? and r.data=?`)
-          .get(Buffer.from(fields.id!, "hex").readBigInt64LE(), Number(fields.index),
-            identity.commitment, fields.previous!, identity.kind, receipt);
-        const current = lstatSync(file);
-        return !!row && current.dev === stat.dev && current.ino === stat.ino;
-      } finally { db.close(); }
-    },
-    verify(kind, initial, root, receipt) {
-      const result = spawnSync(config.verifier, ["proof", kind, initial, root], {
-        input: receipt, timeout: 30_000, maxBuffer: 65536, env: { PATH: "/usr/bin:/bin" },
-      });
-      if (result.error || result.status !== 0) refuse("proof receipt did not verify", "invalid");
-      const row = JSON.parse(result.stdout.toString());
-      if (row.kind !== kind || row.initial !== initial || row.root !== root ||
-          typeof row.commitment !== "string" || !/^[0-9a-f]{322}$/.test(row.commitment))
-        refuse("invalid verified proof journal", "invalid");
-      return Buffer.from(row.commitment, "hex");
-    },
+    ...(subs && {next: (space: string) => nextProof(subs, space)}),
+    pending: identity => nativeReceipt(data, identity),
+    applied: (identity, receipt) => nativeReceipt(data, identity, receipt),
+    verify: verifyReceipt(config),
+  };
+}
+
+// At the pin only a fold updates chain.tip_receipt_id. A drained queue
+// cannot establish what was attached, or what is still missing.
+function nativeReceipt(data: string, identity: ProofIdentity, receipt?: Buffer): boolean {
+  const fields = identity.billing as Record<string, string>;
+  if (!/^@[a-z0-9][a-z0-9-]{0,62}$/.test(identity.space) ||
+      !/^[0-9a-f]{16}$/.test(fields.id ?? "")) return false;
+  const dir = join(data, identity.space), file = join(dir, "subs.db");
+  if (!lstatSync(data).isDirectory() || !lstatSync(dir).isDirectory()) return false;
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1) return false;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("pragma query_only=on; pragma trusted_schema=off");
+    const id = Buffer.from(fields.id!, "hex").readBigInt64LE();
+    if (!receipt) {
+      const row = db.prepare(`select step_receipt_id,aggregate_receipt_id from commitments
+        where id=? and idx=? and root=? and prev_root=? and commit_txid is null
+        and idx=(select max(idx) from commitments)
+        and (select count(*) from commitments where idx=(select max(idx) from commitments))=1`).get(id, Number(fields.index), identity.commitment, fields.previous!);
+      const current = lstatSync(file);
+      return current.dev === stat.dev && current.ino === stat.ino && row?.aggregate_receipt_id === null &&
+        (identity.kind === "step" ? row.step_receipt_id === null : row.step_receipt_id !== null);
+    }
+    const column = identity.kind === "fold" ? "aggregate_receipt_id" : "step_receipt_id";
+    const row = db.prepare(`select 1 from commitments c join receipts r on r.id=c.${column}
+      where c.id=? and c.idx=? and c.root=? and c.prev_root=? and c.commit_txid is null
+      and c.idx=(select max(idx) from commitments)
+      and (select count(*) from commitments where idx=(select max(idx) from commitments))=1
+      and r.kind=? and r.data=?`)
+      .get(id, Number(fields.index),
+        identity.commitment, fields.previous!, identity.kind, receipt);
+    const current = lstatSync(file);
+    return !!row && current.dev === stat.dev && current.ino === stat.ino;
+  } finally { db.close(); }
+}
+
+function verifyReceipt(config: BatchProverConfig): BatchProver["verify"] {
+  return (kind, initial, root, receipt) => {
+    const result = spawnSync(config.verifier, ["proof", kind, initial, root], {
+      input: receipt, timeout: 30_000, maxBuffer: 65536, env: { PATH: "/usr/bin:/bin" },
+    });
+    if (result.error || result.status !== 0) refuse("proof receipt did not verify", "invalid");
+    const row = JSON.parse(result.stdout.toString());
+    if (row.kind !== kind || row.initial !== initial || row.root !== root ||
+        typeof row.commitment !== "string" || !/^[0-9a-f]{322}$/.test(row.commitment))
+      refuse("invalid verified proof journal", "invalid");
+    return Buffer.from(row.commitment, "hex");
   };
 }

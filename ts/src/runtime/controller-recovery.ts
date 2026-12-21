@@ -6,7 +6,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeS
 import { DatabaseSync } from "node:sqlite";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { requireRecoveryInventory } from "../controller/proof-recovery.ts";
+import { requirePreparationInventory, requireRecoveryInventory, requireRecoveryProof } from "../controller/proof-recovery.ts";
 import { proofReadback, validProver, type BatchProverConfig } from "../controller/prover-http.ts";
 import { BatchDatabase } from "../controller/database.ts";
 import { FileControllerJournal, RemoteControllerJournal, journalEvidence, latest, type ControllerJournal } from "../controller/journal.ts";
@@ -603,7 +603,7 @@ export async function boundStatement(
   if (end.bestblockhash !== inventory.tipHash || spacedTip.hash !== inventory.tipHash) fail("recovery chain changed; retry");
   const base = { store: inventory.store, sourceSequence: inventory.sourceSequence, sequence: inventory.sequence,
     tipHeight: inventory.tipHeight, tipHash: inventory.tipHash, entries: rows, spaces };
-  return prepared ? { ...base, version: 2, prepared, closures: inventory.closures! } : { ...base, version: 1 };
+  return prepared ? { ...base, version: prepared.proving ? 3 : 2, prepared, closures: inventory.closures! } : { ...base, version: 1 };
 }
 
 async function fenceStopped(host: RunnerHost): Promise<void> {
@@ -702,30 +702,46 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
       await startFenced(host);
       await requireNetworks(host, inventory, true, clients);
     }
-    const reader = host.prover ? proofReadback(host.prover, host.subs.data_dir) : undefined;
+    const reader = host.prover ? proofReadback(host.prover, host.subs.data_dir, host.subs.url) : undefined;
+    const candidate = db.batches().find(b => missingEntry(b, inventory));
+    const pipeline = (space: string) => hostSubsGet(host, `/spaces/${encodeURIComponent(space)}/pipeline`);
+    // This exception is local to replacement. Every other batch, including
+    // retired work, still needs complete proof history on both passes.
     const checkProofs = async (allowInterruptedSend: boolean) => {
       const history = requireLatestJournaledBatchState(db, journal, { allowInterruptedSend });
-      await requireRecoveryInventory(history, db.batches(), journal, reader,
-        space => hostSubsGet(host, `/spaces/${encodeURIComponent(space)}/pipeline`));
+      const batches = db.batches();
+      if (candidate?.state === "committed_local" && replacement && reader && command) {
+        requirePreparationInventory(history, batches);
+        for (const b of batches) if (b.bid !== candidate.bid)
+          await requireRecoveryProof(b, history, journal, reader, pipeline);
+      } else await requireRecoveryInventory(history, batches, journal, reader, pipeline);
       return journalEvidence(history);
     };
     const before = await checkProofs(true);
-    const candidate = db.batches().find(b => missingEntry(b, inventory));
     let prepared: PreparedBinding | undefined;
+    let recheck: (() => Promise<PreparedBinding>) | undefined;
     if (candidate && replacement && command && reader && host.prover) {
       const history = requireLatestJournaledBatchState(db, journal);
       selected ??= await selectSnapshot(host, null, command, inventory, history.length, stages);
       const { directory, validated } = selected;
       if (selected.prefix?.sha256 !== journalEvidence(history, validated.controllerPosition).sha256)
         fail("coordinated snapshot controller prefix changed");
-      const snapshot = { name: validated.name, digest: sha256(readFileSync(join(directory, "manifest.json"))),
+      const manifest = readFileSync(join(directory, "manifest.json"));
+      const snapshot = { name: validated.name, digest: sha256(manifest),
         controller: validated.controllerPosition, store: validated.storePosition };
-      prepared = await inspectPrepared(candidate, inventory, history, snapshot, host.subs.url, journal,
-        join(directory, "subs"), proofReadback(host.prover, join(directory, "subs")), reader);
+      if (candidate.state === "committed_local" &&
+          JSON.parse(manifest.toString()).label !== snapshot.name.slice(snapshot.name.indexOf("-") + 1))
+        fail("proof snapshot label changed");
+      const data = join(directory, "subs"), saved = proofReadback(host.prover, data);
+      const inspect = () => inspectPrepared(candidate, inventory, history, snapshot, host.subs.url, journal,
+        data, saved, reader, host.subs.data_dir);
+      prepared = await inspect();
       if (prepared.prefix.sha256 !== before.sha256) fail("controller prefix changed while inspecting preparation");
+      if (prepared.proving) recheck = inspect;
     } else await reconcileBound(host, inventory, db, journal, clients);
     await requireNetworks(host, inventory, true, clients);
     const statement = await boundStatement(host, inventory, db, journal, clients, undefined, prepared);
+    if (recheck && proofHash(await recheck()) !== proofHash(prepared)) fail("pending proof changed during recovery");
     const validated = await checkProofs(false);
     const proof = proofHash(statement);
     if (prepared) {
@@ -751,7 +767,7 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
 /** Only the store that confirmed both journals may finish the prepared replay. */
 export function completePreparedReplay(file: string, runtime: RuntimeConfig, receipt: ControllerReceipt) {
   const host = readHost(file, runtime), backend = host.recovery_backend;
-  if (!backend || !replacingHost(runtime.maintenanceLock) || receipt.statement.version !== 2)
+  if (!backend || !replacingHost(runtime.maintenanceLock) || receipt.statement.version === 1)
     throw Error("prepared completion requires installed recovery");
   const journal = new RemoteControllerJournal(new RecoveryCommand(backend.node, backend.client, backend.config));
   const db = new BatchDatabase(join(host.controller.dir, "controller.db"));

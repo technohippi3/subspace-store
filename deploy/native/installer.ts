@@ -145,7 +145,7 @@ export async function liveReady(
     "replacement-not-ready",
   );
   const proof = lifecycle(value, release, "controllerReadiness");
-  requireCondition(proof.preparationActive !== true && proof.diagnostic !== "prepared-pending", "maintenance-blocked");
+  requireCondition(proof.preparationActive !== true && proof.diagnostic !== "prepared-pending" && proof.diagnostic !== "proving-pending", "maintenance-blocked");
   return {
     ...report,
     productionReady: proof.productionReady ?? true,
@@ -207,13 +207,13 @@ export async function status(value: Record<string, any>): Promise<Record<string,
     return {
       ok: true,
       ready:
-        proof.preparationActive !== true && proof.diagnostic !== "prepared-pending" && Boolean(report.acknowledged) &&
+        proof.preparationActive !== true && proof.diagnostic !== "prepared-pending" && proof.diagnostic !== "proving-pending" && Boolean(report.acknowledged) &&
         report.chain !== null &&
         (report.blockers as { kind: string }[]).every(b => b.kind === "admission_open"),
       paused: report.paused,
       release: receipt.release,
       manifestDigest: receipt.manifestDigest,
-      ...((proof.diagnostic === "prepared-pending" || proof.diagnostic === "delivery-review") &&
+      ...((proof.diagnostic === "prepared-pending" || proof.diagnostic === "proving-pending" || proof.diagnostic === "delivery-review") &&
         { diagnostic: proof.diagnostic, reviewRequired: true }),
       productionReady: proof.productionReady ?? true,
       waitingSellerSetup: proof.waitingSellerSetup ?? false,

@@ -24,6 +24,7 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O212 | Keep an exact prepared replacement paused before the first store entry. Block ordinary updates and early readiness. | Recovery model, installer evidence checks and the installed application VM through retry and later attended issue |
 | O206 | Only attended replacement can keep the store running paused for exactly matched, mined issuance. Missing, stale or ambiguous evidence and every other blocker refuse this path. | TypeScript recovery model, production receipt tests and installed application VM |
 | O218 | Limit stdout independently of the databases, WAL files and snapshots the command or its descendants write. Reject failed, oversized or timed-out replies. | CLI store restore and installed VM native snapshot restore above 4 MiB, plus real child output boundary tests |
+| O224 | Only an exact replacement proof with a single pending job permits paused attended continuation. Keep readiness, planned update and admission blocked. | Model, controller report and installed evidence checks |
 | O219 | Keep exclusive updater ownership through the offline worker. Stop the service and descendants on timeout or loss of its main process. Retain application ownership while controller work is still running after cancellation. | Installed systemd service expiry, parent loss, lock contention and delayed controller RPC tests |
 
 New public installation and release directories have mode 0755 regardless of
@@ -99,6 +100,15 @@ controller operation or independent verification has settled. An interrupted
 offline CLI command without a result exits unsuccessfully. A retry
 must inspect durable state again. Checkpoint uploads made by the updater
 outside these workers retain their separate command limits.
+
+When the sole outstanding controller condition is the specific waiting
+proof in a freshly acknowledged version 3 replacement statement, verify
+that proof, both positions and the exact store blockers before reporting
+`proving-pending`. Allow only the same verified restored deliveries as
+for a prepared replacement. Keep both readiness flags false, admission
+paused and review required. Any other waiting or paused work refuses.
+Once attended continuation changes the journal, the old statement cannot
+authorize another completion. Ordinary preparation still blocks updates.
 
 The fixture retains a month of legacy empty tip writes even when the
 current store would coalesce them. Measure that workload and a newly

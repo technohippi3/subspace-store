@@ -5,8 +5,17 @@ import { fail, whole } from "./records.ts";
 import { fields, hash, canonical, type RecoveryInventory, type RecoveryStatement } from "./reconciliation-records.ts";
 
 export interface ClosureBinding { entry: string; space: string; root: string; oids: string[] }
+export interface ProvingObservation {
+  kind: "step" | "fold";
+  nativeId: string;
+  operation: string;
+  inputDigest: string;
+  stepDigest: string | null;
+  jobId: string | null;
+  receiptDigest: string | null;
+}
 export interface PreparedBinding {
-  bid: string; state: "proved" | "checkpointed"; space: string; root: string; priorRoot: string | null;
+  bid: string; state: "committed_local" | "proved" | "checkpointed"; proving?: ProvingObservation; space: string; root: string; priorRoot: string | null;
   oids: string[]; digest: string; entryKey: string | null; index: number;
   snapshot: { name: string; digest: string; store: number; controller: number };
   prefix: { sequence: number; sha256: string };
@@ -39,14 +48,15 @@ export function preparedMembers(p: Pick<PreparedBinding, "space" | "oids" | "dig
 /** Validate an installed single-space preparation independently of the controller DB. */
 export function preparedStatement(v: Record<string, unknown>, input: RecoveryInventory, position: number): PreparedBinding {
   const raw = v.prepared;
-  fields(raw, "bid,state,space,root,priorRoot,oids,digest,entryKey,index,snapshot,prefix");
+  const proving = v.version === 3;
+  fields(raw, "bid,state,space,root,priorRoot,oids,digest,entryKey,index,snapshot,prefix" + (proving ? ",proving" : ""));
   fields(raw.snapshot, "name,digest,store,controller");
   fields(raw.prefix, "sequence,sha256");
   hash(raw.root); hash(raw.digest); hash(raw.snapshot.digest); hash(raw.prefix.sha256);
   if (raw.priorRoot !== null) hash(raw.priorRoot);
   whole(raw.index); whole(raw.snapshot.store, 1); whole(raw.snapshot.controller, 1); whole(raw.prefix.sequence, 1);
   if (typeof raw.bid !== "string" || !/^b[1-9][0-9]*$/.test(raw.bid) ||
-      (raw.state !== "proved" && raw.state !== "checkpointed") ||
+      (proving ? raw.state !== "committed_local" : raw.state !== "proved" && raw.state !== "checkpointed") ||
       (raw.entryKey !== null && (raw.state !== "checkpointed" || typeof raw.entryKey !== "string" || !/^[0-9a-f]{32}$/.test(raw.entryKey))) ||
       input.spaces.length !== 1 || input.spaces[0] !== raw.space || raw.priorRoot === raw.root ||
       (raw.index === 0) !== (raw.priorRoot === null) || raw.index > 100000 ||
@@ -54,6 +64,19 @@ export function preparedStatement(v: Record<string, unknown>, input: RecoveryInv
       raw.snapshot.store > input.sequence || raw.snapshot.controller > raw.prefix.sequence ||
       raw.prefix.sequence + 1 !== position || !input.closures || input.pending?.length !== 0 || input.preparedBlocked !== false ||
       canonical(v.closures) !== canonical(input.closures)) fail("invalid prepared recovery statement");
+  if (proving) {
+    const j = raw.proving;
+    fields(j, "kind,nativeId,operation,inputDigest,stepDigest,jobId,receiptDigest");
+    hash(j.operation); hash(j.inputDigest);
+    if (j.stepDigest !== null) hash(j.stepDigest);
+    if (j.receiptDigest !== null) hash(j.receiptDigest);
+    if (raw.index < 1 || raw.entryKey !== null || raw.priorRoot === null ||
+        !/^[0-9]+-prove-[0-9a-f]{64}$/.test(raw.snapshot.name) || !raw.snapshot.name.endsWith("-" + j.inputDigest) ||
+        typeof j.nativeId !== "string" || !/^[0-9a-f]{16}$/.test(j.nativeId) ||
+        (j.kind === "step" ? j.stepDigest !== null : j.kind !== "fold" || raw.index < 2 || j.stepDigest === null) ||
+        (j.jobId === null ? j.receiptDigest !== null : j.jobId !== j.inputDigest))
+      fail("invalid proof snapshot evidence");
+  }
   const p = raw as unknown as PreparedBinding;
   const handles = new Set(preparedMembers(p, input).map(o => o.name));
   for (const e of [...input.entries, ...input.closures]) {

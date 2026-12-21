@@ -128,11 +128,10 @@ Cached releases and attended recovery now require the complete authenticated
 file set. Unexpected code, bytecode caches, empty directories, links or unsafe
 permissions refuse before payload execution. The installer does not delete
 these additions or repair their permissions. Preserve the suspect cache for
-inspection and restage the authenticated artifact through attended maintenance;
-do not edit its manifest or receipt to bless it. For direct root invocation of
-payload Python outside the installer and managed services, use
-`sudo env PYTHONDONTWRITEBYTECODE=1 python3` so child Python processes inherit
-the same rule. The shipped lifecycle and service commands already set it.
+inspection and restage the authenticated artifact through attended maintenance.
+Do not edit its manifest or receipt to bless it. The current pilot payload
+uses the bundled Node executable. The historical Python baseline and test
+harness stay on the development side of the release boundary.
 
 Treat an upstream restart or cookie rotation as attended maintenance. Pause
 admission and inspect reported blockers before a planned restart. Once Core,
@@ -153,6 +152,58 @@ add `--attended-credentials`. Both the independent decryption key and storage
 credentials are required. Successful recovery starts paused; unknown armed
 transactions retain quarantine. Inspect diagnostics instead of clearing flags,
 latches or ownership files by hand.
+
+## Attend a recovered preparation
+
+Keep admission paused and the old host fenced. Check the exact signed
+release, installation ID and acknowledged recovery result. A changed tip
+can require another recovery run. A result of `prepared-pending` or
+`proving-pending` leaves both readiness flags false. Review each restored
+delivery on the paused store. Reverify the certificate and resolve the
+matching incident together. Preserve the original fulfillment.
+
+For the normal maintenance credential source, use the installed runner
+as root from the release's TypeScript directory. Run these commands only
+on the selected replacement. Keep the output private. The runner takes
+the shared installation lock and the native fence checks the parent
+process, working directory and bundled executable. Do not run an update,
+another runner or another recovery at the same time.
+
+```sh
+run_installed_subspace_runner() {
+  sudo systemctl start "subspace-secrets-${installation_id}-maintenance.service" || return
+  sudo /bin/sh -eu -c '
+    current=$1
+    config=$2
+    shift 2
+    cd "$current/app/ts"
+    exec "$current/bin/node" src/runner.ts "$config" "$@"
+  ' runner "/opt/subspace-store/$installation_id/current" "/etc/subspace-store/$installation_id/runner.json" "$@"
+}
+run_installed_subspace_runner status
+```
+
+For `proving-pending`, require the matching `committed_local` batch and
+one `proving_pending` wait in the preparation report. For a recovered
+`proved` batch, continuation takes the final checkpoint. An already
+`checkpointed` batch needs no new proof. Confirm the exact batch ID,
+provider authorization and remaining budget before continuing. The
+command can start a new billable step or fold if none was dispatched.
+
+```sh
+run_installed_subspace_runner continue "$batch_id" --confirm "$batch_id"
+```
+
+An accepted job is polled by its original ID. A saved receipt is verified
+locally. Continuation runs outside the offline recovery service and can
+stop and restart the native service during a checkpoint. Keep the session
+attached. If it is interrupted, inspect status and the two journals again.
+The replacement diagnostic expires when the controller journal advances.
+An unavailable job, interrupted provider effect or lost fulfillment
+requires investigation. Never retry a consuming request by hand. A
+checkpoint grants no permission to issue or reopen sales.
+
+## Alchemy
 
 Run the pinned Alchemy CLI from a private operator directory. Supply the opaque
 references defined in `alchemy/alchemy.run.ts`, plus SUBSPACE_DEPLOY_CONFIG and
