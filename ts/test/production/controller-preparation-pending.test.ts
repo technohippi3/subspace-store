@@ -6,7 +6,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { httpBatchProver, validProver, type BatchProver } from "../../src/controller/prover-http.ts";
 import { advanceProof, proofOutstanding, requireAppliedProof } from "../../src/controller/batch-prover.ts";
-import type { ControllerEvent, ReceiptBlobs } from "../../src/controller/journal.ts";
+import type { CheckpointPorts } from "../../src/controller/ports.ts";
+import { journalEvidence, type ControllerEvent, type ReceiptBlobs } from "../../src/controller/journal.ts";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { HttpRegistry } from "../../src/controller/registry-client.ts";
@@ -239,7 +240,7 @@ interface PreparedStep {
 }
 
 async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unverified" | "before",
-  inspect?: (step: PreparedStep) => Promise<void>) {
+  inspect?: (step: PreparedStep) => Promise<void>, snapshotFault?: "missing" | "position" | "input" | "prefix") {
   await withPreparation(t, async (k, f, native) => {
     const state = readNative(f.root), space = state.spaces["@space"]!, prior = "b".repeat(64);
     space.root = space.chain = prior; space.txid = "c".repeat(64); space.idx = 0;
@@ -251,11 +252,12 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
     };
     Object.assign(k.journal, { receiptBlobs });
     let root = "", submissions = 0, reads = 0, writes = 0, applied = false, matches = false;
-    let configured = true, wrongRoot = true, verifierDown = false;
+    let configured = true, wrongRoot = true, verifierDown = false, copies = 0;
     const prover: BatchProver = {
       endpoint: "https://provider.invalid", lock: join(f.root, "billing.lock"),
       provider: {
         async submit(input, identity) {
+          assert.equal(copies, 1);
           ++submissions;
           assert.deepEqual(input, stepRequest(prior, root));
           assert.equal(identity.inputDigest, digest(input));
@@ -265,7 +267,12 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
         async job(id) { return { job_id: id, job_type: "step", status: "complete" }; },
         async receipt() { ++reads; return receipt; },
       },
-      async next() { return applied ? null : stepRequest(prior, wrongRoot ? prior : root); },
+      async next() {
+        if (applied) return null;
+        const bytes = stepRequest(prior, wrongRoot ? prior : root);
+        if (snapshotFault === "input" && copies) bytes[bytes.length - 1] = 0;
+        return bytes;
+      },
       verify(kind, initial, current, bytes) {
         assert.deepEqual([kind, initial, current, bytes], ["step", prior, root, receipt]);
         if (failure === "unverified" || verifierDown) throw Error("invalid proof");
@@ -281,7 +288,19 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       },
       applied(identity, bytes) { return matches && identity.commitment === root && receipt.equals(bytes); },
     };
-    const subject = { ...k, ports: { ...k.ports, release: httpPreparationNative(native.url).release, checkpoint: checkpointPort,
+    const checkpoint: CheckpointPorts = { snapshot: (label, position) => Effect.gen(function* () {
+      const result = yield* checkpointPort.snapshot(label);
+      if (!label.startsWith("prove-")) return result;
+      assert.equal(label, "prove-" + digest(stepRequest(prior, root)));
+      const history = k.journal.entries(), prefix = journalEvidence(history);
+      assert.deepEqual(position, {sequence:prefix.sequence, hash:prefix.sha256});
+      assert(!history.some(e => e.kind.startsWith("prover_")));
+      ++copies;
+      if (snapshotFault === "prefix") k.journal.appendEvent("concurrent_write", { version:1 });
+      return snapshotFault === "position" ? result : { ...result, controllerJournal: position };
+    }) };
+    const subject = { ...k, ports: { ...k.ports, release: httpPreparationNative(native.url).release,
+      ...(snapshotFault === "missing" ? {} : {checkpoint}),
       preparation: { ...k.ports.preparation, native: httpPreparationNative(native.url), prover } } };
     await using(subject, c => c.freeze("@space", ["o1"]));
     await using(subject, c => c.stage("b1"));
@@ -291,7 +310,7 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       const row = body as { steps: object };
       return { ...row, prover_configured: configured, pending_proofs: applied ? 0 : 1,
         proof_index: applied ? null : 1, proof_total: applied ? null : 1,
-        steps: { ...row.steps, proving: applied ? "complete" : "pending" } };
+        steps: { ...row.steps, proving: applied ? "complete" : "in_progress" } };
     };
     const prove = () => using(subject, c => c.prove("b1"));
     await assert.rejects(prove(), /ownership/);
@@ -299,6 +318,13 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
     await assert.rejects(prove(), /request differs/);
     assert.equal(submissions, 0);
     wrongRoot = false;
+    if (snapshotFault) {
+      await assert.rejects(prove(), snapshotFault === "missing" ? /not configured/ :
+        snapshotFault === "position" ? /unacknowledged proof snapshot/ : /changed during checkpoint/);
+      assert.deepEqual([copies, submissions, reads, writes, k.calls.broadcasts], [snapshotFault === "missing" ? 0 : 1, 0, 0, 0, 0]);
+      assert(!k.journal.entries().some(e => e.kind.startsWith("prover_")));
+      return;
+    }
     await assert.rejects(prove());
     await assert.rejects(prove());
     const peer = { get: async (path: string) => (await fetch(native.url + path)).json(),
@@ -352,10 +378,17 @@ async function controlledStep(t: TestContext, failure: "lost" | "unknown" | "unv
       assert.equal((await report()).ready, false);
       await assert.rejects(prove());
     }
+    assert.equal(copies, 1);
     assert.deepEqual([submissions, reads, writes], [1, failure === "unknown" ? 0 : 1, ["lost", "before"].includes(failure) ? 1 : 0]);
     assert.equal(k.calls.broadcasts, 0);
   });
 }
+
+test("O221: absent or stale proof snapshots and changes across native restart refuse before submission", async (t) => {
+  for (const fault of ["missing", "position", "input", "prefix"] as const)
+    await controlledStep(t, "lost", undefined, fault);
+  await controlledStep(t, "lost");
+});
 
 test("O198: reconcile lost fulfillment only from the exact verified native receipt and saved encrypted object", async (t) => {
   await controlledStep(t, "lost");
@@ -577,9 +610,23 @@ test("O201: a fold binds both verified commitments and the exact prior step befo
     const fact = (left: number) => ({ root, pending: true, txid: null, commitmentIdx: 2, staged: 0,
       pendingProofs: left, proofIndex: left ? 3 - left : null, proofTotal: left ? 2 : null,
       provingJobActive: false, proverConfigured: false,
-      steps: { local: "complete", proving: left ? "pending" : "complete", broadcast: "pending",
+      steps: { local: "complete", proving: left ? "in_progress" : "complete", broadcast: "pending",
         confirmed: "pending", finalized: "pending", published: "pending" } });
-    const run = (left: number) => advanceProof(b, fact(left), journal, port, { active: () => true });
+    const copies: string[] = [];
+    const run = async (left: number) => {
+      const owner = {active: () => true};
+      const plan = await advanceProof(b, fact(left), journal, port, owner);
+      if (!plan) return;
+      copies.push(plan.label);
+      assert.equal(copies.length, claims.length + 1);
+      assert.equal(plan.label, "prove-" + digest(request!));
+      if (left === 1) assert.equal(journal.entries().at(-1)?.kind, "proof_fulfilled");
+      await advanceProof(b, fact(left), journal, port, owner, plan);
+    };
+    const inactive = fact(2);
+    inactive.steps.proving = "pending";
+    await assert.rejects(advanceProof(b,inactive,journal,port,{active:()=>true}), /inactive native proof request/);
+    assert.equal(claims.length,0);
     await run(2);
     await run(2);
     request = Buffer.concat([fold, Buffer.from([0])]);
@@ -597,6 +644,7 @@ test("O201: a fold binds both verified commitments and the exact prior step befo
     requireAppliedProof(b, fact(0), journal, port);
     missing = true;
     assert.throws(() => requireAppliedProof(b, fact(0), journal, port), /readback differs/);
+    assert.deepEqual(copies, ["prove-" + digest(step), "prove-" + digest(fold)]);
     assert.deepEqual(claims, ["step", "fold"]);
     assert.deepEqual(writes, [0, 1]);
   });

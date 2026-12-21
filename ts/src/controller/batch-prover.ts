@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { refuse } from "./errors.ts";
-import type { Batch } from "./records.ts";
-import type { ControllerEvent, ControllerJournal } from "./journal.ts";
+import { possibleSend, type Batch } from "./records.ts";
+import { journalEvidence, type ControllerEvent, type ControllerJournal } from "./journal.ts";
 import type { PipelineFact } from "./preparation-facts.ts";
 import type { BatchProver, ProofReadback } from "./prover-http.ts";
 import { proofIdentity, proofOperation, proverState, recordedProofIdentity, recoveredProverReceipt,
@@ -123,21 +123,38 @@ export function requireAppliedProof(b: Batch, fact: PipelineFact, journal: Contr
   }
 }
 
+/** The caller must take a coordinated snapshot, then run the complete
+ * native checks a second time against this exact operation and prefix. */
+export interface ProofSnapshotRequest {
+  readonly label: string;
+  readonly input: Buffer;
+  readonly operation: string;
+  readonly prefix: { readonly sequence: number; readonly hash: string };
+}
+
 /** A successful fulfillment reply alone cannot advance the batch. On the
  * next iteration, the native commitment must contain the exact receipt.
  * The same readback reconciles a lost reply without sending a second POST. */
 export async function advanceProof(b: Batch, fact: PipelineFact, journal: ControllerJournal, port: BatchProver,
-    ownership: ProverOwnership): Promise<void> {
+    ownership: ProverOwnership, saved?: ProofSnapshotRequest): Promise<ProofSnapshotRequest | void> {
   const index = fact.commitmentIdx;
   requireProof(journal.receiptBlobs && fact.proverConfigured === false && fact.provingJobActive === false &&
     fact.root === b.root && b.root && fact.pending && !fact.txid && index !== null &&
     (index === 0) === (b.prior_root === null), "conflicting proof ownership or commitment");
   const input = await port.next(b.space);
   const request = input && decodeRequest(input, b, index, port);
+  if (request) requireProof(fact.steps.local === "complete" && fact.steps.proving === "in_progress",
+    "inactive native proof request");
   const total = Math.min(index, 2), next = request ? request.tag + 1 : total + 1;
   requireProof(fact.pendingProofs === total - next + 1 && fact.proofIndex === (input ? next : null) &&
     fact.proofTotal === (input ? total : null), "inconsistent proof pipeline");
-  const history = journal.entries();
+  let history = journal.entries();
+  if (saved) {
+    const prefix = journalEvidence(history);
+    requireProof(input?.equals(saved.input) && request && proofOperation(request.identity) === saved.operation &&
+      saved.label === "prove-" + request.identity.inputDigest && prefix.sequence === saved.prefix.sequence &&
+      prefix.sha256 === saved.prefix.hash, "proof request or journal changed during checkpoint");
+  }
   requireProof(!history.some(e => e.bid === b.bid && e.kind.startsWith("proof_push_")), "mixed proof ownership");
   const assertOwner = () => requireProof(ownership.active(), "controller no longer owns proof preparation");
   for (let i = 1; i < next; ++i) {
@@ -159,7 +176,8 @@ export async function advanceProof(b: Batch, fact: PipelineFact, journal: Contro
     if (phase === 1) {
       assertOwner();
       journal.appendEvent("proof_fulfilled", { version: 1, bid: b.bid, operation: proofOperation(identity), digest });
-      requireProof(applied(journal.entries(), identity, digest, b) === 2, "proof adoption unacknowledged");
+      history = journal.entries();
+      requireProof(applied(history, identity, digest, b) === 2, "proof adoption unacknowledged");
     }
   }
   if (!input || !request) {
@@ -171,6 +189,14 @@ export async function advanceProof(b: Batch, fact: PipelineFact, journal: Contro
   requireProof(!current.uncertain && !current.receiptUncertain && !current.receiptIncomplete,
     "proof outcome uncertain, reconcile before continuing");
   if (!current.jobId) {
+    requireProof(b.state === "committed_local" && !b.entry_key && !b.intent && !possibleSend(b) && !b.release_failed &&
+      index > 0 && !b.recovery_paused && !current.dispatch, "ineligible batch for proof submission");
+    assertOwner();
+    if (!saved) {
+      const evidence = journalEvidence(history);
+      return { label: "prove-" + identity.inputDigest, input: Buffer.from(input), operation: proofOperation(identity),
+        prefix: { sequence: evidence.sequence, hash: evidence.sha256 } };
+    }
     const submitted = await submitProof(journal, port.provider, identity, input, port.lock, ownership);
     requireProof(submitted.jobId && !submitted.uncertain, "proof submission uncertain");
     return;

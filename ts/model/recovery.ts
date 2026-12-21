@@ -143,3 +143,21 @@ export function observePrepared(input: PreparedObservation) {
   return { phase: input.phase, key: input.key, entry: input.entry, paused: true, maySend: false,
     quarantined: !observed, requiresCheckpoint: input.phase === "proved" };
 }
+
+/** A job may proceed only against a coordinated copy of this exact
+ * native request. Existing accepted work never needs another submission. */
+export interface JobSnapshot {
+  request: string;
+  prefix: string;
+  completed: readonly string[];
+}
+export function provingAction(current: JobSnapshot, job: "new" | "accepted" | "saved" | "uncertain",
+    before?: JobSnapshot, acknowledged = false) {
+  if (job === "uncertain") return "refuse";
+  if (job === "accepted") return "poll";
+  if (job === "saved") return "verify";
+  if (!before) return "snapshot";
+  return acknowledged && before.request === current.request && before.prefix === current.prefix &&
+    before.completed.length === current.completed.length && before.completed.every((v,i) => current.completed[i] === v)
+    ? "dispatch" : "refuse";
+}

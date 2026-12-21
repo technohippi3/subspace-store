@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RecoveryModel, installationOutcome, recoveryObservationPlan, observePrepared, type PreparedObservation } from "../../model/recovery.ts";
+import { RecoveryModel, installationOutcome, recoveryObservationPlan, observePrepared, provingAction, type PreparedObservation } from "../../model/recovery.ts";
 
 test("O78: journal-only recovery pauses admission and treats an invoice without durable detection as unknown", () => {
   const model = new RecoveryModel([
@@ -167,4 +167,20 @@ test("O217: loss of any delivery or coverage evidence keeps replacement blocked"
     assert.equal(installationOutcome("replacement",{...replacement,observed:[{...delivered,...change}]}),"refuse");
   for (const blockers of [[],[...replacement.blockers,...replacement.blockers],[{kind:"armed_entry",id:"foreign"}]])
     assert.equal(installationOutcome("replacement",{...replacement,blockers}),"refuse");
+});
+
+test("O221: each new proof job requires its own acknowledged request and prior receipts", () => {
+  const first = { request:"step", prefix:"before step", completed:[] };
+  const next = { request:"fold", prefix:"step fulfilled", completed:["verified step"] };
+  for (const request of [first, next]) {
+    assert.equal(provingAction(request,"new"),"snapshot");
+    assert.equal(provingAction(request,"new",request),"refuse");
+    assert.equal(provingAction(request,"new",request,true),"dispatch");
+    assert.equal(provingAction(request,"accepted"),"poll");
+    assert.equal(provingAction(request,"saved"),"verify");
+    assert.equal(provingAction(request,"uncertain",request,true),"refuse");
+  }
+  for (const mismatch of [first, {...next, request:"changed"}, {...next, prefix:"foreign"},
+      {...next, completed:[]}, {...next, completed:["different"]}])
+    assert.equal(provingAction(next,"new",mismatch,true),"refuse");
 });

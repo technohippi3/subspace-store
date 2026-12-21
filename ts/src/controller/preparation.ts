@@ -1,4 +1,4 @@
-import { advanceProof, requireAppliedProof } from "./batch-prover.ts";
+import { advanceProof, requireAppliedProof, type ProofSnapshotRequest } from "./batch-prover.ts";
 import { Effect } from "effect";
 import { canonicalHandle } from "../recipient.ts";
 import type { BatchDatabase } from "./database.ts";
@@ -277,11 +277,28 @@ export class BatchPreparation {
             return current.root === root && current.state === b.state && !current.recovery_paused &&
               !current.intent && !possibleSend(current);
           };
-          yield* Effect.tryPromise({
-            try: signal => advanceProof(b, pipeline, self.journal, ports.prover!, { active: () => !signal.aborted && active() }),
+          const advance = (current: typeof pipeline, saved?: ProofSnapshotRequest) => Effect.tryPromise({
+            try: signal => advanceProof(b, current, self.journal, ports.prover!, { active: () => !signal.aborted && active() }, saved),
             catch: err => err instanceof ControllerError ? err :
               new ControllerError({ code: "unavailable", message: "controller proof service unavailable" }),
           });
+          const request = yield* advance(pipeline);
+          if (request) {
+            const checkpoints = yield* checked("require proof snapshot port", () =>
+              self.checkpointPorts ?? refuse("coordinated checkpoint port is not configured", "unavailable"));
+            const snapshot = yield* checkpoints.snapshot(request.label, request.prefix);
+            yield* checked("validate proof snapshot position", () => {
+              validateSnapshot(snapshot);
+              const position = snapshot.controllerJournal as {sequence: number; hash: string};
+              if (position.sequence !== request.prefix.sequence || position.hash !== request.prefix.hash || !active())
+                refuse("unacknowledged proof snapshot or changed batch", "restore_required");
+            });
+            const after = yield* readback.proving(b, yield* self.bindings(b, true), root);
+            yield* self.policy.requireGate();
+            if (Date.now() - started >= self.proofTimeoutMilliseconds)
+              return yield* Effect.fail(new ControllerError({ code: "unavailable", message: "proof snapshot exceeded the attended timeout" }));
+            yield* advance(after, request);
+          }
           yield* checked("recheck proof ownership", () => {
             if (!active()) refuse("batch changed during proving", "restore_required");
           });

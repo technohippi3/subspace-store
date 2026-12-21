@@ -242,6 +242,22 @@ verify a succinct receipt with the pinned verifier, including both policy
 IDs, kind, initial root and final root. Refuse bodies exceeding 2 MiB,
 including the nine bytes for commitment ID and proof kind.
 
+Before each new billable job on the native batch path, save a coordinated
+checkpoint labeled `prove-<input SHA-256>`. The first commitment skips
+proving. A fold requires its own checkpoint after verification and
+acknowledged native fulfillment of the step. Keep the batch locally
+committed and keyless. Stop the native service, copy the databases,
+confirm the encrypted upload and restart through the usual checkpoint
+ports. Check the same member set, pending commitment, provider ownership,
+verified prior receipts, exact input bytes and complete acknowledged
+controller prefix on both sides. Require the pinned native response
+`steps.proving === "in_progress"` whenever the controller sees a proof
+request. A missing commitment can report `pending` and cannot authorize
+a job. Refuse any change, absent acknowledgment
+or loss of controller ownership before dispatch. An accepted job needs no
+further copy to poll its status or retrieve its receipt. The final
+proof-complete checkpoint remains mandatory before entry creation.
+
 Recheck the native request and live owner. Record and confirm one
 `proof_fulfill_intent` binding the operation, batch and receipt digest before
 `POST /spaces/:space/proving/fulfill`. On advancement, require the exact
@@ -278,6 +294,7 @@ controller journal. They grant no authority to use a paid service.
 
 | Case | Required evidence |
 | --- | --- |
+| O221 | Before each new native prover submission require a coordinated copy for the exact job, prior receipts and journal prefix. Lost acknowledgments and changed input refuse before billing. |
 | O198 | A lost fulfillment reply advances only on exact native and saved receipt readback. Receipt loss blocks checkpoint and recovery. |
 | O199 | A competing submitter or wrong root refuses before billing. Lost acceptance, failed verification and an unobserved fulfillment remain blocked across reopen without another effect. |
 | O200 | Bearer credentials stay on the provider connection. Enforce digest acceptance, bounded transport and exact latest unsent commitment readback. |

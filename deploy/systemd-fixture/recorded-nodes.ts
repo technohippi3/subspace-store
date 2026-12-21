@@ -215,7 +215,7 @@ const server = createServer(async (req, res) => {
                         ? "skipped"
                         : proven
                           ? "complete"
-                          : "pending"
+                          : "in_progress"
                       : !space.pending
                         ? "complete"
                         : "pending",
