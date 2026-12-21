@@ -1142,3 +1142,71 @@ test("O217: replacement independently verifies later relay roots and current anc
   height=140; anchor=299; await assert.rejects(check());
   assert(!core.calls.some(c=>/send|sign|fund|import|createwallet|getnewaddress/.test(c.method)));
 });
+
+test("O219: interrupted controller work retains the installation fence until the native promise settles", async (t) => {
+  const { ownConfiguredInstallation, ownInstallationExclusive } = await import("../../src/runtime/installation-fence.ts");
+  for (const phase of ["run", "verify"] as const) {
+    const core = await runtimeFixture(t), h = await recoveryHost(t, core, core.config);
+    const lock = join(core.root, "maintenance.lock");
+    writeFileSync(lock, "", {mode:0o600});
+    const bridge = controllerRecovery(core.config, h.file);
+    const input = emptyRecoveryInventory(core);
+    const statement = { ...input, entries:[], spaces:[] };
+    const receipt = {statement, position:1, proofHash:proofHash(statement)};
+    h.state.holdWallet = true;
+    const abort = new AbortController();
+    const action = Effect.scoped(Effect.gen(function*() {
+      yield* ownConfiguredInstallation(lock, "recovery");
+      if (phase === "run") yield* bridge.run(input);
+      else yield* bridge.verify(receipt);
+    }));
+    let done = false;
+    const pending = Effect.runPromiseExit(action, {signal:abort.signal}).finally(() => { done = true; });
+    try {
+      await until(async () => assert(h.state.walletWaiting && !done));
+      abort.abort();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.throws(() => ownInstallationExclusive(lock)(), /ownership|maintenance/, phase);
+      assert(!done);
+    } finally {
+      h.state.releaseWallet?.();
+      const exit = await pending;
+      assert.equal(exit._tag, "Failure");
+    }
+    ownInstallationExclusive(lock)();
+  }
+});
+
+test("O219: the offline CLI reports interruption and a fresh invocation can reconcile", async (t) => {
+  const f = fixture(t), core = await runtimeFixture(t);
+  f.adapters.newDestination = Effect.succeed(recorded);
+  await use(f, store => Effect.gen(function* () { yield* setup(store); yield* invoice(store); }));
+  const config = { ...core.config, database: join(f.root, "restored.db"), journalDirectory: f.config.journalDirectory };
+  const host = await recoveryHost(t, core, config), file = join(f.root, "runtime.json");
+  writeFileSync(file, JSON.stringify(config));
+  core.state.txids = [];
+  const cli = (args: string[]) => promisify(execFile)(process.execPath, ["src/main.ts", ...args], { timeout: 20_000 });
+  await cli(["restore", file]);
+  const args = ["reconcile", file, host.file];
+  host.state.holdWallet = true;
+  const child = spawn(process.execPath, ["src/main.ts", ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  let output = "", diagnostic = "";
+  child.stdout.on("data", data => { output += String(data); });
+  child.stderr.on("data", data => { diagnostic += String(data); });
+  const closed = once(child, "close");
+  try {
+    await until(async () => assert(host.state.walletWaiting && child.exitCode === null));
+    assert(child.kill("SIGTERM"));
+    host.state.holdWallet = false;
+    host.state.releaseWallet?.();
+    assert.deepEqual(await closed, [1, null]);
+    assert.equal(output, "");
+    assert.match(diagnostic, /recovery interrupted/);
+  } finally {
+    host.state.releaseWallet?.();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await closed;
+  }
+  const result = JSON.parse((await cli(args)).stdout);
+  assert(result.ready && result.sales_paused && result.acknowledged);
+});

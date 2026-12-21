@@ -107,6 +107,11 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt, delivered
 }
 export function controllerRecovery(config:RuntimeConfig,file:string):RecoveryController{
   const h=host(file,config.network,config.recoveryBackend);
-  return {run:(input,prepared)=>runController(file,config,{...input,...prepared}),verify:(receipt,delivered)=>verify(config,h,receipt,delivered),confirm:receipt=>confirmController(h,receipt),
+  // These promises do not consume an AbortSignal. Do not close storage
+  // or release the installation lock while a native call can still run.
+  return {
+    run:(input,prepared)=>Effect.uninterruptible(runController(file,config,{...input,...prepared})),
+    verify:(receipt,delivered)=>Effect.uninterruptible(verify(config,h,receipt,delivered)),
+    confirm:receipt=>confirmController(h,receipt),
     completePrepared:receipt=>checked(()=>completePreparedReplay(file,config,receipt))};
 }

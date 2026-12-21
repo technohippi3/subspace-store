@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { command, config, jsonFile, requireCondition } from "./common.ts";
+import { claimUpdater, command, config, jsonFile, offlineWorker, requireCondition, secretUnitSeconds } from "./common.ts";
 import { maintenanceView } from "./maintenance-view.ts";
 
 function main(): void {
@@ -12,6 +12,7 @@ function main(): void {
   try {
     requireCondition(argv.length === 2 && argv[0] === "--config" && Boolean(argv[1]));
     const value = config(argv[1]!);
+    const updater = claimUpdater(value, 3);
     const release = realpathSync(String(value.currentPath));
     const runtime = jsonFile(value.storeConfig);
     let mode: "reconcile" | "maintain";
@@ -28,13 +29,13 @@ function main(): void {
     } finally {
       db.close();
     }
-    command(["/usr/bin/systemctl", "start", `subspace-secrets-${value.installation}-maintenance.service`], { timeout: 35 });
+    command(["/usr/bin/systemctl", "start", `subspace-secrets-${value.installation}-maintenance.service`], { timeout: secretUnitSeconds });
     const view = maintenanceView(value, release);
     let result: Record<string, any>;
     try {
-      const raw = command(
+      const raw = offlineWorker(value,
         [join(release, "bin/node"), join(release, "app/ts/src/main.ts"), mode, view.storeFile, view.runnerFile],
-        { cwd: join(release, "app/ts"), timeout: 300 },
+        join(release, "app/ts"), updater,
       );
       result = JSON.parse(raw.toString("utf8")) as Record<string, any>;
     } finally {

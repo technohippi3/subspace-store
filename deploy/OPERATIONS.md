@@ -86,6 +86,15 @@ A compatible rollback uses that command with `--rollback` and the earlier
 verified artifact. Both its compatibility epochs and signed whitelist must match.
 Current databases and wallet history survive the rollback.
 
+Provision the matching bootstrap first for offline worker supervision
+(O219), even on controller journal epoch 4. Check its inventory digest.
+A dry run with an older bootstrap can accept the release schema and still
+lack the updater descriptor required by the new reconciliation wrapper.
+Keep the supervised bootstrap and payload together for recovery and
+rollback. After a lost apply reply, inspect status and the journal for
+`subspace-<installation>-offline.service` before retrying. A client timeout
+can leave the remote installer in progress.
+
 Before updating from controller journal epoch 2 or 3 to 4, provision a new
 versioned bootstrap directory containing the reviewed installer and all sibling
 modules. Verify its file inventory through the same independent review and trust

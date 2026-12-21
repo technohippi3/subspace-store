@@ -136,10 +136,20 @@ export function atomicJson(path: string, value: unknown): void {
   }
 }
 
+interface CommandOptions {
+  input?: Buffer;
+  maximum?: number;
+  timeout?: number;
+  cwd?: string;
+  /** Only offline installer commands may retain this open flock description. */
+  updater?: number | undefined;
+  serviceInput?: number;
+}
+
 export const commandOps = {
   run(
     args: string[],
-    options: { input?: Buffer; maximum?: number; timeout?: number; cwd?: string } = {},
+    options: CommandOptions = {},
   ): Buffer {
     const { input, maximum = 4 * 1024 * 1024, timeout = 30, cwd } = options;
     requireCondition(
@@ -150,9 +160,12 @@ export const commandOps = {
     // A file-size resource limit is inherited by SQLite and snapshot writers.
     // Limit only the response pipe, including when this command is nested.
     requireCondition(Number.isSafeInteger(maximum) && maximum > 0);
+    const { updater } = options;
+    requireCondition(options.serviceInput === undefined || (input === undefined && updater === undefined));
+    const stdin = options.serviceInput ?? (input !== undefined ? "pipe" : "ignore");
     const proc = spawnSync(args[0]!, args.slice(1), {
       input,
-      stdio: [input !== undefined ? "pipe" : "ignore", "pipe", "ignore"],
+      stdio: updater === undefined ? [stdin, "pipe", "ignore"] : [stdin, "pipe", "ignore", updater],
       maxBuffer: maximum,
       timeout: timeout * 1000,
       cwd,
@@ -169,9 +182,59 @@ export const commandOps = {
 
 export function command(
   args: string[],
-  options: { input?: Buffer; maximum?: number; timeout?: number; cwd?: string } = {},
+  options: CommandOptions = {},
 ): Buffer {
   return commandOps.run(args, options);
+}
+
+// A replacement can spend five minutes fetching a snapshot, wait for
+// both service controls and wait for readiness before ordinary inspection.
+export const secretUnitSeconds = 35;
+export const restoreSeconds = 300;
+export const offlineWorkerSeconds = 300 + 2 * 40 + 120 + restoreSeconds;
+export const reapSeconds = 15;
+export const reconcileSeconds = secretUnitSeconds + offlineWorkerSeconds + reapSeconds + 35;
+
+export function claimUpdater(cfg: Record<string, any>, fd: number): number {
+  const dir = dirname(paths(cfg).lock);
+  try {
+    const held = fstatSync(fd), named = lstatSync(join(dir, "updater.lock")), parent = lstatSync(dir);
+    requireCondition(parent.isDirectory() && parent.uid === 0 && (parent.mode & 0o022) === 0 &&
+      held.isFile() && held.nlink === 1 && held.dev === named.dev && held.ino === named.ino &&
+      (held.mode & 0o077) === 0 && held.uid === 0 && process.geteuid?.() === 0, "unsafe-updater-lock");
+  } catch { throw new Refused("unsafe-updater-lock"); }
+  const result = spawnSync("/usr/bin/flock", ["--exclusive", "--nonblock", "3"], {
+    stdio: ["ignore", "ignore", "ignore", fd], timeout: 5_000,
+  });
+  requireCondition(result.status === 0 && !result.error, "installation-update-busy");
+  return fd;
+}
+
+function workerUnit(cfg: Record<string, any>): string {
+  requireCondition(typeof cfg.installation === "string" && ID.test(cfg.installation));
+  return "subspace-" + cfg.installation + "-offline.service";
+}
+
+/** Failure cleanup runs while this installer still owns updater.lock.
+ * A wrapper can die while the transient worker is still running. */
+export function stopOfflineWorker(cfg: Record<string, any>): void {
+  try { command(["/usr/bin/systemctl", "stop", workerUnit(cfg)], { timeout: reapSeconds }); }
+  catch { /* An inactive unit may already have been collected. Keep the failure latch. */ }
+}
+
+/** Keep a single service cgroup even if the initiating SSH session, the
+ * wrapper, or main.ts dies first. Offline commands consume no standard input.
+ * --pipe passes the locked open description to the service as descriptor 0.
+ * A new installer cannot acquire updater.lock while this worker is live. */
+export function offlineWorker(cfg: Record<string, any>, args: string[], cwd: string, updater: number,
+    seconds = offlineWorkerSeconds): Buffer {
+  requireCondition(args.length > 0 && Number.isSafeInteger(seconds) && seconds > 0 && seconds <= offlineWorkerSeconds);
+  return command(["/usr/bin/systemd-run", "--quiet", "--no-ask-password", "--wait", "--collect", "--pipe",
+    "--unit=" + workerUnit(cfg), "--service-type=exec",
+    "--property=KillMode=control-group", "--property=KillSignal=SIGKILL", "--property=UMask=0077",
+    "--property=RuntimeMaxSec=" + seconds + "s", "--property=TimeoutStopSec=5s",
+    "--working-directory=" + cwd, "--expand-environment=no", "--", ...args],
+    { serviceInput: claimUpdater(cfg, updater), timeout: seconds + reapSeconds });
 }
 
 export function sharedLock(path: string): void {

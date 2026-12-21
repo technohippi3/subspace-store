@@ -64,6 +64,10 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
     );
 
     const etc = "/etc/subspace-store/fixture";
+    host.put("/run/offline-worker-fixture.ts", readFileSync(join(HERE,"offline-worker-fixture.ts")), 0o600);
+    const offlineWorkerChecks = JSON.parse(host.exec(
+      ["/usr/local/bin/node", "/run/offline-worker-fixture.ts"], {timeout:45}).stdout.toString("utf8"));
+    assert.deepEqual(offlineWorkerChecks, ["timeout", "lost-worker", "lost-wrapper", "stop-on-failure", "combined-loss", "retry"]);
     const base = "/srv/subspace-store/fixture";
     const current = "/opt/subspace-store/fixture/current";
     const configPath = `${etc}/installation.json`;
@@ -689,6 +693,7 @@ describe("ApplicationPackageTests", { concurrency: 1 }, () => {
       releaseInputs,
       configurationOverrides: ["bin/subs uses the recorded RPC fixture behind the installed launcher"],
       installedSubsStartAfterSnapshot: true,
+      offlineWorkerChecks,
       restoredSubsDatabaseBytes: snapshotBytes,
       minedIssuancePausedAcrossRetry: true,
       restoredDeliveryReviewAcrossRetry: true,

@@ -1,5 +1,4 @@
 /** Explicit installed-profile recovery, with persistent masks during raw SH work. */
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   chownSync,
@@ -20,9 +19,14 @@ import { DatabaseSync } from "node:sqlite";
 import {
   atomicJson,
   canonicalJson,
+  claimUpdater,
+  stopOfflineWorker,
   command,
   jsonFile,
   paths,
+  offlineWorker,
+  reconcileSeconds,
+  restoreSeconds,
   requireCondition,
   requirePasswdUser,
   syncDirectory,
@@ -183,11 +187,7 @@ export async function recover(
   const updater = openSync(join(dirname(state.lock), "updater.lock"), constants.O_RDWR | constants.O_NOFOLLOW);
   let prepared = false;
   try {
-    const flockRes = spawnSync("/usr/bin/flock", ["--exclusive", "--nonblock", "3"], {
-      stdio: ["ignore", "ignore", "ignore", updater],
-      timeout: 5_000,
-    });
-    requireCondition(flockRes.status === 0 && !flockRes.error, "installation-update-busy");
+    claimUpdater(value, updater);
     const reread = currentReceipt(value);
     requireCondition(
       reread !== null &&
@@ -230,9 +230,9 @@ export async function recover(
           const view = maintenanceView(value, release);
           let report: Record<string, any>;
           try {
-            const raw = command(
+            const raw = offlineWorker(value,
               [join(release, "bin/node"), join(release, "app/ts/src/main.ts"), "restore", view.storeFile],
-              { cwd: join(release, "app/ts"), timeout: 300 },
+              join(release, "app/ts"), updater, restoreSeconds,
             );
             report = JSON.parse(raw.toString("utf8")) as Record<string, any>;
           } finally {
@@ -261,7 +261,7 @@ export async function recover(
         // reconciliation owner knows whether the native snapshot is installed.
         const reconcileRaw = command(
           [join(release, "bin/node"), join(release, "native/reconcile.ts"), "--config", String(value._file)],
-          { timeout: 300 },
+          { timeout: reconcileSeconds, updater },
         );
         const reconcileResult = JSON.parse(reconcileRaw.toString("utf8")) as Record<string, any>;
         requireCondition(
@@ -358,6 +358,7 @@ export async function recover(
     };
     atomicJson(state.latch, failedRecord);
     atomicJson(join(dirname(state.lock), "recovery.json"), failedRecord);
+    stopOfflineWorker(value);
     try {
       control(value, "stop");
       command(["/usr/bin/systemctl", "mask", ...(["store", "subs", "proxy"] as const).map(r => unit(value, r))]);

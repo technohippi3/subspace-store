@@ -1,7 +1,7 @@
 /** Operator receipts and shipped store/controller lifecycle commands. */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statfsSync } from "node:fs";
 import { dirname } from "node:path";
-import { command, expand, Refused, requireCondition } from "./common.ts";
+import { command, expand, reconcileSeconds, Refused, requireCondition } from "./common.ts";
 
 export function protectedCredential(path: string, maximum = 16384): Buffer {
   let fd: number;
@@ -130,8 +130,9 @@ export async function unknownInvoiceCount(cfg: Record<string, any>): Promise<num
   return count;
 }
 
-export function lifecycle(cfg: Record<string, any>, release: string, name: "preflight" | "reconcile" | "controllerReadiness"): Record<string, any> {
-  const raw = command(expand(cfg, release, cfg.commands[name]), { cwd: release, timeout: 300 });
+export function lifecycle(cfg: Record<string, any>, release: string, name: "preflight" | "reconcile" | "controllerReadiness", updater?: number): Record<string, any> {
+  const raw = command(expand(cfg, release, cfg.commands[name]), name === "reconcile" ?
+    { cwd: release, timeout: reconcileSeconds, updater } : { cwd: release, timeout: 300 });
   const value = JSON.parse(raw.toString("utf8"));
   requireCondition(value !== null && typeof value === "object" && !Array.isArray(value), "invalid-lifecycle-response");
   if (name === "preflight") {

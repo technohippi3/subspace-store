@@ -103,6 +103,16 @@ paused. An unchanged reviewed count of ten or more preserves an explicit
 earlier owner resume. A failed update leaves a durable fail-paused latch and
 requires attended reconciliation or an explicitly compatible rollback.
 
+Provision the matching bootstrap before an upgrade or recovery. The
+reconciliation wrapper requires the installer's updater lock on descriptor
+3. The installer runs offline restore, reconcile and maintain workers
+in a transient systemd service with a fixed name per installation.
+The service takes its environment from the system manager and holds the
+updater lock on standard input. Check the system journal for the unit
+`subspace-<installation>-offline.service` after a timeout or lost reply.
+Check installed status before retrying. A disconnected SSH session can
+leave the installer running. Never remove or replace a busy updater lock.
+
 Normal attended controller snapshots use `native/subs-fence.ts`. The fixed
 profile commands call it directly from the controller, without a sudo child.
 It records the root controller module, current package directory, PID, UID,

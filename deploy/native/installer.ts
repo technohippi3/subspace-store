@@ -2,13 +2,11 @@
 /** One attended native installer; Alchemy invokes this same entrypoint. */
 import { DatabaseSync } from "node:sqlite";
 import { pendingBatches } from "./recovery-prepared.ts";
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
   existsSync,
-  fstatSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -24,6 +22,8 @@ import { pathToFileURL } from "node:url";
 import {
   atomicJson,
   canonicalJson,
+  claimUpdater,
+  stopOfflineWorker,
   command,
   config,
   jsonFile,
@@ -49,6 +49,7 @@ export function capabilities(value: Record<string, any>): void {
     "unsupported-host",
   );
   requireCondition(readFileSync("/proc/1/comm", "utf8").trim() === "systemd", "systemd-pid1-required");
+  command(["/usr/bin/systemd-run", "--version"]);
   const versionLine = command(["/usr/bin/systemctl", "--version"]).toString("utf8").split(/\r?\n/)[0] ?? "";
   requireCondition(Number(versionLine.trim().split(/\s+/)[1]) === 255, "systemd-255-required");
   for (const name of ["releaseDirectory", "baseDirectory"] as const) {
@@ -234,8 +235,13 @@ export async function applyUnlocked(
   signature: string,
   artifact: string,
   options: { dryRun?: boolean; rollback?: boolean } = {},
+  updater?: number,
 ): Promise<Record<string, any>> {
   const { dryRun = false, rollback = false } = options;
+  if (!dryRun) {
+    requireCondition(updater !== undefined, "unsafe-updater-lock");
+    claimUpdater(value, updater);
+  }
   const manifest = verify(manifestFile, signature, artifact, String(value.trustKey));
   installerOps.capabilities(value);
   requireCondition(
@@ -394,7 +400,7 @@ export async function applyUnlocked(
       }
       control(value, "stop", ["store"]);
     }
-    lifecycle(value, target, "reconcile");
+    lifecycle(value, target, "reconcile", updater);
     control(value, "start", ["store"]);
 
     let report: Record<string, any>;
@@ -448,6 +454,7 @@ export async function applyUnlocked(
     record.phase = "failed-paused";
     record.diagnostic = error instanceof Refused ? error.code : "maintenance-failed";
     atomicJson(state.latch, record);
+    stopOfflineWorker(value);
     try { await pause(value); } catch { /* best-effort */ }
     try { control(value, "stop"); } catch { /* best-effort */ }
     throw error;
@@ -479,14 +486,8 @@ export async function apply(
   );
   const fd = openSync(join(directory, "updater.lock"), constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   try {
-    const info = fstatSync(fd);
-    requireCondition(info.nlink === 1 && info.uid === 0 && (info.mode & 0o077) === 0, "unsafe-updater-lock");
-    const flockRes = spawnSync("/usr/bin/flock", ["--exclusive", "--nonblock", "3"], {
-      stdio: ["ignore", "ignore", "ignore", fd],
-      timeout: 5_000,
-    });
-    requireCondition(flockRes.status === 0 && !flockRes.error, "installation-update-busy");
-    return await applyUnlocked(value, manifestFile, signature, artifact, options);
+    claimUpdater(value, fd);
+    return await applyUnlocked(value, manifestFile, signature, artifact, options, fd);
   } finally {
     closeSync(fd);
   }

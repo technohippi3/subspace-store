@@ -6,8 +6,8 @@ import { recoveryCommand } from "./runtime/recovery.ts";
 const controller = new AbortController();
 const stop = () => controller.abort();
 process.once("SIGINT", stop); process.once("SIGTERM", stop);
+const mode = process.argv[2], recovery = mode === "restore" || mode === "recover" || mode === "reconcile" || mode === "maintain";
 try {
-  const mode = process.argv[2], recovery = mode === "restore" || mode === "recover" || mode === "reconcile" || mode === "maintain";
   if (process.argv.length !== (mode==="reconcile" || mode==='maintain'?5:recovery ? 4 : 3)) throw Error("configuration required");
   await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     const config = yield* loadConfiguration(process.argv[recovery ? 3 : 2]!);
@@ -22,7 +22,10 @@ try {
     yield* Effect.never;
   })), { signal: controller.signal });
 } catch (error) {
-  if (!controller.signal.aborted) {
+  if (controller.signal.aborted && recovery) {
+    process.stderr.write("store recovery interrupted; verify durable state before retrying\n");
+    process.exitCode = 1;
+  } else if (!controller.signal.aborted) {
     if (process.env.SUBSPACE_RECOVERY_DEBUG === "1") process.stderr.write((error instanceof Error ? error.stack ?? error.message : String(error)) + "\n");
     process.stderr.write("store runtime failed; configuration, credentials or local services unavailable\n"); process.exitCode = 1;
   }

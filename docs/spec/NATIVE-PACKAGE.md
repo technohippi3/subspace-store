@@ -24,6 +24,7 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O212 | Keep an exact prepared replacement paused before the first store entry. Block ordinary updates and early readiness. | Recovery model, installer evidence checks and the installed application VM through retry and later attended issue |
 | O206 | Only attended replacement can keep the store running paused for exactly matched, mined issuance. Missing, stale or ambiguous evidence and every other blocker refuse this path. | TypeScript recovery model, production receipt tests and installed application VM |
 | O218 | Limit stdout independently of the databases, WAL files and snapshots the command or its descendants write. Reject failed, oversized or timed-out replies. | CLI store restore and installed VM native snapshot restore above 4 MiB, plus real child output boundary tests |
+| O219 | Keep exclusive updater ownership through the offline worker. Stop the service and descendants on timeout or loss of its main process. Retain application ownership while controller work is still running after cancellation. | Installed systemd service expiry, parent loss, lock contention and delayed controller RPC tests |
 
 New public installation and release directories have mode 0755 regardless of
 the operator's umask. Generated nonsecret configuration and shared lifecycle
@@ -68,6 +69,36 @@ to stdout only. Never impose them on files written during recovery. A
 reply at the configured ceiling is valid. Any excess, failed command or
 timeout discards the entire response. A helper limited to 1,024 entries refuses the new requests; the
 first profile pins the complete pair atomically and never falls back.
+
+The installed bootstrap and application must be upgraded together before
+using this recovery protocol. The installer holds the exclusive updater
+lock. It passes that same open file description to the reconciliation
+wrapper as descriptor 3. Refuse a missing, unsafe or competing descriptor
+before fetching maintenance credentials. The wrapper passes the lock as
+standard input through `systemd-run --pipe` to a fixed per-installation
+transient service. These workers take arguments and read no standard input.
+
+Systemd enforces the offline worker deadline. Kill the service control
+group on timeout or loss of its main process. Losing the caller must not
+permit another update or recovery while a worker is live. Allow 300 seconds
+for restore. Reconciliation and maintenance allow an additional 300 for
+snapshot retrieval, two 40 second native control operations and 120 for
+native readiness. Allow 15 seconds for collecting the result. The outer
+installer command also budgets 35 seconds for secret retrieval and 35 for
+setup and cleanup. The Alchemy apply transport allows 40 minutes for the
+entire update including preflight, checkpoint and readiness. None of these
+limits changes the restore performance requirement or permits admission.
+
+The worker receives the system manager's environment and the selected
+release working directory. Use absolute executable and configuration paths.
+After a refused operation, persist the failure latch and request a stop of
+the transient unit before stopping ordinary services. Close the temporary
+maintenance view on a worker refusal. During ordinary
+cancellation retain the installation and database locks until any pending
+controller operation or independent verification has settled. An interrupted
+offline CLI command without a result exits unsuccessfully. A retry
+must inspect durable state again. Checkpoint uploads made by the updater
+outside these workers retain their separate command limits.
 
 The fixture retains a month of legacy empty tip writes even when the
 current store would coalesce them. Measure that workload and a newly

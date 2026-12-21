@@ -259,3 +259,12 @@ test("O218: command and seller output ceilings still refuse oversized or failed 
   assert.equal((await runCaptured(output(maximum), undefined, 10_000)).length, maximum);
   await assert.rejects(runCaptured(output(maximum + 1), undefined, 10_000));
 });
+
+test("O219: installed offline workers retain updater ownership and stop the full service on timeout or process loss", async () => {
+  const { secretUnitSeconds, offlineWorkerSeconds, reapSeconds, reconcileSeconds } =
+    await import("../../../deploy/native/common.ts");
+  assert(reconcileSeconds > secretUnitSeconds + offlineWorkerSeconds + reapSeconds);
+  await qualifyPlatform();
+  const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
+  assert.deepEqual(report.offlineWorkerChecks, ["timeout", "lost-worker", "lost-wrapper", "stop-on-failure", "combined-loss", "retry"]);
+});

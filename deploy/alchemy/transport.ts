@@ -43,7 +43,8 @@ export function host(reference: string): Host {
 function options(value: Host): string[] {
   return ['-F', '/dev/null', '-oBatchMode=yes', '-oIdentitiesOnly=yes', '-oIdentityAgent=none',
     '-oStrictHostKeyChecking=yes', '-oUpdateHostKeys=no', '-oGlobalKnownHostsFile=/dev/null',
-    '-oUserKnownHostsFile=' + value.knownHostsFile, '-oConnectTimeout=10', '-i', value.identityFile];
+    '-oUserKnownHostsFile=' + value.knownHostsFile, '-oConnectTimeout=10',
+    '-oServerAliveInterval=15', '-oServerAliveCountMax=4', '-i', value.identityFile];
 }
 async function child(command: string, args: string[], timeout = 300000): Promise<string> {
   return await new Promise((resolve, reject) => {
@@ -55,11 +56,11 @@ async function child(command: string, args: string[], timeout = 300000): Promise
     process.once('close', code => { clearTimeout(timer); code === 0 && bytes <= 65536 ? resolve(output) : reject(Error('deployment transport refused')); });
   });
 }
-export async function ssh(value: Host, arguments_: string[]): Promise<string> {
+export async function ssh(value: Host, arguments_: string[], timeout = 300_000): Promise<string> {
   // OpenSSH executes a command string remotely. Every argument is a fixed
   // flag, a validated path or a release digest; no shell metacharacters.
   require(arguments_.every(value => /^[a-zA-Z0-9_./=-]{1,4096}$/.test(value)));
-  return await child('/usr/bin/ssh', [...options(value), '-T', '-p', String(value.port), value.user + '@' + value.host, arguments_.join(' ')]);
+  return await child('/usr/bin/ssh', [...options(value), '-T', '-p', String(value.port), value.user + '@' + value.host, arguments_.join(' ')], timeout);
 }
 export async function status(value: Host): Promise<{ release: string | null; manifestDigest?: string; ready: boolean; paused: boolean }> {
   const node = value.node ?? '/usr/local/bin/node';
@@ -75,7 +76,9 @@ export async function apply(value: Host, directory: string, digest: string): Pro
   await ssh(value, ['/usr/bin/mkdir', '-p', destination]);
   for (const name of ['manifest.json', 'manifest.sig', 'release.tar.gz'])
     await child('/usr/bin/scp', [...options(value), '-P', String(value.port), join(directory, name), value.user + '@' + value.host + ':' + destination + '/' + name]);
+  // The attended installer can checkpoint, reconcile and verify service
+  // readiness in sequence. Only this RPC needs the full apply budget.
   const result = JSON.parse(await ssh(value, [node, value.installer, '--config', value.installationConfig,
-    'apply', '--manifest', destination + '/manifest.json', '--signature', destination + '/manifest.sig', '--artifact', destination + '/release.tar.gz']));
+    'apply', '--manifest', destination + '/manifest.json', '--signature', destination + '/manifest.sig', '--artifact', destination + '/release.tar.gz'], 2_400_000));
   require(result.ok === true && result.ready === true && result.manifestDigest === digest);
 }
