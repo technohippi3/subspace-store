@@ -1,4 +1,5 @@
 import { type RpcClientPeer, HttpRpcPeer, captureTransaction, coreTransactionAbsent, delegateSpend, spacedCommitment, transactionBlock } from "../controller/chain-rpc.ts";
+import { BitcoinRpc } from "../bitcoin/rpc.ts";
 import { execFile } from "node:child_process";
 import { SINGLE_USE } from "../http-client.ts";
 import { createHash } from "node:crypto";
@@ -512,7 +513,7 @@ export async function boundStatement(
   inventory: RecoveryInventory,
   db: BatchDatabase,
   journal: ControllerJournal,
-  clients: { core: RpcClientPeer; spaced: RpcClientPeer },
+  clients: { core: RpcClientPeer; spaced: RpcClientPeer; transactions?: Pick<BitcoinRpc, "transactions"> },
   observeOverride?: (b: Batch) => Promise<RecoveryStatement["entries"][number]["observation"]> | RecoveryStatement["entries"][number]["observation"],
   prepared?: PreparedBinding,
 ): Promise<RecoveryStatement> {
@@ -537,7 +538,8 @@ export async function boundStatement(
       if (relay.state_root !== root || relay.block_height !== height) fail("delivery relay commitment changed");
     }
   }
-  if (prepared) await excludePreparedSpend(prepared, clients.core, clients.spaced, known);
+  if (prepared) await excludePreparedSpend(prepared, clients.core, clients.spaced, known,
+    clients.transactions ?? fail("prepared recovery requires the Core transaction reader"));
   const rows: RecoveryStatement["entries"] = [];
   for (const e of inventory.entries) {
     const mode = e.closed ? "closed" as const : e.superseded ? "superseded" as const : e.delegate ? "observed" as const : "unsent" as const;
@@ -686,7 +688,11 @@ export async function runControllerRecovery(file: string, runtime: RuntimeConfig
       db.beginRecovery(journalEvidence(initialEntries));
       pending = db.pendingRecovery();
     }
-    const clients = { core: new HttpRpcPeer(host.bitcoind.url, host.bitcoind.cookie_file), spaced: new HttpRpcPeer(host.spaced.url, host.spaced.cookie_file) };
+    const clients = {
+      core: new HttpRpcPeer(host.bitcoind.url, host.bitcoind.cookie_file),
+      spaced: new HttpRpcPeer(host.spaced.url, host.spaced.cookie_file),
+      transactions: new BitcoinRpc({ url:host.bitcoind.url, cookiePath:host.bitcoind.cookie_file, timeoutMs:30_000 }),
+    };
     let selected: Awaited<ReturnType<typeof selectSnapshot>> | undefined;
     if (pending) {
       selected = await restoreSubs(host, inventory, db, journal, command, replacement, clients, stages);

@@ -10,7 +10,7 @@ import { CoreAdapter } from "../../src/bitcoin/core.ts";
 import { amount } from "../../src/bitcoin/validation.ts";
 import { refundPolicy } from "./application-fixture.ts";
 import { SalesStore } from "../../src/application/store.ts";
-import { nodeFixture, rpcFixture, recorded, script, hash, txid } from "./core-fixture.ts";
+import { nodeFixture, rpcFixture, recorded, script, hash, block, txid } from "./core-fixture.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 test("Z13: RPC uses current local cookie credentials and rejects redirects and mismatched replies", async (t) => {
@@ -217,4 +217,16 @@ test("Z13: every destination is checked inside the tip window in ordered bounded
     assert.deepEqual(f.batches, [100, 100]);
     assert.equal(f.calls.at(-1)?.method, "getaddressinfo");
   }
+});
+
+test("Z13: the recovery batch port accepts only bounded distinct read-only transaction requests to the node",async (t)=>{
+  const f = await rpcFixture(t, call => ({ result:call.params[0] }));
+  const node = new BitcoinRpc(f.config);
+  const ids = [hash,block,txid];
+  assert.deepEqual(await run(node.transactions(ids)),ids);
+  assert.deepEqual(f.calls.map(c=>[c.path,c.method,c.params]),ids.map(id=>["/","getrawtransaction",[id,true]]));
+  for (const invalid of [[],[hash,hash],["abc"],Array.from({length:33},(_,i)=>i.toString(16).padStart(64,"0"))])
+    await assert.rejects(run(node.transactions(invalid)),/protocol/);
+  await assert.rejects(run(new BitcoinRpc({...f.config,wallet:"merchant"}).transactions(ids)),/protocol/);
+  assert.equal(f.authentication.length,1);
 });

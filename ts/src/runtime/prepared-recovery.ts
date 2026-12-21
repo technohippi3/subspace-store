@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import { preparedMembers, type PreparedBinding } from "../application/prepared-recovery.ts";
 import type { RecoveryInventory } from "../application/reconciliation-records.ts";
+import { type BitcoinRpc, RpcError, TRANSACTION_BATCH_SIZE } from "../bitcoin/rpc.ts";
 import { carriesCommitmentRoot } from "../bitcoin/commitment.ts";
 import { mempoolIds, spacedCommitment, type RpcClientPeer } from "../controller/chain-rpc.ts";
 import { journalEvidence, latest, type ControllerEvent, type ControllerJournal } from "../controller/journal.ts";
@@ -171,9 +172,38 @@ function record(value: unknown) {
   return value as Record<string,unknown>;
 }
 
+type TransactionReader = Pick<BitcoinRpc, "transactions">;
+
+/** Consume one bounded response at a time. A split rereads the same IDs
+ * and only happens on a byte limit, never on an RPC or identity failure. */
+async function* transactionGroup(ids: readonly string[], reader: TransactionReader):
+    AsyncGenerator<readonly [string, Record<string, unknown>]> {
+  let replies: unknown[];
+  try { replies = await Effect.runPromise(reader.transactions(ids)); }
+  catch (error) {
+    if (!(error instanceof RpcError) || !error.oversized || ids.length === 1) throw error;
+    const mid = Math.floor(ids.length / 2);
+    yield* transactionGroup(ids.slice(0, mid), reader);
+    yield* transactionGroup(ids.slice(mid), reader);
+    return;
+  }
+  check(replies.length === ids.length);
+  for (const [i,id] of ids.entries()) {
+    const tx = record(replies[i]);
+    check(hash(id) && tx.txid === id);
+    yield [id, tx];
+  }
+}
+
+async function* transactionEvidence(pool: readonly string[], wallet: ReadonlySet<string>, reader: TransactionReader) {
+  const ids = [...new Set([...pool, ...wallet])];
+  for (let at = 0; at < ids.length; at += TRANSACTION_BATCH_SIZE)
+    yield* transactionGroup(ids.slice(at, at + TRANSACTION_BATCH_SIZE), reader);
+}
+
 /** Only corroboration. No amount of chain absence can override either journal. */
 export async function excludePreparedSpend(p: PreparedBinding, core: RpcClientPeer, spaced: RpcClientPeer,
-    walletIds: ReadonlySet<string>) {
+    walletIds: ReadonlySet<string>, reader: TransactionReader) {
   const previous = await spacedCommitment(spaced, p.space);
   check((previous === null ? null : previous.state_root) === p.priorRoot &&
     await spacedCommitment(spaced, p.space, p.root) === null);
@@ -184,9 +214,8 @@ export async function excludePreparedSpend(p: PreparedBinding, core: RpcClientPe
   const pool = (await mempoolIds(core)).sort();
   const inPool = new Set(pool);
   check(inPool.size === pool.length);
-  for (const id of new Set([...pool, ...walletIds])) {
-    const tx = record(await core.call("getrawtransaction", id, true));
-    check(hash(id) && tx.txid === id && Array.isArray(tx.vout) && tx.vout.length);
+  for await (const [id,tx] of transactionEvidence(pool, walletIds, reader)) {
+    check(Array.isArray(tx.vout) && tx.vout.length);
     if (inPool.has(id)) {
       check(Array.isArray(tx.vin) && tx.vin.length > 0);
       for (const item of tx.vin) {

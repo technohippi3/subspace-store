@@ -1005,7 +1005,8 @@ test("O211: the prepared root must be absent from the chain, wallet and mempool 
       }
       throw Error("unexpected call");
     }};
-    const check=excludePreparedSpend(p,rpc,rpc,new Set(defect==="mempool"?[]:[id]));
+    const check=excludePreparedSpend(p,rpc,rpc,new Set(defect==="mempool"?[]:[id]), {
+      transactions:ids => Effect.sync(() => ids.map(id => rpc.call("getrawtransaction",id,true))) });
     if(defect==="none"||defect==="moved")await check;else await assert.rejects(check,/unavailable|evidence/,defect);
   }
 });
@@ -1285,4 +1286,56 @@ test("O223: the store rejects mismatched proof snapshot fields and a pending pro
     Object.assign(test.prepared.proving!,change);
     assert.throws(()=>f.validate(test));
   }
+});
+
+import { BitcoinRpc as ScanRpc } from "../../src/bitcoin/rpc.ts";
+import { rpcFixture as scanFixture } from "./core-fixture.ts";
+
+test("O211: both independent scans cover every distinct wallet and mempool transaction in bounded groups", async (t) => {
+  const f = preparedFixture(), p = f.observe().prepared, tip = f.input.tipHash;
+  const ids = Array.from({length: 81}, (_, i) => (i+1).toString(16).padStart(64,"0"));
+  const pool = ids.slice(0,65), wallet = new Set(ids.slice(40)), delegate = "e".repeat(64);
+  let defect = "", final = 0;
+  const peer = { call(method:string) {
+    if (method === "getcommitment") return null;
+    if (method === "getdelegation") return "fixture";
+    if (method === "getnum") return {txid:delegate,n:0,spent:false};
+    if (method === "getrawmempool") return pool;
+    if (method === "gettxout") { final++; return {bestblock:tip}; }
+    if (method === "getblockchaininfo") return {bestblockhash:tip};
+    throw Error("unexpected single RPC");
+  }};
+  const http = await scanFixture(t,call => {
+    assert.equal(call.method,"getrawtransaction");
+    assert.equal(call.params[1],true);
+    const id = call.params[0], last = id === ids.at(-1);
+    if (defect === "missing" && last) return {code:-5};
+    return {result:{ txid:defect === "identity" && last ? ids[0] : id,
+      vin:[{txid:defect === "spend" && id === pool.at(-1) ? delegate : tip,vout:0}],
+      vout:[{scriptPubKey:{hex: defect === "commit" && last ? "6a5220"+p.root : "51"}}] }};
+  });
+  const read = (maximumBytes?: number) => excludePreparedSpend(p,peer,peer,wallet,
+    new ScanRpc({...http.config,...(maximumBytes && {maximumBytes})}));
+  for (let pass=0; pass<2; ++pass) {
+    const first = http.calls.length;
+    await read();
+    assert.deepEqual(http.calls.slice(first).map(c=>c.params[0]),ids);
+    assert.deepEqual(http.batches.slice(-3),[32,32,17]);
+    assert.equal(final,pass+1);
+  }
+  for (defect of ["missing","identity","spend","commit"]) await assert.rejects(read());
+  defect="";
+  assert.equal(final,2);
+  const reversed = http.batch.transform;
+  http.batch.transform = rows => [rows[0],...rows.slice(0,-1)];
+  await assert.rejects(read(),/protocol/);
+  http.batch.transform = reversed;
+  // Deliberately make whole groups too large, then a single item.
+  const attempts = http.batches.length;
+  await read(3000);
+  assert.equal(final,3);
+  assert(http.batches.length-attempts>3);
+  await assert.rejects(read(100),/protocol/);
+  assert.equal(final,3);
+  assert(http.authentication.every(Boolean));
 });

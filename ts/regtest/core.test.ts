@@ -80,7 +80,11 @@ test("Core 31.2 regtest observes payments, reorgs, spent receipts and mempool re
   const minerAddress = await run(miner.call("getnewaddress"));
   await run(node.call("generatetoaddress", 101, minerAddress));
   const buyerAddress = await run(buyer.call("getnewaddress", "", "bech32m"));
-  await run(miner.call("sendtoaddress", buyerAddress, "1.00000000"));
+  const funding = await run(miner.call("sendtoaddress", buyerAddress, "1.00000000"));
+  assert(typeof funding === "string");
+  const fundingBatch = await run(node.transactions([funding]));
+  assert.equal(fundingBatch.length, 1);
+  assert.equal((fundingBatch[0] as {txid:string}).txid, funding);
   await run(node.call("generatetoaddress", 1, minerAddress));
   const core = await run(CoreAdapter.make({ ...config, wallet: "merchant", network: "regtest" }));
   const refunds = await run(CoreRefundWallet.make({ ...config, wallet: "merchant", network: "regtest" }));

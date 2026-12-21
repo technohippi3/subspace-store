@@ -36,6 +36,17 @@ any mismatch in address, script or ownership fails the entire read. Do
 not fall back to previously checked destinations. Allocation, signing and
 dispatch never use this batching path.
 
+Prepared recovery also groups read-only `getrawtransaction` lookups with
+verbose output. The controller and store must each inspect the complete
+union of the operator wallet and current mempool transaction IDs. Use
+sequential groups of at most 32, allowing up to 30 seconds per group
+on each pass. Match every response by request ID and
+check its transaction ID. Preserve the per-response byte limit. A group
+that exceeds the limit may be split into smaller groups before use.
+A missing transaction, invalid result, ambiguous ID or oversized single
+result fails the observation. The delegate check that includes mempool
+spends and the common tip checks still apply after the scan.
+
 ## Complete receipt observations
 
 Read `listsinceblock` from the beginning with change included, then the

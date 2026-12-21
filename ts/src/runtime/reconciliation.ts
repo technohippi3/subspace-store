@@ -70,7 +70,7 @@ function verify(config:RuntimeConfig,h:Host,receipt:ControllerReceipt, delivered
     if(s.version!==1){
       if(!h.recovery_backend || wallet.scanning===true)throw unavailable();
       await excludePreparedSpend(s.prepared,{call:(method,...args)=>rpc(node,method,...args)},
-        {call:(method,...args)=>rpc(spaced,method,...args)},known);
+        {call:(method,...args)=>rpc(spaced,method,...args)},known,new BitcoinRpc({...c,timeoutMs:30_000}));
     }
     if (delivered.length) {
       const anchors=await queryRootAnchors(new HttpRpcPeer(h.spaced.url,h.spaced.cookie_file));

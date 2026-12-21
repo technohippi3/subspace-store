@@ -215,7 +215,9 @@ including mempool spends. Require the pinned Spaces `getnum` result to
 say `spent: false` explicitly and Core to return that exact output from
 `gettxout` with the mempool included. Missing or null spend flags refuse.
 Use a coherent tip and the installed synced
-transaction index. Unavailable transactions or malformed evidence refuse.
+transaction index. Read transactions in independent bounded groups in
+each pass as specified in [CORE-SPEC.md](CORE-SPEC.md). Unavailable
+transactions or malformed evidence refuse.
 Unrelated mempool traffic need not stand still. Chain absence alone cannot
 prove a batch unsent.
 
