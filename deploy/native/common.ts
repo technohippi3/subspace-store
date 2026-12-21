@@ -144,6 +144,8 @@ interface CommandOptions {
   /** Only offline installer commands may retain this open flock description. */
   updater?: number | undefined;
   serviceInput?: number;
+  /** Interpret only documented exits for this command. Never expose child output or status in refusal details. */
+  exitRefusals?: ReadonlyMap<number, string>;
 }
 
 export const commandOps = {
@@ -174,7 +176,8 @@ export const commandOps = {
     if ((proc.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS")
       throw new Refused("oversize-response");
     if (proc.error || proc.signal) throw new Refused("command-unavailable");
-    requireCondition(proc.status === 0, "command-refused");
+    if (proc.status !== 0)
+      throw new Refused((proc.status === null ? undefined : options.exitRefusals?.get(proc.status)) ?? "command-refused");
     requireCondition(Buffer.isBuffer(proc.stdout) && proc.stdout.length <= maximum, "oversize-response");
     return proc.stdout;
   },

@@ -130,9 +130,35 @@ export async function unknownInvoiceCount(cfg: Record<string, any>): Promise<num
   return count;
 }
 
+/** A complete remote controller read can take longer than local startup.
+ * Retry the entire read once after a completed refusal, with fresh store
+ * state. A timed-out child or a mismatched binding gets no extra attempt. */
+export async function waitForPausedStart<A>(read: () => Promise<A>, refusal: () => string,
+    now = () => performance.now()): Promise<A> {
+  const deadline = now() + 30_000;
+  let extended = false;
+  for (;;) {
+    try { return await read(); }
+    catch (error) {
+      if (error instanceof Refused &&
+          (error.code === "recovery-prepared-unbound" || error.code === "recovery-issuance-unbound")) throw error;
+      if (now() >= deadline) {
+        requireCondition(!extended && error instanceof Refused && error.code === "controller-not-ready", refusal());
+        extended = true;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+}
+
 export function lifecycle(cfg: Record<string, any>, release: string, name: "preflight" | "reconcile" | "controllerReadiness", updater?: number): Record<string, any> {
   const raw = command(expand(cfg, release, cfg.commands[name]), name === "reconcile" ?
-    { cwd: release, timeout: reconcileSeconds, updater } : { cwd: release, timeout: 300 });
+    { cwd: release, timeout: reconcileSeconds, updater } : {
+      cwd: release, timeout: 300,
+      ...(name === "controllerReadiness" && { exitRefusals: new Map([
+        [2, "controller-not-ready"], [3, "recovery-prepared-unbound"],
+      ]) }),
+    });
   const value = JSON.parse(raw.toString("utf8"));
   requireCondition(value !== null && typeof value === "object" && !Array.isArray(value), "invalid-lifecycle-response");
   if (name === "preflight") {

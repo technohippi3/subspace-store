@@ -268,3 +268,50 @@ test("O219: installed offline workers retain updater ownership and stop the full
   const report = JSON.parse(readFileSync(join(temporary, "evidence/actual-v2-installed-application.json"), "utf8"));
   assert.deepEqual(report.offlineWorkerChecks, ["timeout", "lost-worker", "lost-wrapper", "stop-on-failure", "combined-loss", "retry"]);
 });
+
+test("O225: one slow controller refusal permits a fresh full readiness check and no exception to its evidence", async () => {
+  const { waitForPausedStart, lifecycle } = await import("../../../deploy/native/host.ts");
+  const { Refused } = await import("../../../deploy/native/common.ts");
+  const check = (body:string) => lifecycle({commands:{controllerReadiness:[process.execPath, "-e", body]}},
+    process.cwd(), "controllerReadiness");
+  for (const [code, reason] of [[1, "command-refused"], [2, "controller-not-ready"], [3, "recovery-prepared-unbound"]] as const) {
+    const body = "process.exit(" + code + ")";
+    const refusal = (expected: string) => (error: unknown) =>
+      error instanceof Refused && error.code === expected && error.details === null;
+    assert.throws(() => check(body), refusal(reason));
+    assert.throws(() => lifecycle({commands:{preflight:[process.execPath, "-e", body]}}, process.cwd(), "preflight"),
+      refusal("command-refused"));
+  }
+  const complete = 'process.stdout.write(JSON.stringify({ready:true,acknowledged:true,position:9}))';
+  for (const first of ["process.exit(2)", 'process.stdout.write(JSON.stringify({ready:false,acknowledged:false}))']) {
+    let reads = 0, elapsed = 0;
+    const result = await waitForPausedStart(async () => {
+      const current = ++reads;
+      elapsed += 31_000;
+      return {...check(current === 1 ? first : complete), current};
+    }, () => "still-paused", () => elapsed);
+    assert.deepEqual(result,{ready:true,acknowledged:true,position:9,current:2});
+    reads = elapsed = 0;
+    await assert.rejects(waitForPausedStart(async () => {
+      reads++;
+      elapsed += 31_000;
+      return check(first);
+    }, () => "still-paused", () => elapsed), /still-paused/);
+    assert.equal(reads,2);
+  }
+  let mismatched = 0;
+  await assert.rejects(waitForPausedStart(async () => {
+    mismatched++;
+    return check("process.exit(3)");
+  }, () => "still-paused"), /recovery-prepared-unbound/);
+  assert.equal(mismatched,1);
+  for (const cause of ["command-unavailable","operator-unavailable","recovery-prepared-unbound",
+      "recovery-issuance-unbound","invalid-lifecycle-response","command-refused"]) {
+    let reads = 0;
+    await assert.rejects(waitForPausedStart(async () => {
+      reads++;
+      throw new Refused(cause);
+    }, () => "still-paused", () => reads * 31_000), cause.endsWith("unbound") ? new RegExp(cause) : /still-paused/);
+    assert.equal(reads,1);
+  }
+});

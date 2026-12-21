@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { canonicalJson, command, config, jsonFile, requireCondition } from "./common.ts";
+import { canonicalJson, command, config, jsonFile, Refused, requireCondition } from "./common.ts";
 import { maintenance } from "./host.ts";
 import { pendingBatches, statusPrepared } from "./recovery-prepared.ts";
 import { statusIssuance, solePendingProof } from "./recovery-issuance.ts";
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
             } else issuance = statusIssuance(store, roDb, storeStatus, report, maint, last, position);
           } finally { store.close(); }
         }
-        requireCondition(!proving || prepared?.proving === true, "controller-not-reconciled");
+        requireCondition(!proving || prepared?.proving === true, "recovery-prepared-unbound");
       } finally { roDb.close(); }
     } finally {
       runner.close();
@@ -117,9 +117,13 @@ async function main(): Promise<void> {
         diagnostic: prepared?.proving ? "proving-pending" : prepared ? "prepared-pending" : preparation ? "preparation-active" : issuance?.deliveryOnly ? "delivery-review" : pending ? "issuance-pending" : bootstrap ? "waiting-seller-setup" : "ready",
       }) + "\n",
     );
-  } catch {
-    process.stdout.write(JSON.stringify({ ready: false, acknowledged: false }) + "\n");
-    process.exitCode = 2;
+  } catch (error) {
+    // Return no private RPC or credential diagnostics. A changed replacement
+    // binding requires a fresh statement and cannot benefit from polling.
+    const changed = error instanceof Refused && error.code === "recovery-prepared-unbound";
+    process.stdout.write(JSON.stringify({ ready: false, acknowledged: false,
+      ...(changed && { diagnostic:"recovery-prepared-unbound" }) }) + "\n");
+    process.exitCode = changed ? 3 : 2;
   }
 }
 

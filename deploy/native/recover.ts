@@ -31,7 +31,7 @@ import {
   requirePasswdUser,
   syncDirectory,
 } from "./common.ts";
-import { lifecycle, maintenance } from "./host.ts";
+import { lifecycle, maintenance, waitForPausedStart } from "./host.ts";
 import { requirePausedPrepared } from "./recovery-prepared.ts";
 import { requirePausedIssuance } from "./recovery-issuance.ts";
 import { storePrefix } from "./checkpoint.ts";
@@ -279,33 +279,24 @@ export async function recover(
         }
         control(value, "start", ["store"]);
 
-        let readyReport: Record<string, any>;
-        {
-          const deadline = performance.now() + 30_000;
-          let blocked = false;
-          while (true) {
-            try {
-              const live = await maintenance(value);
-              blocked = live.blockers.length > 0;
-              if (reconcileResult.prepared_pending === true) {
-                const proof = lifecycle(value, release, "controllerReadiness");
-                requirePausedPrepared(reconcileResult, live, receipt.reviewCount, proof);
-                readyReport = { ...live, productionReady: false, preparedPending: true, proving: proof.prepared.proving === true };
-              } else if (!blocked && reconcileResult.restored_delivery_hash === undefined) {
-                readyReport = await liveReady(value, release, receipt.reviewCount);
-              } else {
-                const proof = lifecycle(value, release, "controllerReadiness");
-                requirePausedIssuance(reconcileResult, live, receipt.reviewCount, proof);
-                readyReport = { ...live, productionReady: false, issuancePending: true,
-                  deliveryReview: proof.issuance.deliveryOnly === true };
-              }
-              break;
-            } catch {
-              requireCondition(performance.now() < deadline, blocked ? "recovery-blockers-not-reconciled" : "restored-store-not-ready");
-              await sleep(100);
-            }
+        let blocked = false;
+        const readyReport = await waitForPausedStart<Record<string, any>>(async () => {
+          const live = await maintenance(value);
+          blocked = live.blockers.length > 0;
+          requireCondition(live.paused && live.acknowledged && live.chain !== null &&
+            live.reviewCount >= receipt.reviewCount, "restored-store-not-ready");
+          if (!reconcileResult.prepared_pending && !blocked && reconcileResult.restored_delivery_hash === undefined)
+            return liveReady(value, release, receipt.reviewCount);
+          const proof = lifecycle(value, release, "controllerReadiness");
+          const current = await maintenance(value);
+          if (reconcileResult.prepared_pending === true) {
+            requirePausedPrepared(reconcileResult, current, receipt.reviewCount, proof);
+            return { ...current, productionReady: false, preparedPending: true, proving: proof.prepared.proving === true };
           }
-        }
+          requirePausedIssuance(reconcileResult, current, receipt.reviewCount, proof);
+          return { ...current, productionReady: false, issuancePending: true,
+            deliveryReview: proof.issuance.deliveryOnly === true };
+        }, () => blocked ? "recovery-blockers-not-reconciled" : "restored-store-not-ready");
 
         control(value, "start", ["proxy"]);
         {

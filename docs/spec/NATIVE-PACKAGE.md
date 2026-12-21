@@ -24,6 +24,7 @@ a VPS, creates wallet keys or chooses commercial settings.
 | O212 | Keep an exact prepared replacement paused before the first store entry. Block ordinary updates and early readiness. | Recovery model, installer evidence checks and the installed application VM through retry and later attended issue |
 | O206 | Only attended replacement can keep the store running paused for exactly matched, mined issuance. Missing, stale or ambiguous evidence and every other blocker refuse this path. | TypeScript recovery model, production receipt tests and installed application VM |
 | O218 | Limit stdout independently of the databases, WAL files and snapshots the command or its descendants write. Reject failed, oversized or timed-out replies. | CLI store restore and installed VM native snapshot restore above 4 MiB, plus real child output boundary tests |
+| O225 | A completed but refused controller readiness command can outlast the 30 second store startup window. Allow one further full check. Keep all evidence requirements on the retry. | Actual command refusals, paused attempts and a deterministic elapsed clock |
 | O224 | Only an exact replacement proof with a single pending job permits paused attended continuation. Keep readiness, planned update and admission blocked. | Model, controller report and installed evidence checks |
 | O219 | Keep exclusive updater ownership through the offline worker. Stop the service and descendants on timeout or loss of its main process. Retain application ownership while controller work is still running after cancellation. | Installed systemd service expiry, parent loss, lock contention and delayed controller RPC tests |
 
@@ -89,6 +90,19 @@ installer command also budgets 35 seconds for secret retrieval and 35 for
 setup and cleanup. The Alchemy apply transport allows 40 minutes for the
 entire update including preflight, checkpoint and readiness. None of these
 limits changes the restore performance requirement or permits admission.
+
+Apply and replacement keep a 30 second local store startup window. A
+controller readiness command can take up to 300 seconds while replaying
+authenticated history. If that command completes unsuccessfully after
+the startup window, allow one more attempt with a fresh maintenance
+report and controller command. A controller exit of 2 or a negative
+readiness result signals refusal. Exit 3 reports a changed preparation
+binding. A changed tip or unbound replacement requires a new recovery
+run. Do not extend the window on a command timeout, evidence mismatch,
+malformed reply or a missing store. Check the paused store before the
+command and compare a fresh maintenance report after it. Allow for
+roughly 630 seconds of startup and command time plus operator API and
+process overhead within the transport budget. The HTTPS check is separate.
 
 The worker receives the system manager's environment and the selected
 release working directory. Use absolute executable and configuration paths.

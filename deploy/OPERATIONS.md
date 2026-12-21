@@ -167,7 +167,9 @@ as root from the release's TypeScript directory. Run these commands only
 on the selected replacement. Keep the output private. The runner takes
 the shared installation lock and the native fence checks the parent
 process, working directory and bundled executable. Do not run an update,
-another runner or another recovery at the same time.
+another runner or another recovery at the same time. Installer status
+also refreshes credentials and opens the controller. Wait for continuation
+to exit before running either status command.
 
 ```sh
 run_installed_subspace_runner() {

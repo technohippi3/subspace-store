@@ -35,7 +35,7 @@ import {
 } from "./common.ts";
 import { checkpoint, recovery } from "./checkpoint.ts";
 import { acquire } from "./fence.ts";
-import { lifecycle, maintenance, pause, unknownInvoiceCount } from "./host.ts";
+import { lifecycle, maintenance, pause, unknownInvoiceCount, waitForPausedStart } from "./host.ts";
 import { extract, protectedReleasePath, verify, verifyInstalledRelease } from "./release.ts";
 import { control, prepare, stopped, unit } from "./unit-control.ts";
 
@@ -134,20 +134,17 @@ export async function liveReady(
   release: string,
   minimumReview = 0,
 ): Promise<Record<string, any>> {
-  const report = await maintenance(value);
-  requireCondition(
-    report.paused &&
-      report.ready &&
-      report.acknowledged &&
-      report.blockers.length === 0 &&
-      report.chain !== null &&
-      report.reviewCount >= minimumReview,
-    "replacement-not-ready",
-  );
+  const quiet = async () => {
+    const report = await maintenance(value);
+    requireCondition(report.paused && report.ready && report.acknowledged && report.blockers.length === 0 &&
+      report.chain !== null && report.reviewCount >= minimumReview, "replacement-not-ready");
+    return report;
+  };
+  await quiet();
   const proof = lifecycle(value, release, "controllerReadiness");
   requireCondition(proof.preparationActive !== true && proof.diagnostic !== "prepared-pending" && proof.diagnostic !== "proving-pending", "maintenance-blocked");
   return {
-    ...report,
+    ...await quiet(),
     productionReady: proof.productionReady ?? true,
     waitingSellerSetup: proof.waitingSellerSetup ?? false,
   };
@@ -403,19 +400,8 @@ export async function applyUnlocked(
     lifecycle(value, target, "reconcile", updater);
     control(value, "start", ["store"]);
 
-    let report: Record<string, any>;
-    {
-      const deadline = performance.now() + 30_000;
-      while (true) {
-        try {
-          report = await liveReady(value, target, record.reviewCount);
-          break;
-        } catch {
-          requireCondition(performance.now() < deadline, "replacement-not-ready");
-          await sleep(100);
-        }
-      }
-    }
+    const report = await waitForPausedStart(
+      () => liveReady(value, target, record.reviewCount), () => "replacement-not-ready");
 
     control(value, "start", ["proxy"]);
     {
