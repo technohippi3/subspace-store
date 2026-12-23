@@ -47,6 +47,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client gpgv ubuntu-cloudimage-keyring bubblewrap
           docker info > /dev/null
+          # The runner user may not be able to open /dev/kvm. The machine
+          # fixtures would then fall back to slow emulation and risk their
+          # time limits. The log line records which one this run used.
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "KVM available"; else echo "KVM unavailable: machine fixtures will use emulation"; fi
       - name: Allow the Python-free sandbox to start the fixtures' own sandboxes
         # GitHub's Ubuntu image lets bubblewrap create a user namespace but
         # refuses another one from inside it. The Python-free run starts the
@@ -79,6 +84,7 @@ jobs:
         run: npm run test:python-free
         env:
           SUBSPACE_PYTHON_FREE_RESULT: ${{ runner.temp }}/python-free-controller-result.json
+          SUBSPACE_PACKAGE_DIAGNOSTICS_DIRECTORY: ${{ runner.temp }}/subspace-package-diagnostics/python-free
       - name: Retain Python-free controller evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -96,7 +102,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: package-fixture-progress
-          path: ${{ runner.temp }}/subspace-package-diagnostics/*.json
+          path: ${{ runner.temp }}/subspace-package-diagnostics/**/*.json
           if-no-files-found: warn
           retention-days: 7
 
