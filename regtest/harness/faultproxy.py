@@ -28,6 +28,8 @@ from pathlib import Path
 LOCK = threading.Lock()
 DROPPED = []
 HELD = []
+BROADCASTS = []
+SENDRAW = []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -61,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         if self.path == "/__proxy__":
-            out = json.dumps({"rule": self._rule(), "dropped": DROPPED, "held": HELD}).encode()
+            out = json.dumps({"rule": self._rule(), "dropped": DROPPED, "held": HELD, "broadcasts": BROADCASTS, "sendrawtransaction": SENDRAW}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
@@ -77,6 +79,15 @@ class Handler(BaseHTTPRequestHandler):
         conn.request(self.command, self.path, body=body or None, headers=headers)
         resp = conn.getresponse()
         payload = resp.read()
+        if self.command == "POST" and self.path.endswith("/broadcast"):
+            with LOCK:
+                BROADCASTS.append({"path": self.path, "upstream_status": resp.status,
+                                   "upstream_response": payload.decode(errors="replace")[:2000]})
+        if self.command == "POST" and b'"sendrawtransaction"' in body:
+            with LOCK:
+                SENDRAW.append({"path": self.path, "request": body.decode(errors="replace")[:131072],
+                                "upstream_status": resp.status,
+                                "upstream_response": payload.decode(errors="replace")[:4000]})
         conn.close()
         if fault == "hold":
             with LOCK:

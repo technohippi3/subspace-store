@@ -28,6 +28,8 @@ PRESET = CACHE / "preset" / "bitcoin_core_regtest_data"
 
 PORTS = {
     "bitcoind": 18943,
+    "core_proxy": 18956,
+    "adapter": 18957,
     "spaced": 18944,
     "spaced_proxy": 18945,
     "subs": 18946,
@@ -60,11 +62,26 @@ def subs_bin():
     return Path(os.environ.get("SUBSPACE_SUBS_BIN") or BIN / "subs")
 
 
+def bitcoind_bin():
+    """The pinned Bitcoin Core, or another build named by
+    SUBSPACE_BITCOIND_BIN, such as a maintained release being checked
+    before an upgrade of the pin. A run records which, and its version."""
+    import os
+    return Path(os.environ.get("SUBSPACE_BITCOIND_BIN") or BIN / "bitcoind")
+
+
+def bitcoind_version():
+    import subprocess
+    out = subprocess.run([str(bitcoind_bin()), "-version"], capture_output=True, text=True,
+                         timeout=30).stdout
+    return out.splitlines()[0] if out else None
+
+
 def subs_capabilities():
     """What the subs build this run uses can do beyond the pinned commit
     (`controller.core.Capabilities`). The U1(b) route is in the builds of
-    `build-u1b.sh` and `build-combined.sh` only."""
-    return {"attach_txid": subs_bin().name in ("subs-u1b", "subs-combined")}
+    `build-u1b.sh`, `build-combined.sh` and `build-private.sh`."""
+    return {"attach_txid": subs_bin().name in ("subs-u1b", "subs-combined", "subs-private")}
 
 
 class Stack:
@@ -206,7 +223,7 @@ class Stack:
         if self.running("bitcoind"):
             return
         self._spawn("bitcoind", [
-            str(BIN / "bitcoind"), f"-datadir={self.btc_dir}", "-regtest",
+            str(bitcoind_bin()), f"-datadir={self.btc_dir}", "-regtest",
             "-txindex=1", "-listen=0", "-dnsseed=0", "-fixedseeds=0",
             "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1",
             f"-rpcport={PORTS['bitcoind']}", "-fallbackfee=0.0001",
@@ -284,19 +301,20 @@ class Stack:
 
     def start_proxies(self):
         for name, listen, target in (("spaced_proxy", "spaced_proxy", "spaced"),
-                                     ("subs_proxy", "subs_proxy", "subs")):
+                                     ("subs_proxy", "subs_proxy", "subs"),
+                                     ("core_proxy", "core_proxy", "bitcoind")):
             if self.running(name):
                 continue
             self._spawn(name, [sys.executable, "-P", "-m", "regtest.harness.faultproxy",
                                str(PORTS[listen]), str(PORTS[target]),
                                str(self.dir / f"{name}.ctl")],
                         env={"PYTHONPATH": str(HERE.parent)})
-        self._wait("proxies", lambda: Http(
-            f"http://127.0.0.1:{PORTS['spaced_proxy']}", timeout=5).get("/__proxy__"))
+        self._wait("proxies", lambda: [Http(
+            f"http://127.0.0.1:{PORTS[name]}", timeout=5).get("/__proxy__") for name in ("spaced_proxy", "subs_proxy", "core_proxy")])
 
     def stop_all(self):
-        for name in ("registry", "subs", "certrelay", "subs_proxy", "prover",
-                     "spaced_proxy", "spaced", "bitcoind"):
+        for name in ("registry", "adapter", "subs", "certrelay", "subs_proxy", "prover",
+                     "spaced_proxy", "core_proxy", "spaced", "bitcoind"):
             self.stop_process(name)
 
 

@@ -1,0 +1,83 @@
+name: Pilot release readiness
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['pilot-*']
+
+permissions:
+  contents: read
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ts/.node-version
+      - name: Install native package integration prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client gpgv ubuntu-cloudimage-keyring bubblewrap
+          docker info > /dev/null
+          # The runner user may not be able to open /dev/kvm. The machine
+          # fixtures would then fall back to slow emulation and risk their
+          # time limits. The log line records which one this run used.
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "KVM available"; else echo "KVM unavailable: machine fixtures will use emulation"; fi
+      - name: Allow the Python-free sandbox to start the fixtures' own sandboxes
+        # GitHub's Ubuntu image lets bubblewrap create a user namespace but
+        # refuses another one from inside it. The Python-free run starts the
+        # runner and seller fixtures' sandboxes inside its own. Lifting the
+        # sysctl alone was not enough, so a bubblewrap AppArmor profile, if
+        # present, is unloaded on this disposable runner. The probe stops the
+        # job here if nesting still fails. Production code does not use
+        # bubblewrap.
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          ls /etc/apparmor.d | grep -i -E 'bwrap|userns' || echo "no bubblewrap or userns profile file"
+          sudo aa-status 2>/dev/null | grep -i -E 'bwrap|unpriv' || echo "no loaded bubblewrap or unprivileged-userns profile"
+          for profile in /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/bwrap; do
+            if [ -e "$profile" ]; then sudo apparmor_parser -R "$profile" && echo "unloaded $profile"; fi
+          done
+          bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc \
+            bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc true
+          echo "nested bubblewrap available"
+      - name: Install pinned native compiler
+        run: rustup toolchain install 1.94.1 --profile minimal
+      - name: Install pinned TypeScript dependencies
+        working-directory: ts
+        run: npm ci --ignore-scripts
+      - name: Fetch exact native crates and build the owned exporter offline
+        run: node ts/tools/build-native-export.ts --fetch
+      - name: Type check the model, production runtime, and deployment tooling
+        working-directory: ts
+        run: npm run check
+      - name: Execute independent TypeScript model tests with Python unavailable
+        working-directory: ts
+        run: node tools/run-python-free-tests.ts --output "${{ runner.temp }}/python-free-model-result.json" test/model/*.test.ts
+      - name: Execute full pilot production manifest with Python unavailable
+        working-directory: ts
+        run: npm run test:python-free
+        env:
+          SUBSPACE_PYTHON_FREE_RESULT: ${{ runner.temp }}/python-free-controller-result.json
+      - name: Retain Python-free pilot execution receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-free-controller-evidence
+          path: ${{ runner.temp }}/python-free-controller-result.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fetch the checksum-pinned Bitcoin Core binary
+        run: node ts/tools/fetch-bitcoin.ts
+      - name: Qualify payment observations against real Core in isolation
+        working-directory: ts
+        run: npm run test:core:ci
+      - name: Require production coverage for the pilot without Python
+        run: node ts/tools/case-coverage.ts --release pilot --python-free-receipt "${{ runner.temp }}/python-free-controller-result.json" --expected-revision "${{ github.sha }}"
