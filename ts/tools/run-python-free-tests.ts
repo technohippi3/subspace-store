@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -48,9 +48,8 @@ for (const required of ["/usr/bin/bwrap", "/usr/bin/flock", "/usr/bin/openssl"])
 }
 
 const innerNode = "/node";
-const scratch = join(tmpdir(), `python-free-tests-${process.pid}`);
-mkdirSync(scratch, { recursive: true, mode: 0o700 });
-chmodSync(scratch, 0o700);
+const scratch = mkdtempSync(join(tmpdir(), "python-free-tests-"));
+const npmCache = join(scratch, "npm-cache");
 const launcherFile = "test/production/native-service-launch.test.ts";
 const subsStartupFile = "test/production/native-subs-start.test.ts";
 const sellerCommandFile = "test/production/native-seller-command.test.ts";
@@ -129,10 +128,11 @@ function buildSandboxArgs(file: string): string[] {
   if (existsSync("/run/docker.sock")) {
     pkgArgs.push("--dir", "/run", "--bind", "/run/docker.sock", "/run/docker.sock");
   }
-  const npmCache = join(homedir(), ".npm");
-  if (existsSync(npmCache)) {
-    pkgArgs.push("--ro-bind", npmCache, "/tmp/.npm", "--setenv", "npm_config_cache", "/tmp/.npm");
-  }
+  // npm writes to its cache even when every package is already in it. Give it
+  // an empty one in scratch, and never mount the host's cache. npm reads the
+  // variable in either case, so an inherited uppercase one could win.
+  mkdirSync(npmCache, { recursive: true, mode: 0o700 });
+  pkgArgs.push("--unsetenv", "NPM_CONFIG_CACHE", "--setenv", "npm_config_cache", npmCache);
   const cachedVmImage = process.env.SUBSPACE_PACKAGE_VM_IMAGE;
   if (cachedVmImage && existsSync(cachedVmImage)) {
     const realImg = realpathSync(cachedVmImage);
@@ -164,13 +164,17 @@ function buildSandboxArgs(file: string): string[] {
 const started = new Date().toISOString(), began = Date.now();
 const cases: Record<string, string[]> = {}, outputs: string[] = [], errors: string[] = [];
 let exitCode: number | null = 0, signal: NodeJS.Signals | null = null, spawnError: string | null = null;
-for (const file of files) {
-  const result = spawnSync("/usr/bin/bwrap", buildSandboxArgs(file), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const stdout = result.stdout ?? "", stderr = result.stderr ?? "";
-  process.stdout.write(stdout); process.stderr.write(stderr); outputs.push(stdout); errors.push(stderr);
-  cases[file] = [...new Set([...stdout.matchAll(/^ok \d+ - (?!.*#\s*(?:SKIP|skip|TODO|todo))([A-Z]\d+):/gm)].flatMap(match => match[1] ? [match[1]] : []))].sort();
-  if (result.error) { spawnError = result.error.message; exitCode = null; break; }
-  if (result.status !== 0 || result.signal) { exitCode = result.status; signal = result.signal; break; }
+try {
+  for (const file of files) {
+    const result = spawnSync("/usr/bin/bwrap", buildSandboxArgs(file), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const stdout = result.stdout ?? "", stderr = result.stderr ?? "";
+    process.stdout.write(stdout); process.stderr.write(stderr); outputs.push(stdout); errors.push(stderr);
+    cases[file] = [...new Set([...stdout.matchAll(/^ok \d+ - (?!.*#\s*(?:SKIP|skip|TODO|todo))([A-Z]\d+):/gm)].flatMap(match => match[1] ? [match[1]] : []))].sort();
+    if (result.error) { spawnError = result.error.message; exitCode = null; break; }
+    if (result.status !== 0 || result.signal) { exitCode = result.status; signal = result.signal; break; }
+  }
+} finally {
+  rmSync(npmCache, { recursive: true, force: true });
 }
 const after = checkoutRevision();
 const revision = before.revision === after.revision ? before.revision : "uncommitted";
@@ -183,7 +187,8 @@ const record = {
     ...exportFixtureUsed ? ["The pinned native exporter and its build manifest are copied into the test scratch directory before sandbox entry"] : [],
     ...launcherFixtureUsed ? ["launcher fixture units and Python-free test services are generated and executed inside the Python-free sandbox"] : [],
     ...profileFixtureUsed ? ["O141 reads SHA-256-pinned reference bytes and compares the TypeScript generator output and file modes inside the sandbox"] : [],
-    ...packageFixtureUsed ? ["native package, SSH container, and KVM systemd-255 guest fixtures execute inside the Python-free sandbox with Python absent on host, container, and guest"] : [],
+    ...packageFixtureUsed ? ["native package, SSH container, and KVM systemd-255 guest fixtures execute inside the Python-free sandbox with Python absent on host, container, and guest",
+      "npm installs the package fixtures' locked dependencies through an empty cache in test scratch; the host's npm cache is not mounted"] : [],
   ],
   boundary: "bwrap: tmpfs root, invalid PATH, no Python executable bind; --share-net shares the host network namespace and does not enforce loopback-only access",
   stdout: outputs.join("").slice(-200000), stderr: errors.join("").slice(-200000),

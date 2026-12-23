@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -84,4 +84,53 @@ if (false) {
   assert.deepEqual(gate.stdout.split("\n").filter(line => line.startsWith("release blocked:")), [
     "release blocked: credited cases absent from Python-free execution receipt: P2 P3 P4",
   ]);
+});
+
+test("the package fixture gives npm a private writable cache and leaves the host cache unmounted", (t) => {
+  const checkout = resolve(import.meta.dirname, "../../..");
+  const root = mkdtempSync(join(tmpdir(), "pilot-npm-cache-"));
+  const outside = mkdtempSync(join(tmpdir(), "pilot-npm-cache-scratch-"));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
+  for (const dir of ["ts/tools", "ts/test/production"]) mkdirSync(join(root, dir), { recursive: true });
+  const generator = "ts/tools/run-python-free-tests.ts", file = "test/production/native-package.test.ts";
+  copyFileSync(join(checkout, generator), join(root, generator));
+  writeFileSync(join(root, "ts/test/python-free-manifest.json"), JSON.stringify([file]));
+  // A populated developer cache, which a run must neither read nor change.
+  const home = join(outside, "home"), hostCache = join(home, ".npm");
+  mkdirSync(join(hostCache, "_cacache"), { recursive: true });
+  writeFileSync(join(hostCache, "host-only"), "unchanged");
+  // `npm cache verify` writes to the cache without using the network.
+  writeFileSync(join(root, "ts", file), `import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+test("P1: npm can write its cache", () => {
+  const cache = process.env.npm_config_cache;
+  assert.ok(cache);
+  assert.deepEqual(readdirSync(cache), []);
+  const npm = spawnSync(join(dirname(process.execPath), "npm"), ["cache", "verify"], { encoding: "utf8" });
+  assert.equal(npm.status, 0, npm.stdout + npm.stderr);
+  assert.ok(existsSync(join(cache, "_cacache")));
+  writeFileSync(join(process.env.TMPDIR!, "used-cache"), cache);
+  for (const path of [cache, join(homedir(), ".npm"), ${JSON.stringify(hostCache)}]) assert.equal(existsSync(join(path, "host-only")), false);
+});
+`);
+
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TMPDIR: outside, NPM_CONFIG_CACHE: hostCache,
+    SUBSPACE_PYTHON_FREE_RESULT: join(outside, "receipt.json") };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.npm_config_cache;
+  const run = spawnSync(process.execPath, [join(root, generator)], { cwd: root, encoding: "utf8", env });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const scratch = readdirSync(outside).filter(name => name.startsWith("python-free-tests-"));
+  assert.equal(scratch.length, 1);
+  const used = readFileSync(join(outside, scratch[0]!, "used-cache"), "utf8");
+  assert.equal(used, join(outside, scratch[0]!, "npm-cache"));
+  assert.equal(existsSync(used), false, "the private cache outlived the run");
+  assert.deepEqual(readdirSync(hostCache).sort(), ["_cacache", "host-only"]);
+  assert.deepEqual(readdirSync(join(hostCache, "_cacache")), []);
+  assert.equal(readFileSync(join(hostCache, "host-only"), "utf8"), "unchanged");
 });
